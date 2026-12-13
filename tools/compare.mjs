@@ -14,6 +14,9 @@ const pick = r => {
     'new states': r.births && r.births.count, 'new states survived': r.births && r.births.survived, 'grew to 20+': r.births && r.births.grewTo20,
     'border main-share': fin.coherence && fin.coherence.mainShare && fin.coherence.mainShare.toFixed(3), 'exclaves/nation': fin.coherence && fin.coherence.exclavesPerNation && fin.coherence.exclavesPerNation.toFixed(2),
     'treasury drift': r.treasuryDrift, 'error': r.error ? String(r.error.msg).slice(0, 60) : '',
+    'conquest plans': t.plan_conquest, 'aborted preparations': t.planEnd_aborted, 'plans dropped (all kinds)': t.planDrop,
+    'campaigns scouted': t.planScout, 'campaigns narrowed': t.planLimit,
+    'mean annual main-share': r.yearly?.length ? (r.yearly.reduce((v,y)=>v+y.coherence.mainShare,0)/r.yearly.length).toFixed(3) : undefined,
     'planned wars': t.planWar, 'ultimatums': Object.keys(t).filter(k => k.startsWith('ult_')).reduce((s, k) => s + t[k], 0),
     'civil wars': t.civilWar, 'revolts': t.revolt, 'organisations': (t.org_conf || 0) + (t.org_fed || 0), 'trade reroutes/cuts': t.tradeReroute != null ? t.tradeReroute + '/' + (t.tradeCut || 0) : undefined,
   };

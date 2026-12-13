@@ -1158,7 +1158,7 @@ function aiFleets(n){if(!M.Z)return;const id=n.id;const my=G.fleets.filter(f=>!f
   if(my.length>1){const byZ=new Map();for(const f of my){if(!byZ.has(f.zone))byZ.set(f.zone,[]);byZ.get(f.zone).push(f)}for(const a of byZ.values())if(a.length>1)mergeFleets(a)}
   const mine=G.fleets.filter(f=>!f.dead&&f.nat===id);const pw=mine.reduce((s,f)=>{const x=fstats(f);return s+x.atk+x.def*.5},0);
   for(const f of mine){if(f.path.length||f.fight||f.job||aboardOf(f).length)continue;let tgt=null;
-    if(G.enemies[id].size){let epw=0,ez=[];for(const e of G.enemies[id]){for(const g of G.fleets)if(!g.dead&&g.nat===e&&seeLevel(id,g,'fleet')){const x=fstats(g);epw+=x.atk+x.def*.5}ez.push(...portZones(e))}
+    if(G.enemies[id].size){let epw=0,ez=[];for(const e of G.enemies[id]){for(const g of G.fleets)if(!g.dead&&g.nat===e&&seeLevel(id,g,'fleet')){const x=fstats(g);epw+=seeLevel(id,g,'fleet')===2?x.atk+x.def*.5:roughCount(x.n)*5}ez.push(...portZones(e))}
       if(ez.length&&pw>epw*1.2){ez.sort((a,b)=>zDist(f.zone,a)-zDist(f.zone,b));tgt=ez[0]}}
     if(tgt==null){if(home.includes(f.zone))continue;home.sort((a,b)=>zDist(f.zone,a)-zDist(f.zone,b));tgt=home[0]}
     if(tgt!==f.zone){const pa=zonePath(f.zone,tgt);if(pa)f.path=pa}}}
@@ -1444,7 +1444,7 @@ function autonomyRelief(id){return 0}
    protection; failing a subject at war costs its loyalty. Disloyal subjects can break away or seek a better protector. */
 const SUB_COST={tributary:.5,protectorate:.9,vassal:1.4},SUB_GAP=730,SWITCH_GAP=3650;
 // nations that could plausibly protect id: neighbours, their neighbours and the great powers (cached per month)
-let pcC=null;function protectorCands(id){const k=G.day/30|0;if(!pcC||pcC.g!==G||pcC.k!==k){const big=nations.filter(n=>n.alive&&n.overlord<0).map(n=>[armyPower(n.id),n.id]).sort((a,b)=>b[0]-a[0]).slice(0,8).map(x=>x[1]);pcC={g:G,k,big,m:new Map()}}
+let pcC=null;function protectorCands(id){const k=G.day/30|0;if(!pcC||pcC.g!==G||pcC.k!==k){const big=nations.filter(n=>n.alive&&n.overlord<0).map(n=>[G.fog?natPopCached(n.id):armyPower(n.id),n.id]).sort((a,b)=>b[0]-a[0]).slice(0,8).map(x=>x[1]);pcC={g:G,k,big,m:new Map()}}
   let r=pcC.m.get(id);if(r)return r;const s=new Set(pcC.big);for(const x of neighbours(id)){s.add(x);for(const y of neighbours(x))s.add(y)}s.delete(id);r=[...s];pcC.m.set(id,r);return r}
 // the most dangerous nation t sees around it, and how much stronger than t's own side it is
 let snC=null;function securityNeed(t,except){if(!snC||snC.g!==G||snC.d!==G.day)snC={g:G,d:G.day,m:new Map()};const key=t*4096+(except??-1)+1;let r=snC.m.get(key);if(!r){r=securityCalc(t,except);snC.m.set(key,r)}return r}
@@ -1453,7 +1453,7 @@ function securityCalc(t,except){const me=Math.max(1,sidePower(t));let worst=0,wh
     const v=Math.min(5,projPower(x,t,t)/me)*Math.max(.2,host);if(v>worst){worst=v;who=x}}return {need:worst,who}}
 function independence(t){const n=nations[t],pr=persona(t);return .3+pr.honour*.5+pr.ambition*.4+Math.log2(1+(G.provsOf[t]||[]).length)*.12+(n.overlord<0?0:-.2)}
 // can and will ov stand up to the threat w on behalf of t?
-function protectorValue(ov,t,w){if(reach(ov,t)<.3)return 0;const p=projPower(ov,t,t);const th=w>=0?projPower(w,t,t):1;return clamp(p/Math.max(1,th),0,4)}
+function protectorValue(ov,t,w){if(reach(ov,t,t)<.3)return 0;const p=projPower(ov,t,t);const th=w>=0?projPower(w,t,t):1;return clamp(p/Math.max(1,th),0,4)}
 // how sub (its own view) judges becoming ov's subject of kind: >0 accept. how = 'demand' (ov asks) or 'offer' (sub seeks protection)
 function subjectScore(sub,ov,kind,how){if(sub===ov||!nations[sub].alive||!nations[ov].alive||atWar(sub,ov))return -9;if(nations[ov].overlord===sub)return -9;
   const sec=securityNeed(sub,ov),trust=clamp(rel(sub,ov)/50+trustOf(sub,ov)/60-grievance(sub,ov)/80,-2,2),indep=independence(sub)+remembers(sub,ov,'subjugated',7300)*.4;
@@ -1506,7 +1506,7 @@ function protectionRequestModal(sub){G.pending=true;running=false;syncSpeed();co
 // monthly: loyalty follows protection, burden, power and conduct; disloyal subjects act
 function subjectMonth(n){const ov=nations[n.overlord];if(!ov||!ov.alive)return;const id=n.id,o=ov.id;
   if(n.subType!=='tributary'&&isAI(o))for(const x of [...n.allies])if(nations[x].alive&&(atWar(o,x)||rel(o,x)<-30))cutAlliance(id,x,true);
-  const r=reach(o,id),pr=sidePower(o)*r/Math.max(1,armyPower(id));const pc=(G.provsOf[id]||[]).length;
+  const r=reach(o,id,id),pr=perceivedSide(id,o)*r/Math.max(1,armyPower(id));const pc=(G.provsOf[id]||[]).length;
   // protection owed: a subject at war that loses land while its overlord stays out of the fight
   let prot=0;if(G.enemies[id].size){const helped=[...G.enemies[id]].some(e=>atWar(o,e));const lost=n.provM!=null&&pc<n.provM;prot=helped?1.5:lost?-8:-1.5}n.provM=pc;
   const target=50+14*clamp(Math.log2(Math.max(.1,pr)),-2,2.5)+rel(id,o)/4-SUBJECT_RATE[n.subType]*60-Math.max(0,ov.ae-6)*1.2-coercion(o)*1.5-(G.enemies[o].size?ov.exh*20:0)-(n.subType==='protectorate'?0:independence(id)*8);
@@ -1514,17 +1514,17 @@ function subjectMonth(n){const ov=nations[n.overlord];if(!ov||!ov.alive)return;c
   if(!isAI(id))return;
   // a disloyal subject looks for a better protector first (no more than once a decade), then for the door
   if(switchAllowed(n)&&diploTurn(n)){let best=-1,bs=0;
-    for(const ci of protectorCands(id)){const c=nations[ci];if(!c.alive||c.id===id||c.id===o||c.overlord>=0||atWar(c.id,id)||reach(c.id,id)<.4)continue;const s=subjectScore(id,c.id,'protectorate','offer');if(s>bs+.3){bs=s;best=c.id}}
+    for(const ci of protectorCands(id)){const c=nations[ci];if(!c.alive||c.id===id||c.id===o||c.overlord>=0||atWar(c.id,id)||reach(c.id,id,id)<.4)continue;const s=subjectScore(id,c.id,'protectorate','offer');if(s>bs+.3){bs=s;best=c.id}}
     if(best>=0&&!(best===player&&G.pending)&&seekProtection(id,best))return}
-  const odds=armyPower(id)/Math.max(1,sidePower(o)*r);
+  const odds=armyPower(id)/Math.max(1,perceivedSide(id,o)*r);
   if(n.subType==='vassal'){if(n.loy<18&&odds>.45+persona(id).caution*.4){freeSubject(id);tally('subRevolt');addLog(`${n.name} rises up against ${ov.name} and declares independence!`,o===player?'bad':'info',o===player);declareWar(id,o,true,false,'force')}}
   else if(n.loy<22||pr<1)leaveProtection(id)}
 // AI: dependency as a course of action, from both sides
 function aiDependency(n){const id=n.id;if(!diploTurn(n))return;const pa=persona(id);
   if(n.overlord<0&&!subjectsOf(id).length&&!G.enemies[id].size){const sec=securityNeed(id);
-    if(sec.need>1.8&&n.allies.size<2){let best=-1,bs=0;for(const ci of protectorCands(id)){const c=nations[ci];if(!c.alive||c.id===id||c.id===sec.who||c.overlord>=0||atWar(c.id,id)||reach(c.id,id)<.4)continue;const s=subjectScore(id,c.id,'protectorate','offer');if(s>bs){bs=s;best=c.id}}
+    if(sec.need>1.8&&n.allies.size<2){let best=-1,bs=0;for(const ci of protectorCands(id)){const c=nations[ci];if(!c.alive||c.id===id||c.id===sec.who||c.overlord>=0||atWar(c.id,id)||reach(c.id,id,id)<.4)continue;const s=subjectScore(id,c.id,'protectorate','offer');if(s>bs){bs=s;best=c.id}}
       if(best>=0&&!(best===player&&G.pending))seekProtection(id,best)}}
-  if(n.overlord>=0||G.enemies[id].size||n.exh>.3)return;
+  if(n.overlord>=0||G.enemies[id].size||n.exh>.3||n.plan?.stage==='prepare')return;
   for(const t of neighbours(id)){if(t===id||nations[t].overlord>=0||subjectsOf(t).length||sameBloc(t,id)||allied(t,id)||truceOn(t,id)||subAskAllowed(id,t))continue;
     const kind=pa.ambition>.6&&rnd()<.4?'vassal':'tributary';const pred=subjectScore(t,id,kind,'demand');if(pred>.2+(1-pa.ambition)*.3&&rnd()<.1+pa.ambition*.25){if(!(t===player&&G.pending))demandSubject(id,t,kind);break}
     if(pa.honour>.5){const sec=securityNeed(t,id);if(sec.need>1.2&&sec.who!==id&&overlordWants(id,t,'protectorate')&&subjectScore(t,id,'protectorate','offer')>0){if(t!==player||!G.pending)offerProtection(id,t);break}}}}
@@ -1605,7 +1605,7 @@ function sharedThreat(a,b){const x=securityNeed(a),y=securityNeed(b);return x.wh
 function affinity(a,b){if(a===b||!nations[b].alive||atWar(a,b))return -9;const pa=persona(a),pb=persona(b);let s=clamp(rel(a,b),-60,100)/40+trustOf(a,b)/60-grievance(a,b)/40;
   if(allied(a,b))s+=.8;if(routeBetween(a,b))s+=.5;const ka=natIdent(a);if(ka>=0&&ka===natIdent(b))s+=1;
   s+=sharedThreat(a,b)*1.1+(1-Math.abs(pa.ambition-pb.ambition))*.3+(1-Math.abs(pa.caution-pb.caution))*.2;if(reach(a,b)<.4)s-=1.2;
-  {const sec=securityNeed(a);if(sec.need>1&&sec.who!==b&&armyPower(b)>armyPower(a))s+=Math.min(1,protectorValue(b,a,sec.who))*.6}
+  {const sec=securityNeed(a);if(sec.need>1&&sec.who!==b&&seenArmyPower(a,b)>armyPower(a))s+=Math.min(1,protectorValue(b,a,sec.who))*.6}
   s-=coercion(b)/6;return s}
 function orgAffinity(id,o){let s=0,c=0;for(const m of o.members)if(m!==id){s+=affinity(id,m);c++}return c?s/c:0}
 function orgName(kind,lead,others){const L=nations[lead];const reg=L.cap>=0?M.units[M.prov.u[L.cap]]:L.name;return kind==='fed'?`${reg} Federation`:`League of ${[L.name,...others.slice(0,1).map(x=>nations[x].name)].join(' and ')}`}
@@ -1627,7 +1627,7 @@ function orgMonth(){if(!G.orgs||!G.orgs.length)return;
       o.hi=o.coh>=ORG.unifyCoh?o.hi+1:0;if(o.hi>=ORG.unifyYears*12&&G.day-o.since>ORG.unifyYears*365&&tryUnify(o))continue}
     if(o.coh<ORG.dissolve){dissolveOrg(o,'it no longer holds together');continue}
     for(const m of ms){if(!o.members.has(m)||m===player)continue;if(orgAffinity(m,o)<(o.kind==='fed'?.6:.2)&&o.coh<45&&rnd()<.25){const lead=o.lead;leaveOrg(m,o,'its interests lie elsewhere');
-      if(o.kind==='fed'&&lead!==m&&isAI(lead)&&persona(lead).ambition>.6&&sidePower(lead)>armyPower(m)*2.5&&rnd()<.4){tally('secessionWar');declareWar(lead,m,false,true,'force',{type:'reunify'})}break}}}}
+      if(o.kind==='fed'&&lead!==m&&isAI(lead)&&persona(lead).ambition>.6&&sidePower(lead)>seenArmyPower(lead,m)*2.5&&rnd()<.4){tally('secessionWar');declareWar(lead,m,false,true,'force',{type:'reunify'})}break}}}}
 function tryUnify(o){const ms=[...o.members].filter(m=>m!==o.lead);if(ms.some(m=>m!==player&&affinity(m,o.lead)<ORG.fedMin+.3))return false;
   if(ms.includes(player)){
     if(!G.pending&&G.day-(o.voteAt??-1e9)>=365){
@@ -1647,12 +1647,25 @@ function aiOrgs(n){const id=n.id;if(!diploTurn(n)||n.overlord>=0&&n.subType!=='t
   // an existing body nearby
   const near=new Set();for(const c of cands){const o=orgOf(c);if(o)near.add(o)}for(const o of near)if(joinWanted(id,o)&&rnd()<.5){admitMember(o,id);return}
   const drive=pa.honour*.4+pa.ambition*.35+(securityNeed(id).need>1?.4:0);if(rnd()>.18*drive)return;
-  const free=cands.filter(c=>!orgOf(c)&&c!==player).map(c=>[c,affinity(id,c),affinity(c,id)]);
-  if(pa.ambition>.5){const me=armyPower(id);const part=free.filter(x=>armyPower(x[0])*1.2<me&&x[1]>ORG.fedMin&&x[2]>ORG.fedMin+(coercion(id)>2?.4:0)).sort((a,b)=>b[2]-a[2]).slice(0,3).map(x=>x[0]);if(part.length>=1){makeOrg('fed',id,part);return}}
-  const part=free.filter(x=>x[1]>ORG.confMin&&x[2]>ORG.confMin).sort((a,b)=>b[2]-a[2]).slice(0,4).map(x=>x[0]);if(part.length>=1)makeOrg('conf',id,part)}
+  const free=cands.filter(c=>!orgOf(c)&&G.day-(n.orgAsk?.[c]??-9999)>=365).map(c=>[c,affinity(id,c),c===player?Infinity:affinity(c,id)]);
+  if(pa.ambition>.5){const me=armyPower(id);const part=free.filter(x=>seenArmyPower(id,x[0])<me&&x[1]>ORG.fedMin&&x[2]>ORG.fedMin+(coercion(id)>2?.4:0)).sort((a,b)=>b[2]-a[2]).slice(0,3).map(x=>x[0]);if(part.length>=1){foundOrg('fed',id,part);return}}
+  const part=free.filter(x=>x[1]>ORG.confMin&&x[2]>ORG.confMin).sort((a,b)=>b[2]-a[2]).slice(0,4).map(x=>x[0]);if(part.length>=1)foundOrg('conf',id,part)}
+function foundOrg(kind,id,part){
+  if(!part.includes(player))return makeOrg(kind,id,part);
+  const n=nations[id];n.orgAsk=n.orgAsk||{};n.orgAsk[player]=G.day;
+  const finish=accept=>{
+    if(!n.alive||orgOf(id)||isFollower(id))return;
+    const members=part.filter(x=>(x!==player||accept)&&nations[x].alive&&!orgOf(x)&&!atWar(x,id)&&nations[x].overlord<0);
+    if(members.length)makeOrg(kind,id,members)
+  };
+  modal('Found a '+(kind==='fed'?'federation':'league')+'?',
+    '<p>'+esc(n.name)+' invites you to join '+esc(orgName(kind,id,part))+'. '+
+    (kind==='fed'?'It will lead your foreign policy and you will fight together.':'Members may call each other to defend against attacks.')+'</p>',
+    [['Decline',()=>finish(false)],['Join',()=>finish(true)]])
+}
 // player actions (same tests as the AI)
 function proposeOrg(kind,P,t){const me=nations[P];me.orgAsk=me.orgAsk||{};if(G.day-(me.orgAsk[t]??-9999)<365)return toast('You proposed recently. Wait a year.','bad');me.orgAsk[t]=G.day;
-  const need=kind==='fed'?ORG.fedMin:ORG.confMin;if(kind==='fed'&&armyPower(t)>armyPower(P))return toast(`${nations[t].name} would lead such a federation, not you. Ask to join or propose a league instead.`,'bad');
+  const need=kind==='fed'?ORG.fedMin:ORG.confMin;if(kind==='fed'&&seenArmyPower(P,t)>armyPower(P))return toast(`${nations[t].name} would lead such a federation, not you. Ask to join or propose a league instead.`,'bad');
   if(affinity(t,P)>need){makeOrg(kind,P,[t])}else toast(`${nations[t].name} declines: it does not share enough with you (trade, identity, threats, trust).`,'bad')}
 function admitMember(o,id){
   o.members.add(id);o.coh=Math.max(0,o.coh-3);tally('orgJoin');
@@ -1661,7 +1674,8 @@ function admitMember(o,id){
 function askJoinOrg(P,o){const me=nations[P];me.orgAsk=me.orgAsk||{};if(G.day-(me.orgAsk['o'+o.id]??-9999)<365)return toast('You asked recently. Wait a year.','bad');me.orgAsk['o'+o.id]=G.day;
   if([...o.members].reduce((s,m)=>s+affinity(m,P),0)/o.members.size>(o.kind==='fed'?ORG.fedMin:ORG.confMin)-.3){admitMember(o,P)}else toast(`The members of the ${o.name} vote against admitting you.`,'bad')}
 // a league member is attacked: each partner decides whether to stand by it (called from declareWar)
-function confCall(w,a,t){const o=orgOf(t);if(!o||o.kind!=='conf'||o.members.has(a))return;for(const m of o.members){if(m===t||w.def.has(m)||w.att.has(m)||!nations[m].alive||truceYoung(m,a))continue;
+function confCall(w,a,t,called=new Set()){const o=orgOf(t);if(!o||o.kind!=='conf'||o.members.has(a))return;for(const m of o.members){if(m===t||called.has(m)||w.def.has(m)||w.att.has(m)||!nations[m].alive||truceYoung(m,a))continue;
+    called.add(m);
     if(m===player){
       if(nations[t].allies.has(m)||guarOf(t).includes(m))continue;
       modal('League defence',`<p>${esc(nations[t].name)} asks you to defend it against ${esc(nations[a].name)}. Refusal costs 8 cohesion.</p>`,[
@@ -1680,18 +1694,91 @@ function confCall(w,a,t){const o=orgOf(t);if(!o||o.kind!=='conf'||o.members.has(
    government warier of trying again. Intelligence (hidden) changes how well all this is judged, never what is allowed. */
 const PLAN={prepMin:60,prepMax:540,consolidate:720,failMemory:1825,hyst:5};
 function planTrace(n,txt){const p=n.plan;if(!p)return;p.trace=p.trace||[];p.trace.push([G.day,txt]);if(p.trace.length>12)p.trace.shift();if(G.planLog&&G.planLog.length<400)G.planLog.push([G.day,n.id,p.kind,txt])}
-// provinces of t that id would want, best first: value to id, adjacency to its land, claims, ports, linking its territory
-function warObjectives(id,t,limit){const c=[];for(const p of (G.provsOf[t]||[])){if(G.ctrl[p]!==t||owner[p]!==t||!landP(p))continue;let adj=0;for(const q of M.nb[p])if(G.ctrl[q]===id)adj++;
-    const v=provValue(id,p)*(adj?1+.3*adj:.5)+(G.orig&&G.orig[p]===id?4:0)+(p===nations[t].cap?3:0);c.push([v,p])}c.sort((a,b)=>b[0]-a[0]);return c.slice(0,limit).map(x=>x[1])}
-// t's side in a war with a, as a sees it: its own side plus whoever would likely come to its aid
-function warSideFor(t,a){let s=aiOutlook(a,t);for(const [g,w] of ultDefenders(t,a))s+=projPower(g,t,a)*w*.8;const T=nations[t];if(T.overlord>=0&&T.subType!=='tributary'&&T.overlord!==a)s+=projPower(T.overlord,t,a)*.8;
-  const fo=fedOf(t);if(fo&&fo.lead!==t&&fo.lead!==a)s+=projPower(fo.lead,t,a)*.8;return s}
+// A transfer cuts a corridor if its remaining neighbours can no longer reach one another.
+// Works on hypothetical packages without mutating ownership or using wartime control.
+function cutsLand(id,removed){
+  const rim=new Set();
+  for(const p of removed)for(const q of M.nb[p])if(owner[q]===id&&!removed.has(q))rim.add(q);
+  if(rim.size<2)return false;
+  const start=rim.values().next().value,queue=[start],seen=new Set(queue);rim.delete(start);
+  for(let i=0;i<queue.length&&rim.size;i++)for(const q of M.nb[queue[i]]){
+    if(owner[q]!==id||removed.has(q)||seen.has(q))continue;
+    rim.delete(q);seen.add(q);queue.push(q)
+  }
+  return rim.size>0
+}
+// Grow a connected bid from a frontier or a worthwhile independent foothold.
+// Reconsider skipped candidates after each addition, e.g. once a corridor is affordable.
+function landBid(a,b,pool,limit,budget,cost,goals=new Set()){
+  const left=new Map(),got=new Set(),sea=hasSeaAccess(a);
+  for(const p of pool){
+    const claim=G.coreOf[p]===a||G.orig?.[p]===a;
+    const base=provValue(a,p)+(claim?5:0)+(goals.has(p)?5:0);
+    const port=sea&&M.coastal[p]&&(G.port[p]||M.stNb?.[p]?.length);
+    left.set(p,{base,c:cost(p),remote:claim||port||goals.has(p)?5:sea&&M.coastal[p]?9:15})
+  }
+  while(got.size<limit&&left.size){
+    let best=-1,high=0;
+    for(const [p,{base,c,remote}] of left){
+      if(c>budget)continue;
+      let own=0,other=0;
+      for(const q of M.nb[p]){
+        if(owner[q]===a||got.has(q))own++;
+        else if(owner[q]===b)other++
+      }
+      const shape=own?2+Math.min(5,own*2-other):-remote;
+      let score=(base+shape)/(1+Math.sqrt(c));
+      if(score<=high)continue;
+      if(other>1){
+        got.add(p);const cuts=cutsLand(b,got);got.delete(p);
+        if(cuts)score=(base+shape-12)/(1+Math.sqrt(c))
+      }
+      if(score>high){high=score;best=p}
+    }
+    if(best<0)break;
+    budget-=left.get(best).c;got.add(best);left.delete(best)
+  }
+  return [...got]
+}
+function warObjectives(id,t,limit){
+  const pool=(G.provsOf[t]||[]).filter(p=>G.ctrl[p]===t&&owner[p]===t&&landP(p));
+  return landBid(id,t,pool,limit,Infinity,()=>0)
+}
+// Estimate each participant once, even when it belongs to several defence pacts.
+function warSideFor(t,a){
+  const weights=new Map(),T=nations[t];
+  function add(x,w){
+    if(x===a||x===t||!nations[x]?.alive)return;
+    weights.set(x,Math.max(weights.get(x)||0,w))
+  }
+  for(const x of T.allies)if(!truceYoung(x,a))add(x,.8);
+  for(const s of subjectsOf(t))if(s.subType!=='tributary')add(s.id,1);
+  if(T.overlord>=0&&T.subType!=='tributary')add(T.overlord,1);
+  for(const [x,w] of ultDefenders(t,a,a))if(!truceYoung(x,a))add(x,Math.min(1,w));
+  const fo=fedOf(t);if(fo)for(const x of fo.members)add(x,1);
+  for(const c of G.coal)if(c.target===a&&c.members.has(t))for(const x of c.members)if(!truceOn(x,a))add(x,1);
+  let total=seenArmyPower(a,t);
+  for(const [x,w] of weights)total+=seenArmyPower(a,x)*w*reach(x,t,a);
+  return total
+}
+function campaignPower(id,t){
+  const n=nations[id];let power=armyPower(id);
+  for(const s of subjectsOf(id))if(s.subType==='vassal')power+=armyPower(s.id)*reach(s.id,t,id);
+  for(const x of n.allies)if(!allied(x,t)&&!truceYoung(x,t)&&!sameBloc(x,t))
+    power+=seenArmyPower(id,x)*reach(x,t,id)*callChance(x,id,t,false,id);
+  const r=reachParts(id,t);
+  return Math.max(power*r.land,Math.min(power,navyPow(id)*2.5+40)*r.sea)
+}
+function campaignNeed(id){return 1.15+persona(id).caution*.6}
+function campaignReserve(n){return Math.max(0,n.exp-n.inc)*6+Math.max(0,n.exp)*.5}
 function coaConquest(id,t){const n=nations[id],pa=persona(id),iq=aiIQ(id);if(t===id||!nations[t].alive||truceOn(id,t)||allied(id,t)||sameBloc(id,t)||nations[t].overlord===id||!vGate(id,'war',t))return null;
   // Reconsider a failed preparation when the balance has actually changed.
   const pause=n.postponed?.[t];
-  if(pause&&G.day<pause.until&&projPower(id,t)/Math.max(1,warSideFor(t,id))<=pause.ratio*1.2)return null;
+  if(pause&&G.day<pause.until&&campaignPower(id,t)/Math.max(1,warSideFor(t,id))<=pause.ratio*1.2)return null;
   const obj=warObjectives(id,t,iq>=3?6:4);if(!obj.length)return null;const rp=reachParts(id,t),sea=rp.land<.35;if(sea&&rp.sea<.3)return null;
-  const mine=projPower(id,t),theirs=Math.max(1,warSideFor(t,id)),r=mine/theirs*(1+(hash01(id,t,G.day>>7)-.5)*(1.1-.18*iq));const pWin=r*r/(r*r+1);
+  const mine=campaignPower(id,t),theirs=Math.max(1,warSideFor(t,id)),r=mine/theirs*(1+(hash01(id,t,G.day>>7)-.5)*(1.1-.18*iq));// Do not mobilise for a war that even the optimistic forecast cannot support.
+  if(r<campaignNeed(id)*.72||!armyPower(id)||n.gold<0)return null;
+  const pWin=r*r/(r*r+1);
   const val=obj.reduce((s,p)=>s+provValue(id,p),0)*(.5+pa.ambition);const risk=(1-pWin)*(8+(G.provsOf[id]||[]).length*.12)*(.5+pa.caution);
   const infamy=Math.max(0,n.ae+coercion(id)*.5+obj.length*.6-9)*1.5*(iq>=3?1:.5);const strain=n.exh*30+n.oe*15+(G.enemies[id].size?20:0)+(n.gold<0?8:0);
   const hist=grievance(id,t)/25*(.5+pa.vengeance)+((n.failed||{})[t]>G.day?-8:0);
@@ -1699,7 +1786,7 @@ function coaConquest(id,t){const n=nations[id],pa=persona(id),iq=aiIQ(id);if(t==
 function coaDeter(id){const sec=securityNeed(id);if(sec.need<1||sec.who<0)return null;const pa=persona(id);return {kind:'deter',t:sec.who,score:(sec.need-1)*7*(.5+pa.caution)+2}}
 function coaConsolidate(id){const n=nations[id];let lowM=0,c=0;for(const p of (G.provsOf[id]||[]))if(owner[p]===id){c++;if(G.mor[p]<.4)lowM++}const s=n.oe*25+n.exh*25+(c?lowM/c*15:0)+(G.moves||[]).filter(m=>m.nat===id).length*3;return s>4?{kind:'consolidate',score:s}:null}
 function planCands(id){const n=nations[id],out=[{kind:'develop',score:3+persona(id).greed*2}];const d=coaDeter(id);if(d)out.push(d);const c=coaConsolidate(id);if(c)out.push(c);
-  if(n.overlord>=0&&n.subType!=='tributary'||isFedFollower(id))return out;const ts=new Set(neighbours(id));
+  if(G.enemies[id].size||n.overlord>=0&&n.subType!=='tributary'||isFedFollower(id))return out;const ts=new Set(neighbours(id));
   if(persona(id).navalism>.45&&hasSeaAccess(id))for(const x of protectorCands(id))if(hasSeaAccess(x)&&reachParts(id,x).sea>.4)ts.add(x);
   for(const t of ts){const k=coaConquest(id,t);if(k)out.push(k)}return out}
 function aiStrategy(n){const id=n.id,P=n.plan;
@@ -1708,7 +1795,7 @@ function aiStrategy(n){const id=n.id,P=n.plan;
   const cur=n.plan;if(cur&&(cur.stage==='war'||cur.stage==='consolidate'))return;
   const cs=planCands(id).sort((a,b)=>b.score-a.score),best=cs[0];if(!best)return;
   const same=(a,b)=>a.kind===b.kind&&(a.t??-1)===(b.t??-1);
-  if(cur){const again=cs.find(c=>same(c,cur));const keep=again?again.score+(cur.stage==='prepare'?3:0):-1e9;if(same(best,cur)){cur.sea=!!best.sea;cur.score=keep;if(again&&again.obj)cur.obj=again.obj;return}
+  if(cur){const again=cs.find(c=>same(c,cur));const keep=again?again.score+(cur.stage==='prepare'?3:0):-1e9;if(same(best,cur)){cur.sea=!!best.sea;cur.score=keep;if(again?.obj&&!cur.obj.length)cur.obj=again.obj;return}
     if(best.score<keep+PLAN.hyst)return;planTrace(n,`drops the plan (${cur.kind}${cur.t>=0?' vs '+nations[cur.t].name:''}): a better course appeared`);tally('planDrop')}
   if(best.kind==='develop'&&!cur){n.plan=null;return}
   n.plan={kind:best.kind,t:best.t??-1,obj:best.obj||[],sea:!!best.sea,stage:best.kind==='conquest'?'prepare':'active',since:G.day,score:best.score,trace:[]};tally('plan_'+best.kind);
@@ -1716,7 +1803,7 @@ function aiStrategy(n){const id=n.id,P=n.plan;
 function planEnd(n,how,txt){const p=n.plan;if(!p)return;planTrace(n,txt);tally('planEnd_'+how);if(how==='failed'&&p.t>=0){n.failed=n.failed||{};n.failed[p.t]=G.day+PLAN.failMemory}
   if(p.kind==='conquest'&&how==='aborted'&&nations[p.t]?.alive){
     n.postponed=n.postponed||{};
-    n.postponed[p.t]={until:G.day+PLAN.prepMax,ratio:projPower(n.id,p.t)/Math.max(1,warSideFor(p.t,n.id))}
+    n.postponed[p.t]={until:G.day+PLAN.prepMax,ratio:campaignPower(n.id,p.t)/Math.max(1,warSideFor(p.t,n.id))}
   }
   if(p.kind==='conquest'&&how!=='aborted'){p.stage='consolidate';p.until=G.day+PLAN.consolidate}else n.plan=null}
 function planAlliance(id,best){
@@ -1736,43 +1823,80 @@ function planStep(n){const id=n.id,p=n.plan;
       if(allied(id,t)||sameBloc(id,t)||truceOn(id,t)||T.overlord===id||isFedFollower(id)||n.overlord>=0&&n.subType!=='tributary'){
         planEnd(n,'aborted','diplomatic commitments changed');return}
       if(G.enemies[id].size&&![...G.enemies[id]].every(e=>e===t)){planEnd(n,'aborted','another war intervened: postponed');return}
-      const mine=projPower(id,t),theirs=Math.max(1,warSideFor(t,id)),r=mine/theirs;const need=1.15+persona(id).caution*.6;
+      if(G.fog&&!p.scouted&&!spied(id,t)&&n.gold>spyCost(id,t)+campaignReserve(n)){
+        p.scouted=true;sendSpies(id,t);tally('planScout');planTrace(n,'sent spies before committing troops')
+      }
+      const mine=campaignPower(id,t),theirs=Math.max(1,warSideFor(t,id)),r=mine/theirs;const need=campaignNeed(id);
       if(r<need*.6&&G.day-p.since>90){planEnd(n,'aborted',`${T.name} has become too strong (odds ${r.toFixed(2)}): abandoned`);return}
       if(G.day-p.since>PLAN.prepMax){planEnd(n,'aborted','never got ready: abandoned');return}
       n.focus=t;if(p.sea)n.amphAt=G.day;
       // look for a partner who also has a quarrel with the target
-      if(!p.askAlly&&n.allies.size<3){p.askAlly=true;let best=-1,bv=0;for(const y of protectorCands(id)){if(y===t||allied(id,y)||atWar(id,y)||rel(y,t)>-15||!nations[y].alive)continue;const v=projPower(y,t)*(1+(-rel(y,t))/100);if(v>bv&&allyAccepts(y,id)){bv=v;best=y}}
+      if(!p.askAlly&&n.allies.size<3){p.askAlly=true;let best=-1,bv=0;for(const y of protectorCands(id)){if(y===t||allied(id,y)||atWar(id,y)||rel(y,t)>-15||!nations[y].alive)continue;const v=projPower(y,t,id)*(1+(-rel(y,t))/100);if(v>bv&&(y===player?!isFollower(y)&&!sameBloc(y,id):allyAccepts(y,id))){bv=v;best=y}}
         if(best>=0&&planAlliance(id,best)){planTrace(n,`allies with ${nations[best].name} against ${T.name}`)}}
       const transports=!p.sea||liftRoomMax(id)>=Math.min(20,divsOfNat(id).reduce((s,d)=>s+(d.dead?0:d.st.n),0)*.3);
-      const massed=borderShare(id,t)>=.45||p.sea;
-      if(G.day>=365&&G.day-p.since>=PLAN.prepMin&&r>=need&&transports&&(massed||G.day-p.since>180)){const w=declareWar(id,t,false,false,null,{type:'conquest',provs:p.obj.slice()});
+      const massed=borderShare(id,t)>=.45;
+      const ready=armyPower(id)>0&&n.gold>=campaignReserve(n)&&n.exh<.4;
+      if(!ready&&!p.rebuilding){p.rebuilding=true;planTrace(n,'rebuilding reserves before committing')}
+      if(ready)p.rebuilding=false;
+      if(G.day>=365&&G.day-p.since>=PLAN.prepMin&&ready&&r>=need&&transports&&(massed||p.sea||borderShare(id,t)>0&&G.day-p.since>180)){const w=declareWar(id,t,false,false,null,{type:'conquest',provs:p.obj.slice()});
         if(w){p.stage='war';p.since=G.day;p.pow0=armyPower(id);p.exh0=n.exh;planTrace(n,`declares war on ${T.name} (odds ${r.toFixed(2)}${massed?', army massed on the border':''})`);tally('planWar')}}
       return}
     if(p.stage==='war'){if(!atWar(id,t)){const got=p.obj.filter(q=>owner[q]===id).length;planEnd(n,got?'done':'failed',got?`peace with ${T.name}: gained ${got} of ${p.obj.length} objectives`:`peace with ${T.name} without gains`);return}
-      const pw=armyPower(id);if(p.bad&&pw>=p.pow0*.85&&n.exh<.35){p.bad=false;planTrace(n,'the army has recovered: reconsidering objectives')}
+      const heldNow=p.obj.filter(q=>G.ctrl[q]===id);
+      // Protect gains when an advance stalls and the field army is losing strength.
+      const pw=armyPower(id);
+      if(heldNow.length>(p.peak||0)){p.peak=heldNow.length;p.progress=G.day}
+      if(!p.limited&&heldNow.length&&G.day-(p.progress??p.since)>120&&
+         (pw<p.pow0*.8||n.gold<0||n.exh>p.exh0+.25)){
+        p.limited=true;p.obj=heldNow;
+        const w=warOf(id,t);if(w?.goal?.by===id)w.goal.provs=heldNow.slice();
+        planTrace(n,'advance stalled, seeking peace to keep '+heldNow.length+' gains');tally('planLimit')
+      }
+      if(p.bad&&pw>=p.pow0*.85&&n.exh<.35){p.bad=false;planTrace(n,'the army has recovered: reconsidering objectives')}
       if(!p.bad&&(pw<(p.pow0||pw)*.55||n.exh>Math.max(.55,p.exh0+.4))){p.bad=true;planTrace(n,'the war is going badly: looking for a way out');tally('planBad')}
       const held=p.obj.filter(q=>G.ctrl[q]===id).length;if(held<Math.ceil(p.obj.length*.7))p.held=false;else if(!p.held){p.held=true;planTrace(n,`holds ${held} of ${p.obj.length} objectives: ready to negotiate`)}
       return}}
   if(p.kind==='deter'){const sec=securityNeed(id);if(sec.need<.9||G.day-p.since>1460){planEnd(n,'done','the threat has receded');return}n.focus=p.t;
-    if(!p.asked){p.asked=true;let best=-1,bv=0;for(const y of protectorCands(id)){if(y===p.t||allied(id,y)||atWar(id,y)||!nations[y].alive)continue;const v=sharedThreat(id,y)+projPower(y,id)/Math.max(1,sidePower(id))*.3;if(v>bv&&allyAccepts(y,id)){bv=v;best=y}}
+    if(!p.asked){p.asked=true;let best=-1,bv=0;for(const y of protectorCands(id)){if(y===p.t||allied(id,y)||atWar(id,y)||!nations[y].alive)continue;const v=sharedThreat(id,y)+projPower(y,id,id)/Math.max(1,sidePower(id))*.3;if(v>bv&&(y===player?!isFollower(y)&&!sameBloc(y,id):allyAccepts(y,id))){bv=v;best=y}}
       if(best>=0&&planAlliance(id,best)){planTrace(n,`allies with ${nations[best].name} against ${nations[p.t].name}`)}}return}
   if(p.kind==='consolidate'){if(n.oe<.1&&n.exh<.15&&G.day-p.since>360)planEnd(n,'done','consolidated');return}}
 // share of id's field army standing on provinces that border t
 function borderShare(id,t){let a=0,b=0;for(const d of divsOfNat(id)){if(d.dead||d.sea)continue;b+=d.st.n;for(const q of M.nb[d.prov])if(G.ctrl[q]===t){a+=d.st.n;break}}return b?a/b:0}
 // how much the war plan wants peace now (feeds warAssess): positive = settle, negative = fight on
-function planPressure(id,e){const p=nations[id].plan;if(!p||p.kind!=='conquest'||p.stage!=='war'||p.t!==e)return 0;return (p.bad?12:0)+(p.held?6:-4)}
+function planPressure(id,e){const p=nations[id].plan;if(!p||p.kind!=='conquest'||p.stage!=='war'||p.t!==e)return 0;return (p.bad?12:0)+(p.limited?14:p.held?6:-4)}
 
-function aiGive(n){const id=n.id;if(G.enemies[id].size||(G.provsOf[id]||[]).length<8)return;
-  if(n.oe>.25&&rnd()<.06){const c=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&G.coreOf[p]!==id&&G.ctrl[p]===id&&!releaseWhy(id,p));
-    if(c.length){const p=c[(rnd()*c.length)|0];const kind=subjectsOf(id).length<3&&rnd()<.5?'vassal':'free';releaseProvince(id,p,kind,true);return}}
-  if(n.oe>.4&&rnd()<.012){const c=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&G.coreOf[p]===id&&G.ctrl[p]===id&&!releaseWhy(id,p));
-    if(c.length>=4){const p=c[(rnd()*c.length)|0];releaseProvince(id,p,subjectsOf(id).length<3&&rnd()<.5?'vassal':'free',true);return}}
-  if(rnd()<.004){const vs=subjectsOf(id).filter(v=>v.alive&&v.loy>=60).map(v=>v.id);
-    if(vs.length){const c=[];for(const p of (G.provsOf[id]||[]))if(owner[p]===id&&G.coreOf[p]===id&&G.ctrl[p]===id)for(const q of M.nb[p]){const o=G.ctrl[q];if(o>=0&&vs.includes(o)){c.push([p,o]);break}}
-      if(c.length){const [p,o]=c[(rnd()*c.length)|0];giftProvince(id,p,o,true);return}}}
-  if(rnd()<.015){const fr=[...(n.allies||[])].filter(a=>nations[a].alive).concat(subjectsOf(id).map(s=>s.id));if(!fr.length)return;
-    const c=[];for(const p of (G.provsOf[id]||[]))if(owner[p]===id&&G.coreOf[p]!==id&&G.ctrl[p]===id)for(const q of M.nb[p]){const o=G.ctrl[q];if(o>=0&&fr.includes(o)){c.push([p,o]);break}}
-    if(c.length){const [p,o]=c[(rnd()*c.length)|0];giftProvince(id,p,o,true)}}}
+function aiGive(n){
+  const id=n.id,land=G.provsOf[id]||[];
+  if(G.enemies[id].size||land.length<8)return;
+  // Look for a neighbour who can administer an exposed holding better than we can.
+  // Never pick a random interior core to give away or release.
+  if(rnd()>(n.oe>.25?.08:.022))return;
+  let best=null,high=0;
+  for(const p of land){
+    if(giveBlock(id,p))continue;
+    const core=G.coreOf[p]===id;
+    let home=0;const adj=new Map();
+    for(const q of M.nb[p]){
+      const x=owner[q];if(x===id)home++;
+      else if(x>=0&&G.ctrl[q]===x)adj.set(x,(adj.get(x)||0)+1)
+    }
+    if(core&&home>0)continue;
+    for(const [x,count] of adj){
+      const loyal=nations[x].overlord===id&&nations[x].loy>=60;
+      if(!(loyal||allied(id,x))||giftWhy(id,p,x))continue;
+      const score=(count-home)*2+(G.coreOf[p]===x?6:0)+n.oe*5-provValue(id,p)*.7;
+      if(score>high&&!cutsLand(id,new Set([p]))){best={p,x};high=score}
+    }
+    if(n.oe>.25&&(!core||n.oe>.4)&&!releaseWhy(id,p)){
+      const grp=releaseGroup(id,p);
+      const score=grp.reduce((v,q)=>v+(1-G.mor[q])*5+n.oe*5-provValue(id,q)*.5,0)-home;
+      if(score>high&&!cutsLand(id,new Set(grp))){best={p};high=score}
+    }
+  }
+  if(!best)return;
+  if(best.x!=null)giftProvince(id,best.p,best.x,true);
+  else releaseProvince(id,best.p,subjectsOf(id).length<3?'vassal':'free',true)
+}
 /* ================= SEPARATISM, REVOLTS AND CIVIL WAR =================
    Separatism is regional and builds from conditions, never from a timer: a different historic identity (the map's
    original country of the province), conquest, low morale, overextension, war exhaustion, distance from the capital
@@ -1842,7 +1966,16 @@ function revolt(mv){const from=mv.nat,F=nations[from];endMove(mv);if(mv.provs.le
   addLog(`Revolt! ${R.name} breaks away from ${F.name} with ${mv.provs.length} provinces${def?`; ${def} units of the garrison defect`:''}.`,from===player?'bad':'info',true);
   const w=declareWar(R.id,from,false,true,'force');
   for(const a of (G.sepAid||[]).filter(a=>a.tgt===from)){const by=a.by;if(!nations[by].alive)continue;payGold(by,R.id,Math.min(nations[by].gold*.1,80),'separatists');addRel(R.id,by,40);
-    if(w&&!atWar(by,from)&&!sameBloc(by,from)&&!allied(by,from)&&(by===player?false:sidePower(by)>aiOutlook(by,from)*.8&&rnd()<.5)){w.att.add(by);recomputeEnemies();addLog(`${nations[by].name} enters the war on the side of ${R.name}.`,'info',from===player)}}}
+    if(!w||atWar(by,from)||sameBloc(by,from)||allied(by,from))continue;
+    const join=()=>{
+      if(!G.wars.includes(w)||!w.att.has(R.id)||w.def.has(by)||w.att.has(by))return;
+      w.att.add(by);recomputeEnemies();if(by===player)G.stats.wars++;
+      addLog(`${nations[by].name} enters the war on the side of ${R.name}.`,'info',from===player||by===player)
+    };
+    if(by===player)modal('Back the uprising?',`<p>You helped fund ${esc(R.name)}. Enter its war against ${esc(nations[w.lead[1]].name)}?</p>`,[['Stay out',null],['Join the war',join]]);
+    else if(sidePower(by)>aiOutlook(by,from)*.8&&rnd()<.5)join()
+  }
+}
 // civil war: a whole country loses its legitimacy and splits along its most disaffected region
 function civilWarCheck(n){const id=n.id,provs=(G.provsOf[id]||[]).filter(p=>owner[p]===id);if(provs.length<16||n.cap<0)return;let s=0,w=0;for(const p of provs){s+=G.mor[p]*G.pop[p];w+=G.pop[p]}const L=w?s/w:1;
   if(G.day-(n.cwAt??-1e9)<3650||!(L<.3&&(n.exh>.5||n.gold<-n.inc*6||(n.cap>=0&&G.ctrl[n.cap]!==id))))return;if(rnd()>.25)return;
@@ -1860,11 +1993,25 @@ function aiSepAid(n){const id=n.id;if(!diploTurn(n))return;const mine=(G.sepAid|
 function yearTick(){
   for(const n of nations){if(!n.alive)continue;const pc=nationStats(n.id).prov;if(n.provY&&pc<n.provY*(1-RULES.vacLoss)&&!n.vac){n.vac=RULES.vacDays;if(isAI(n.id))addLog(`${n.name} is collapsing. Its lands are vulnerable.`,'info')}n.provY=pc;n.incY=n.incL||n.inc;n.incL=n.inc;
     if(!n.golden&&rnd()<RULES.goldenChance&&pc>3){n.golden=RULES.goldenDays;addLog(`${n.name} enters a golden age.`,n.id===player?'good':'info',n.id===player)}}
-  // coalitions against aggressive expanders
-  for(const n of nations){if(!n.alive||n.ae+coercion(n.id)*.5<RULES.coalAE)continue;const nb=neighbours(n.id).filter(x=>isAI(x)&&!sameBloc(x,n.id)&&!atWar(x,n.id));if(nb.length<2)continue;
-    const members=nb.slice(0,RULES.coalMax);G.coal=G.coal.filter(c=>c.target!==n.id);G.coal.push({target:n.id,members:new Set(members),until:G.day+RULES.coalDays});
-    nb.forEach(x=>addRel(x,n.id,-20));addLog(`${nb.length} nations form a coalition against ${n.name}.`,n.id===player?'bad':'info',n.id===player);
-    if(rnd()<.5)declareWar(nb[0],n.id,true);n.ae*=.6}
+  for(const n of nations){
+    if(!n.alive||n.ae+coercion(n.id)*.5<RULES.coalAE)continue;
+    const nb=neighbours(n.id).filter(x=>!sameBloc(x,n.id)&&!atWar(x,n.id));
+    if(nb.length<2)continue;
+    const form=partners=>{
+      if(partners.length<2||!n.alive)return;
+      const members=partners.slice(0,RULES.coalMax);
+      G.coal=G.coal.filter(c=>c.target!==n.id);
+      G.coal.push({target:n.id,members:new Set(members),until:G.day+RULES.coalDays});
+      partners.forEach(x=>addRel(x,n.id,-20));
+      addLog(`${members.length} nations form a coalition against ${n.name}.`,n.id===player?'bad':'info',n.id===player||members.includes(player));
+      if(rnd()<.5)declareWar(members.find(isAI),n.id,true);
+      n.ae*=.6
+    };
+    if(nb.slice(0,RULES.coalMax).includes(player)){
+      modal('Join a coalition?',`<p>Neighbours want to oppose ${esc(n.name)}. For ${Math.round(RULES.coalDays/365)} years you will automatically join their wars with this nation unless protected by a truce. They may attack immediately. Joining costs 20 relations with ${esc(n.name)}.</p>`,
+        [['Stay out',()=>form(nb.filter(isAI))],['Join coalition',()=>form(nb)]])
+    }else form(nb.filter(isAI))
+  }
   G.coal=G.coal.filter(c=>c.until>G.day&&nations[c.target].alive);
 }
 let nbrC=null;
@@ -1874,23 +2021,75 @@ function neighbours(id){if(!nbrC||nbrC.g!==G||nbrC.day!==G.day||nbrC.v!==(G.ctrl
 let navC=null;function navyPow(id){if(!navC||navC.g!==G||navC.day!==G.day){navC={g:G,day:G.day,a:new Float64Array(nations.length+8)};if(G.fleets)for(const f of G.fleets){if(f.dead)continue;const st=fstats(f);if(f.nat<navC.a.length)navC.a[f.nat]+=st.atk+st.def*.5}}return navC.a[id]||0}
 function natKm(id){let s=0;for(const p of (G.provsOf[id]||[]))if(owner[p]===id)s+=M.prov.km[p];return s}
 // reach: can a project power to b? 1 = shared border; falls with distance over land; overseas it depends on sea power
-function reach(a,b){const r=reachParts(a,b);return Math.max(r.land,r.sea)}
+function reach(a,b,view=a){const r=reachParts(a,b,view);return Math.max(r.land,r.sea)}
 // landmass of every province (connected over land, straits included); computed once per map
 function landMass(){if(M.lmass)return M.lmass;const c=new Int32Array(M.P).fill(-1);let k=0;for(let s=0;s<M.P;s++){if(c[s]>=0||!landP(s))continue;const q=[s];c[s]=k;for(let i=0;i<q.length;i++)for(const r of M.nb[q[i]])if(c[r]<0&&landP(r)){c[r]=k;q.push(r)}k++}M.lmass=c;return c}
 // power a can actually bring to bear on b: its whole side over land, but overseas only as much as its navy can carry and cover
-function projPower(a,b,view){const r=reachParts(a,b);const sp=view==null||view===a?sidePower(a):aiOutlook(view,a);return Math.max(sp*r.land,Math.min(sp,navyPow(a)*2.5+40)*r.sea)}
-let rpC=null;function reachParts(a,b){if(!rpC||rpC.g!==G||rpC.d!==G.day){rpC={g:G,d:G.day,m:new Map()}}const k=a*4096+b;let v=rpC.m.get(k);if(!v){v=reachCalc(a,b);rpC.m.set(k,v)}return v}
-function reachCalc(a,b){const L=v=>({land:v,sea:0});if(a===b)return L(1);if(neighbours(a).includes(b))return L(1);for(const s of subjectsOf(a))if(neighbours(s.id).includes(b))return L(.8);for(const x of nations[a].allies||[])if(nations[x].alive&&neighbours(x).includes(b))return L(.55);
+function projPower(a,b,view){const r=reachParts(a,b,view);const sp=view==null||view===a?sidePower(a):aiOutlook(view,a);return Math.max(sp*r.land,Math.min(sp,seenNavy(view??a,a)*2.5+40)*r.sea)}
+// A remote fleet is not evidence available to an unassisted observer.
+function seenNavy(view,id){
+  if(!G.fog||view===id||friendly(view,id)||spied(view,id))return navyPow(id);
+  let power=0;
+  for(const f of G.fleets){
+    if(f.dead||f.nat!==id)continue;
+    const level=seeLevel(view,f,'fleet');
+    if(level===2){const s=fstats(f);power+=s.atk+s.def*.5}
+    else if(level===1)power+=10
+  }
+  return power
+}
+let rpC=null;function reachParts(a,b,view=a){if(!rpC||rpC.g!==G||rpC.d!==G.day){rpC={g:G,d:G.day,m:new Map()}}const k=(G.fog?view*4096*4096:0)+a*4096+b;let v=rpC.m.get(k);if(!v){v=reachCalc(a,b,view);rpC.m.set(k,v)}return v}
+function reachCalc(a,b,view=a){const L=v=>({land:v,sea:0});if(a===b)return L(1);if(neighbours(a).includes(b))return L(1);for(const s of subjectsOf(a))if(neighbours(s.id).includes(b))return L(.8);for(const x of nations[a].allies||[])if(nations[x].alive&&neighbours(x).includes(b))return L(.55);
   const ca=nations[a].cap,cb=nations[b].cap;if(ca<0||cb<0)return L(0);const d=Math.hypot(M.prov.lx[ca]-M.prov.lx[cb],M.prov.ly[ca]-M.prov.ly[cb])*G.kmpx;
   // over land only on the same landmass, falling with the distance from a's nearest province to b's capital
   let land=0;const lm=landMass(),k=lm[cb];if(k>=0){let dm=1e9;const {lx,ly}=M.prov;for(const p of (G.provsOf[a]||[]))if(lm[p]===k){const x=Math.hypot(lx[p]-lx[cb],ly[p]-ly[cb]);if(x<dm)dm=x}if(dm<1e9)land=clamp(1-dm*G.kmpx/1500,0,.8)}let sea=0;
-  if(hasSeaAccess(a)&&hasSeaAccess(b)){const np=navyPow(a);let nb=navyPow(b);for(const x of nations[b].allies||[])nb+=navyPow(x)*.5;sea=clamp(np/(np+nb+40),0,1)*.9*clamp(1.15-d/4500,.2,1)}
+  if(hasSeaAccess(a)&&hasSeaAccess(b)){const np=seenNavy(view,a);let nb=seenNavy(view,b);for(const x of nations[b].allies||[])nb+=seenNavy(view,x)*.5;sea=clamp(np/(np+nb+40),0,1)*.9*clamp(1.15-d/4500,.2,1)}
   return {land,sea}}
 let _bn=null;function divsOfNat(id){if(!_bn||_bn.g!==G||_bn.k!==G.nextDiv||_bn.n!==G.divs.length){const a=nations.map(()=>[]);for(const d of G.divs)(a[d.nat]||(a[d.nat]=[])).push(d);_bn={g:G,k:G.nextDiv,n:G.divs.length,a}}return _bn.a[id]||[]}
 function armyPower(id){let s=0;for(const d of divsOfNat(id))if(!d.dead)s+=(d.st.sa+d.st.ha*2+d.st.def*.5+d.st.bt*.5)*d.str*(.5+d.org/Math.max(1,d.st.org)*.5);return s}
 function sidePower(id){let s=armyPower(id);for(const x of subjectsOf(id))if(x.subType==='vassal')s+=armyPower(x.id);for(const a of nations[id].allies)if(nations[a].alive)s+=armyPower(a)*.5;return s}
 
 /* ---- wars & peace ---- */
+function callChance(x,partner,enemy,defence,view=x){
+  const n=nations[x],pa=persona(x);
+  const commitment=pa.honour*.32+rel(x,partner)/250+trustOf(x,partner)/300;
+  const interest=grievance(x,enemy)/180-rel(x,enemy)/350+reach(x,enemy,view)*.15;
+  const strain=n.exh*.5+(n.gold<0?.15:0)+(G.enemies[x].size&&!atWar(x,enemy)?.25:0);
+  return clamp((defence?.52:.08)+commitment+interest-strain,.05,.98)
+}
+function refuseCall(x,partner,kind){
+  if(kind==='defence'){
+    nations[x].allies.delete(partner);nations[partner].allies.delete(x);addRel(partner,x,-40)
+  }else if(kind==='guarantee'){
+    dropGuarantee(x,partner);addRel(partner,x,-25)
+  }else addRel(partner,x,-5);
+  memo(partner,x,'abandoned',kind==='attack'?-4:-12);
+  if(x===player||partner===player)addLog(nations[x].name+' refuses to help '+nations[partner].name+
+    (kind==='defence'?'. The alliance is broken.':kind==='guarantee'?'. The guarantee is withdrawn.':'.'),'bad')
+}
+function callPartners(w,a,t){
+  const called=new Set();
+  function ask(x,partner,enemy,kind){
+    if(called.has(x)||!nations[x].alive||w.att.has(x)||w.def.has(x)||truceYoung(x,enemy)||sameBloc(x,enemy))return;
+    called.add(x);
+    const attack=kind==='attack',side=attack?w.att:w.def,other=attack?w.def:w.att;
+    const join=()=>{side.add(x);tally('joined_'+kind)};
+    if(x!==player){
+      if(atWar(x,enemy)||rnd()<callChance(x,partner,enemy,!attack))join();
+      else refuseCall(x,partner,kind);
+      return
+    }
+    const valid=()=>G.wars.includes(w)&&side.has(partner)&&other.has(enemy)&&!other.has(x)&&!side.has(x);
+    const penalty=attack?'Refusing costs 5 relations.':kind==='defence'?'Refusing breaks the alliance and costs 40 relations.':'Refusing withdraws the guarantee and costs 25 relations.';
+    modal(kind==='guarantee'?'You guaranteed their independence':'An ally asks for help',
+      '<p>'+esc(nations[partner].name)+(attack?' asks you to attack ':' asks you to defend it against ')+esc(nations[enemy].name)+'. '+penalty+'</p>',
+      [['Refuse',()=>{if(valid())refuseCall(x,partner,kind)}],['Join the war',()=>{if(valid()){join();recomputeEnemies();G.stats.wars++;addLog('You join the war against '+nations[enemy].name+'.','info')}}]])
+  }
+  for(const x of [...nations[t].allies])ask(x,t,a,'defence');
+  for(const x of guarOf(t))ask(x,t,a,'guarantee');
+  for(const x of nations[a].allies)ask(x,a,t,'attack');
+  return called
+}
 function declareWar(a,b,quiet,noAllies,opt,goal){
   if(!nations[a].alive||!nations[b].alive||atWar(a,b)||a===b)return null;
   let ta=nations[b].overlord>=0&&(nations[b].subType==='vassal'||nations[b].subType==='protectorate')&&nations[b].overlord!==a?nations[b].overlord:b;
@@ -1904,17 +2103,14 @@ function declareWar(a,b,quiet,noAllies,opt,goal){
   for(const s of subjectsOf(ta))if(s.subType==='vassal'||s.subType==='protectorate')w.def.add(s.id);
   if(ta!==b)w.def.add(b);
   for(const m of fedFollowers(ta))w.def.add(m);for(const m of fedFollowers(a))if(!w.def.has(m))w.att.add(m);
-  if(!noAllies){for(const al of nations[ta].allies)if(nations[al].alive&&!w.att.has(al)&&!truceYoung(al,a)&&(al===player?false:rnd()<.85))w.def.add(al);
-    for(const al of nations[a].allies)if(nations[al].alive&&!w.def.has(al)&&!truceYoung(al,ta)&&(al===player?false:rnd()<.5))w.att.add(al);
-    for(const g of guarOf(ta))if(g!==a&&g!==player&&!w.def.has(g)&&!w.att.has(g)&&!truceYoung(g,a)&&!sameBloc(g,a)&&rnd()<.55+.08*aiIQ(g))w.def.add(g);
-    for(const c of G.coal){if(c.target===a&&c.members.has(ta))for(const m of c.members){if(m!==player&&nations[m].alive&&!w.att.has(m)&&!truceOn(m,a))w.def.add(m)}
-      if(c.target===ta&&c.members.has(a))for(const m of c.members){if(m!==player&&nations[m].alive&&!w.def.has(m)&&!truceOn(m,ta))w.att.add(m)}}
-    confCall(w,a,ta);if(ta!==b)confCall(w,a,b)}
+  if(!noAllies){
+    for(const c of G.coal){if(c.target===a&&c.members.has(ta))for(const m of c.members){if(nations[m].alive&&!w.att.has(m)&&!truceOn(m,a))w.def.add(m)}
+      if(c.target===ta&&c.members.has(a))for(const m of c.members){if(nations[m].alive&&!w.def.has(m)&&!truceOn(m,ta))w.att.add(m)}}
+    const called=callPartners(w,a,ta);
+    confCall(w,a,ta,called);if(ta!==b)confCall(w,a,b,called)}
   G.wars.push(w);recomputeEnemies();addRel(a,ta,-50);{const k=a*4096+(G.cb?.get(a*4096+b)>G.day?b:ta);if(G.cb&&G.cb.get(k)>G.day){G.cb.delete(k)}else nations[a].ae+=2}if(w.att.has(player)||w.def.has(player))G.stats.wars++;
   const txt=`${nations[a].name} declares war on ${nations[ta].name}`+(w.def.size+w.att.size>2?` (${w.att.size} vs ${w.def.size} nations)`:'')+'.';
   const pl=w.def.has(player)||w.att.has(player);addLog(txt,w.def.has(player)?'bad':pl?'info':'info',w.def.has(player));
-  if(!noAllies&&player>=0&&nations[ta].allies.has(player)&&!w.att.has(player)&&!w.def.has(player)&&!truceYoung(player,a)){const al=ta;modal('An ally asks for help',`<p>${esc(nations[al].name)} has been attacked by ${esc(nations[a].name)} and calls on you to join the war.</p>`,[['Refuse',()=>{nations[al].allies.delete(player);nations[player].allies.delete(al);addRel(al,player,-40);addLog(`You refused to help ${nations[al].name}. The alliance is broken.`,'bad')}],['Join the war',()=>{w.def.add(player);recomputeEnemies();addLog(`You join the war against ${nations[a].name}.`,'info')}]])}
-  if(!noAllies&&player>=0&&nations[player].guar&&nations[player].guar.has(ta)&&!nations[ta].allies.has(player)&&!w.att.has(player)&&!w.def.has(player)&&a!==player&&!truceYoung(player,a)){const al=ta;modal('You guaranteed their independence',`<p>${esc(nations[a].name)} has attacked ${esc(nations[al].name)}, which you promised to protect.</p>`,[['Withdraw the guarantee',()=>{dropGuarantee(player,al);addRel(al,player,-25);addLog(`You withdrew your guarantee of ${nations[al].name}.`,'bad')}],['Join the war',()=>{w.def.add(player);recomputeEnemies();addLog(`You join the war to protect ${nations[al].name}.`,'info')}]])}
   return w}
 /* ================= NATIONAL CHARACTER, MEMORY AND THE VALUE OF LAND =================
    Every nation has a lasting character (drawn once, partly shaped by its situation), remembers what others did to it,
@@ -1974,7 +2170,7 @@ function warStats(){if(wsC&&wsC.g===G&&wsC.day===G.day&&wsC.v===(G.ctrlV||0))ret
 const occShare=id=>{const s=warStats();return s.pop[id]?s.occ[id]/s.pop[id]:0};
 function pairScore(a,b){ // from a's perspective, -100..100
   const w=warOf(a,b),s=warStats();let v=100*(s.pop[b]?s.occW[b]/s.pop[b]:0)-100*(s.pop[a]?s.occW[a]/s.pop[a]:0);if(w)v+=(w.att.has(a)?1:-1)*(w.bal||0);
-  const pa=armyPower(a),pb=armyPower(b);v+=clamp((pa-pb)/(pa+pb+1)*20,-15,15);return clamp(Math.round(v),-100,100)}
+  const pa=armyPower(a),pb=seenArmyPower(a,b);v+=clamp((pa-pb)/(pa+pb+1)*20,-15,15);return clamp(Math.round(v),-100,100)}
 
 /* ---- peace terms ---- */
 // provinces of b that a (or a subject bound to a) controls and could take in a peace
@@ -1989,11 +2185,7 @@ function termProvs(a,b,terms){if(terms.provs)return terms.provs.filter(p=>owner[
 function pickProvinces(a,b,budget){const occ=occupiedBy(a,b);if(!occ.length)return [];const s=warStats();const B=nations[b];
   const costOf=p=>G.pop[p]*(p===B.cap?1.6:1)*(G.coreOf[p]===b?1.15:.8)*(G.coreOf[p]===a||G.orig&&G.orig[p]===a?.75:1)/Math.max(1e-9,s.pop[b])*110;
   const w0=warOf(a,b),goalP=new Set(w0&&w0.goal&&w0.goal.by===a&&w0.goal.provs||[]);
-  const mine=new Set(G.provsOf[a]||[]);const chosen=[],got=new Set();let spent=0;const left=new Set(occ);
-  for(let k=0;k<occ.length&&left.size;k++){let best=-1,bv=-1e9;
-    for(const p of left){let adj=0;for(const q of M.nb[p])if((owner[q]===a&&mine.has(q))||got.has(q))adj++;const v=provValue(a,p)*(adj?1+.25*adj:.55)*(goalP.has(p)?1.8:1)/(costOf(p)+1);if(v>bv){bv=v;best=p}}
-    const c=costOf(best);left.delete(best);if(spent+c>budget)continue;spent+=c;chosen.push(best);got.add(best)}
-  return chosen}
+  return landBid(a,b,occ,occ.length,budget,costOf,goalP)}
 
 /* ---- making peace ---- */
 function makePeace(a,b,terms){ // a = the side that gains, b = the side that gives; terms {provs|prov, sub, gold}
@@ -2074,7 +2266,7 @@ function warAssess(me,e){const n=nations[me],w=warOf(me,e);const iq=aiIQ(me),P=p
   // imperfect judgement: a lasting bias (re-drawn every ~6 months), larger for less able leaders and for the overconfident
   proj+=(hash01(me*31+e,7,Math.floor(G.day/180))-.5)*(6-iq)*6+(P.ambition-.5)*8-(P.caution-.5)*6;
   // a war fought for a goal is not given up lightly while the goal is still in reach
-  if(w&&w.goal&&w.goal.by===me&&ratio>.8)proj+=8+P.ambition*10;
+  if(w&&w.goal&&w.goal.by===me&&ratio>.8&&!(n.plan?.limited&&n.plan.t===e))proj+=8+P.ambition*10;
   let pressure=n.exh*38;
   if(n.gold<0)pressure+=8+Math.min(22,-n.gold/Math.max(10,n.inc)*2);
   const mpMax=Math.max(1,natPopCached(me)*1000*.05);if(n.mp<mpMax*.08)pressure+=12;
@@ -2084,7 +2276,7 @@ function warAssess(me,e){const n=nations[me],w=warOf(me,e);const iq=aiIQ(me),P=p
   // early resolve: nations do not give in during the first months unless they are being crushed
   const resolve=12*Math.max(0,1-days/120);
   return {sc,proj,pressure,will:pressure-proj-resolve,ratio,tr}}
-function alliedHelp(me,e,w){if(!w)return 0;const side=w.att.has(me)?w.att:w.def;let s=0;for(const x of side)if(x!==me&&nations[x].alive&&atWar(x,e))s+=armyPower(x)*(sameBloc(x,me)?.9:.6);return s}
+function alliedHelp(me,e,w){if(!w)return 0;const side=w.att.has(me)?w.att:w.def;let s=0;for(const x of side)if(x!==me&&nations[x].alive&&atWar(x,e))s+=seenArmyPower(me,x)*(sameBloc(x,me)?.9:.6);return s}
 // does b accept terms that give a the advantage? (works for the player's proposals and between AI nations alike)
 function peaceVerdict(a,b,terms){if(!warOf(a,b))return {ok:false,why:'notwar',margin:-99};if(terms.sub&&(!subjectFits(a,b,terms.sub)||nations[b].overlord>=0||terms.sub!=='tributary'&&subjectsOf(b).length))return {ok:false,why:'subject',margin:-99};
   const v=warAssess(b,a),c=peaceCost(a,b,terms);const margin=v.will-c+3;
@@ -2159,14 +2351,17 @@ function allyValue(a,y){const iq=aiIQ(a);let s=rel(a,y)/6;const me=Math.max(1,si
   if(iq>=2)for(const x of nations[y].allies){if(x!==a&&nations[x].alive&&rel(a,x)<-20)s-=8}
   if(iq>=3){for(const x of neighbours(a)){if(x===y||allied(a,x))continue;const xp=aiOutlook(a,x);if(xp>me*1.2){if(allied(y,x))s-=9;else if(rel(y,x)<0||atWar(y,x))s+=6}}
     if(neighbours(a).includes(y)&&yp>me*1.2)s+=5; // better a strong neighbour as a friend than as a threat
-    for(const e of (G.enemies[y]||[]))if(!atWar(a,e)&&!allied(a,e)&&sidePower(e)>me*.8)s-=5} // would drag me into a big war
+    for(const e of (G.enemies[y]||[]))if(!atWar(a,e)&&!allied(a,e)&&perceivedSide(a,e)>me*.8)s-=5} // would drag me into a big war
   return s}
 // would y accept an alliance with a? the same test for every proposer
 function allyAccepts(y,a){return !isFollower(y)&&!isFollower(a)&&!sameBloc(a,y)&&!atWar(a,y)&&rel(y,a)>-10&&nations[y].allies.size<3&&nations[a].allies.size<3&&allyValue(y,a)>=3}
 function formAlliance(a,y){if(nations[a].allies.size>=3||nations[y].allies.size>=3||atWar(a,y)||allied(a,y)||sameBloc(a,y))return;const A=nations[a],Y=nations[y];A.allies.add(y);Y.allies.add(a);addRel(a,y,25);A.aS=A.aS||{};A.aS[y]=G.day;Y.aS=Y.aS||{};Y.aS[a]=G.day;tally('alliance');
   addLog(a===player?`${Y.name} accepts an alliance with you.`:y===player?`You are now allied with ${A.name}.`:`${A.name} and ${Y.name} form an alliance.`,a===player||y===player?'good':'info',a===player||y===player)}
-function allianceOfferModal(from){G.pending=true;running=false;syncSpeed();const F=nations[from];
-  modal(`${F.name} proposes an alliance`,`<p>${esc(F.name)} offers a defensive and offensive alliance. Allies are called into each other's wars.</p>`,[['Decline',()=>{G.pending=false;addRel(from,player,-5)}],['Accept',()=>{G.pending=false;if(!vGate(player,'ally',from)){toast('Your overlord does not allow this alliance.','bad');return}formAlliance(from,player)}]]);return true}
+function allianceOfferModal(from){
+  const n=nations[from];n.allyAsk=n.allyAsk||{};
+  if(G.day-(n.allyAsk[player]??-9999)<180)return false;
+  n.allyAsk[player]=G.day;G.pending=true;running=false;syncSpeed();const F=nations[from];
+  modal(`${F.name} proposes an alliance`,`<p>${esc(F.name)} offers a defensive and offensive alliance. Allies are called into each other's wars.</p>`,[['Decline',()=>{G.pending=false}],['Accept',()=>{G.pending=false;if(!vGate(player,'ally',from)){toast('Your overlord does not allow this alliance.','bad');return}formAlliance(from,player)}]]);return true}
 function aiAllyCheck(n){const id=n.id;n.aS=n.aS||{};
   for(const y of [...n.allies]){if(n.aS[y]===undefined)n.aS[y]=G.day}
   for(const k of Object.keys(n.aS))if(!n.allies.has(+k))delete n.aS[k];
@@ -2187,14 +2382,14 @@ function dropGuarantee(g,t,why){const n=nations[g];if(!n.guar||!n.guar.has(t))re
 const ULT={pairGap:365,ownGap:90,gold:1.35,prov:2.0,credible:.6,minGold:40};
 const coercion=a=>nations[a].coerce||0;
 // how likely g is to fight a on t's behalf (0..1), already scaled by g's reach
-function willDefend(g,t,a){if(g===a||!nations[g].alive||allied(g,a)||sameBloc(g,a))return 0;let w=.25+persona(g).honour*.45+rel(g,t)/200-Math.max(0,rel(g,a))/250+coercion(a)*.03+grievance(g,a)/300;
-  if(atWar(g,a))w+=.35;if(G.enemies[g].size&&!atWar(g,a))w-=.25;return clamp(w,0,1)*reach(g,t)}
-function ultDefenders(t,a){const out=new Map();for(const g of guarOf(t))out.set(g,willDefend(g,t,a));for(const g of orgDefenders(t))out.set(g,Math.max(out.get(g)||0,willDefend(g,t,a)+.25));return out}
+function willDefend(g,t,a,view=g){if(g===a||!nations[g].alive||allied(g,a)||sameBloc(g,a))return 0;let w=.25+persona(g).honour*.45+rel(g,t)/200-Math.max(0,rel(g,a))/250+coercion(a)*.03+grievance(g,a)/300;
+  if(atWar(g,a))w+=.35;if(G.enemies[g].size&&!atWar(g,a))w-=.25;return clamp(w,0,1)*reach(g,t,view)}
+function ultDefenders(t,a,view=t){const out=new Map();for(const g of guarOf(t))out.set(g,willDefend(g,t,a,view));for(const g of orgDefenders(t))out.set(g,Math.max(out.get(g)||0,willDefend(g,t,a,view)+.25));return out}
 // > 1: the target ought to give in. view = whose estimates of the unknowns are used (the target deciding, or the demander planning)
 function ultBalance(a,t,kind,stake,view){
   const seen=(x)=>x===view?sidePower(x):aiOutlook(view,x);
   let threat=Math.max(seen(a)*.1,projPower(a,t,view===a?a:view));if(G.enemies[a].size)threat*=.65;
-  let def=seen(t);for(const [g,w] of ultDefenders(t,a))def+=seen(g)*w*.8;if(G.enemies[t].size)def*=.7;
+  let def=seen(t);for(const [g,w] of ultDefenders(t,a,view))def+=seen(g)*w*.8;if(G.enemies[t].size)def*=.7;
   let need=kind==='prov'?ULT.prov:ULT.gold;
   if(kind==='prov'){const p=stake;need*=1+provValue(t,p)/25+(G.coreOf[p]===t?.25:0)+(p===nations[t].cap?3:0)-(G.orig&&G.orig[p]===a&&G.coreOf[p]!==t?.3:0)}
   else need*=.8+clamp(stake/Math.max(30,nations[t].inc*12),0,1.5);
@@ -2204,7 +2399,7 @@ function ultimatumReply(a,t,kind,stake){const b=ultBalance(a,t,kind,stake,t);con
 function ultCB(a,t){G.cb=G.cb||new Map();G.cb.set(a*4096+t,G.day+180)}
 // gold demanded: what the target can pay now, at most half a year of its income, less after recent payments to anyone
 function ultGold(a,t){const n=nations[t];const paid=(n.ultPaid||[]).filter(d=>G.day-d<1095).length;const g=Math.round(Math.min(n.inc*6,Math.max(0,n.gold)*.8)/(1+paid));return g>=ULT.minGold?g:0}
-function ultProv(a,t){let best=-1,bv=-1;for(const p of (G.provsOf[t]||[])){if(G.ctrl[p]!==t||owner[p]!==t||p===nations[t].cap||!landP(p))continue;if(![...M.nb[p]].some(q=>G.ctrl[q]===a))continue;const v=provValue(a,p)/(1+provValue(t,p)*.04);if(v>bv){bv=v;best=p}}return (G.provsOf[t]||[]).length>3?best:-1}
+function ultProv(a,t){let best=-1,bv=0;for(const p of (G.provsOf[t]||[])){if(G.ctrl[p]!==t||owner[p]!==t||p===nations[t].cap||!landP(p))continue;if(![...M.nb[p]].some(q=>G.ctrl[q]===a))continue;const edges=[...M.nb[p]].filter(q=>owner[q]===a).length;const v=(provValue(a,p)+edges*2-(cutsLand(t,new Set([p]))?12:0))/(1+provValue(t,p)*.04);if(v>bv){bv=v;best=p}}return (G.provsOf[t]||[]).length>3?best:-1}
 function ultimatumAllowed(a,t){G.ultAt=G.ultAt||new Map();const A=nations[a];const l=G.ultAt.get(a*4096+t);
   if(atWar(a,t)||allied(a,t)||sameBloc(a,t)||A.overlord===t||nations[t].overlord===a)return 'Not possible with this nation.';
   if(A.overlord>=0&&A.subType!=='tributary')return 'Your overlord conducts your foreign policy.';if(isFedFollower(a))return 'Your federation conducts foreign policy.';if(truceOn(a,t))return 'A truce is in force.';
@@ -2237,7 +2432,7 @@ function ultimatumModal(t){const P=player,T=nations[t];const g=ultGold(P,t),p=ul
   modal('Ultimatum to '+T.name,`<p>Demand something from ${esc(T.name)} under threat of war. If they give in, you get it with no war but gain infamy and a reputation for coercion that makes others wary. If they refuse a credible threat, you get a just cause for war for 6 months.</p><p class="muted small">${bad?esc(bad):`Your advisers' estimate: gold demand — ${g?say(est('gold')):'they have nothing worth taking'}; province demand — ${p>=0?say(est('prov')):'no border province'}. They count their allies, guarantors, your reach and what is at stake.`}</p>`,
     [['Cancel',null],[g?`Demand ${fmt(g)} gold`:'Nothing to demand',()=>{if(bad)return toast(bad,'bad');if(!g)return;sendUltimatum(P,t,'gold');renderInfo()}],[p>=0?`Demand ${M.prov.n[p]}`:'No border province to demand',()=>{if(bad)return toast(bad,'bad');if(p<0)return;sendUltimatum(P,t,'prov');renderInfo()}]]);$('modalBody').children[1].append(helpBtn('ultimatums','How ultimatums work'))}
 // AI: coercion is one course of action among others; it needs a credible edge and must be worth the infamy
-function aiCoerce(n){const id=n.id;if(G.enemies[id].size||n.exh>.25||(n.overlord>=0&&n.subType!=='tributary'))return;const pa=persona(id),iq=aiIQ(id);
+function aiCoerce(n){const id=n.id;if(n.plan?.stage==='prepare'||n.plan?.stage==='consolidate'||n.plan?.kind==='consolidate'||G.enemies[id].size||n.exh>.25||(n.overlord>=0&&n.subType!=='tributary'))return;const pa=persona(id),iq=aiIQ(id);
   if(rnd()>.22*(pa.greed+pa.ambition))return;if(n.ae+coercion(id)*.5>8+pa.ambition*8-(iq>=3?2:0))return;
   const cand=new Set(neighbours(id));for(const s of subjectsOf(id))for(const x of neighbours(s.id))cand.add(x);let best=null;
   for(const t of cand){if(t===id||!nations[t].alive||ultimatumAllowed(id,t)||(t===player&&G.pending))continue;
@@ -2251,7 +2446,7 @@ function aiDiplo(n){if(!diploTurn(n))return;const id=n.id,iq=aiIQ(id);n.guar=n.g
   if(n.gold>400&&!G.enemies[id].size&&rnd()<.15){let best=-1,bv=4;for(const y of protectorCands(id)){if(y===id||allied(id,y)||atWar(id,y)||rel(id,y)>20)continue;const v=allyValue(id,y);if(v>bv){bv=v;best=y}}if(best>=0){payGold(id,best,50,'gift');addRel(id,best,15);tally('gift');if(best===player)addLog(`${n.name} sends you a gift of 50 gold.`,'good')}}
   if(G.enemies[id].size)return;
   if(!isFollower(id)&&n.guar.size<3&&rnd()<.04){const me=sidePower(id);const cand=new Set();for(const x of neighbours(id)){cand.add(x);for(const y of neighbours(x))cand.add(y)}
-    for(const y of cand){if(y===id||n.guar.has(y)||allied(id,y)||atWar(id,y)||sameBloc(id,y)||rel(id,y)<0||sidePower(y)>me*.7)continue;
+    for(const y of cand){if(y===id||n.guar.has(y)||allied(id,y)||atWar(id,y)||sameBloc(id,y)||rel(id,y)<0||perceivedSide(id,y)>me*.7)continue;
       const yp=aiOutlook(id,y);let threat=false;for(const x of neighbours(y))if(x!==id&&!allied(id,x)&&rel(id,x)<20&&(aiOutlook(id,x)>yp*1.5||remembers(y,x,'coerced',1095))){threat=true;break}
       if(threat){giveGuarantee(id,y);break}}}
 }
@@ -2433,19 +2628,20 @@ function aiMonth(n){
   n.tax=n.gold<0?2:n.avgMor<.4?0:1;aiGive(n);
   // recruit
   const mine=G.divs.filter(d=>!d.dead&&d.nat===id);const upk=mine.reduce((s,d)=>s+d.st.upkeep,0)+n.queue.reduce((s,q)=>s+BT[q.type].cost*.06*q.count,0);
-  const budget=Math.max(3,n.inc)*(war?.75:.55)*(1+Math.min(1.5,Math.max(0,n.gold-1500)/3000));
+  const preparing=n.plan?.stage==='prepare',reserve=preparing?campaignReserve(n):0;
+  const budget=Math.max(3,n.inc)*(war?.75:preparing||n.plan?.kind==='deter'?.66:.55)*(1+Math.min(1.5,Math.max(0,n.gold-1500)/3000));
   if(n.gold<0&&n.inc-n.exp<0&&mine.length){let over=n.exp-n.inc*.9;for(let g=0;g<40&&over>0;g++){const big=mine.filter(d=>!d.dead&&!d.battle).sort((a,b)=>b.st.n-a.st.n)[0];if(!big)break;const k=Object.keys(big.comp).sort((a,b)=>BT[b].cost-BT[a].cost)[0];big.comp[k]--;big.E[k]=Math.min(big.E[k],big.comp[k]);over-=BT[k].cost*.06;n.mp+=BT[k].mp*.5;recalc(big);if(!big.st.n)killDiv(big,'was disbanded')}}
   else{const r=rnd();let type='inf';if(unitOK('tank',id)&&r<.12)type='tank';else if(unitOK('car',id)&&r<.2)type='car';else if(unitOK('mot',id)&&r<.3)type='mot';else if(unitOK('at',id)&&r<.36)type='at';else{const mx=aiMix(n,mine);if(r<.5&&mx.a<.3)type='art';else if(r<.58&&mx.c<.12)type='cav';else if(mx.c<.06&&r<.7)type='cav';else if(mx.a<.18&&r<.8)type='art'}
     const cnt=2+((rnd()*4)|0);const b=BT[type];const bp=n.cap>=0&&G.bar[n.cap]?n.cap:(G.provsOf[id]||[]).find(p=>G.bar[p]&&owner[p]===id);
-    if(bp!=null&&upk+b.cost*.06*cnt<budget&&n.gold>b.cost*cnt*1.2&&n.mp>b.mp*cnt*1.5){if(!recruit(id,type,cnt,bp)&&type!=='inf')recruit(id,'inf',cnt,bp)}}
+    if(bp!=null&&upk+b.cost*.06*cnt<budget&&n.gold-reserve>b.cost*cnt*1.2&&n.mp>b.mp*cnt*1.5){if(!recruit(id,type,cnt,bp)&&type!=='inf')recruit(id,'inf',cnt,bp)}}
   // buildings
   if(M.Z&&G.cbat&&n.gold>260&&rnd()<.12){const en=G.enemies[id];const war=en&&(en.size||en.length);
     let cand=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&M.pz[p].length&&G.cbat[p]<2&&!G.builds.some(b=>b.p===p&&b.kind==='cbat')&&M.pz[p].some(z=>fleetsIn(z).some(f=>atWar(id,f.nat))||(G.zctl[z]>=0&&atWar(id,G.zctl[z]))));
     if(!cand.length&&war&&n.gold>500)cand=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&G.port[p]&&!G.cbat[p]&&!G.builds.some(b=>b.p===p&&b.kind==='cbat'));
     if(cand.length){cand.sort((a,b)=>G.pop[b]-G.pop[a]);build(id,cand[0],'cbat')}}
-  if(n.gold>220&&rnd()<(n.gold>2000?.6:.25)){const border=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&[...M.nb[p]].some(q=>G.ctrl[q]>=0&&G.ctrl[q]!==id&&!friendly(id,G.ctrl[q])));if(border.length){const p=border[(rnd()*border.length)|0];if(G.fort[p]<2)build(id,p,'fort')}}
+  if(n.gold-reserve>220&&rnd()<(n.gold>2000?.6:.25)){const border=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&[...M.nb[p]].some(q=>G.ctrl[q]>=0&&G.ctrl[q]!==id&&!friendly(id,G.ctrl[q])));if(border.length){const p=border[(rnd()*border.length)|0];if(G.fort[p]<2)build(id,p,'fort')}}
   // settle
-  if(n.gold>30&&n.settle.length<2+((G.provsOf[id]||[]).length/25|0)){const c=new Set();for(const p of (G.provsOf[id]||[]))for(const q of M.nb[p])if(owner[q]<0&&landP(q))c.add(q);const arr=[...c];for(let i=0;i<2&&arr.length;i++){const q=arr.splice((rnd()*arr.length)|0,1)[0];settle(id,q)}}
+  if(n.gold-reserve>30&&n.settle.length<2+((G.provsOf[id]||[]).length/25|0)){const c=new Set();for(const p of (G.provsOf[id]||[]))for(const q of M.nb[p])if(owner[q]<0&&landP(q))c.add(q);const arr=[...c];for(let i=0;i<2&&arr.length;i++){const q=arr.splice((rnd()*arr.length)|0,1)[0];settle(id,q)}}
   // strategy, then diplomacy
   n.focus=-1;aiStrategy(n);
   if(war)aiPeaceTalks(n);
@@ -2462,7 +2658,7 @@ function isFollower(id){const n=nations[id];if(n.overlord>=0&&(n.subType==='vass
 // a follower leaves peace-making to its overlord or federation leader only in wars that leader is fighting too
 function followerIn(id,e){if(!isFollower(id))return false;const n=nations[id];const lord=n.overlord>=0&&(n.subType==='vassal'||n.subType==='protectorate')?n.overlord:(fedOf(id)||{}).lead;return lord>=0&&lord!=null&&atWar(lord,e)}
 function aiPeaceTalks(n){const id=n.id;if(G.day-(n.ptAt||-99)<25)return;
-  for(const e of [...G.enemies[id]]){if(!nations[e].alive||!atWar(id,e)||followerIn(id,e)||followerIn(e,id))continue;const me=warAssess(id,e);
+  for(const e of [...G.enemies[id]]){if(!nations[e].alive||!atWar(id,e)||followerIn(id,e)||followerIn(e,id)||G.day-(n.refusedAt?.[e]??-9999)<30)continue;const me=warAssess(id,e);
     if(me.will<-3){ // ahead: try to turn the advantage into terms
       const t=restrainTerms(id,e,bestTerms(id,e));if(!t||termsEmpty(t))continue;const gain=peaceCost(id,e,t);
       if(gain>=-me.will*.55||me.pressure>12+gain*.5){n.ptAt=G.day;if(e===player)offerToPlayer(id,'demand',t);else makePeace(id,e,t);return}
@@ -2483,7 +2679,9 @@ function offerToPlayer(from,kind,terms){if(G.pending||player<0)return;G.pending=
   const sc=pairScore(player,from);const F=nations[from];
   const text=kind==='demand'?`${F.name} offers peace if you accept: ${describeTerms(from,player,terms)}.`:kind==='offer'?`${F.name} wants to end the war and offers: ${describeTerms(player,from,terms)}.`:`${F.name} offers a white peace.`;
   modal(`Peace offer from ${F.name}`,`<p>${esc(text)}</p><p class="muted small">War score from your side: ${sc>0?'+':''}${sc}. Only the war between you and ${esc(F.name)} (and nations bound to either of you) ends; any other enemies fight on.</p>`,
-    [['Decline',()=>{G.pending=false;addRel(from,player,-5)}],['Accept',()=>{G.pending=false;if(!atWar(player,from))return;if(kind==='demand')makePeace(from,player,terms);else makePeace(player,from,kind==='offer'?terms:{});renderInfo()}]])}
+    [['Decline',()=>{G.pending=false;if(!atWar(player,from))return;
+      F.refusedAt=F.refusedAt||{};F.refusedAt[player]=G.day;addRel(player,from,-5)
+    }],['Accept',()=>{G.pending=false;if(!atWar(player,from))return;if(kind==='demand')makePeace(from,player,terms);else makePeace(player,from,kind==='offer'?terms:{});renderInfo()}]])}
 function aiMil(n){
   const id=n.id;const my=divsOfNat(id).filter(d=>!d.dead);if(!my.length)return;const en=G.enemies[id];
   {const byP=new Map();for(const d of my)if(!d.battle&&!d.path.length&&!d.sea&&!d.lift){const k=d.prov;if(!byP.has(k))byP.set(k,[]);byP.get(k).push(d)}for(const arr of byP.values())if(arr.length>1)mergeArmies(arr)}
@@ -2594,23 +2792,25 @@ function seenArmyPower(v,t){
     if(d.dead)continue;
     const level=seeLevel(v,d,'army');
     if(level===2)visible+=divPower(d);
-    else if(level===1)visible+=20*Math.max(2,Math.round(d.st.n/5)*5)
+    else if(level===1)visible+=20*roughCount(d.st.n)
   }
   const estimate=20*clamp(Math.sqrt(natPopCached(t))*.75,4,320)*(.45+.9*hash01(v,t,yearNow()));
   return visible+Math.max(0,estimate-visible)*unseen/Math.max(1,land.length)
 }
 function perceivedSide(v,t){if(!G.fog)return sidePower(t);let s=seenArmyPower(v,t);for(const x of subjectsOf(t))if(x.subType==='vassal')s+=seenArmyPower(v,x.id);for(const a of nations[t].allies)if(nations[a].alive)s+=seenArmyPower(v,a)*.5;return s}
 function spyCost(v,t){return Math.round(Math.min(260,40+(G.provsOf[t]||[]).length*.4))}
-function sendSpies(v,t){if(!G.spies)G.spies=new Map();const c=spyCost(v,t),n=nations[v];if(n.gold<c)return 'Not enough gold: spies cost '+c+'.';addGold(n,-c,'spies');G.spies.set(v*4096+t,G.day+180);visC.delete(v);
+function sendSpies(v,t){if(!G.spies)G.spies=new Map();const c=spyCost(v,t),n=nations[v];if(n.gold<c)return 'Not enough gold: spies cost '+c+'.';addGold(n,-c,'spies');G.spies.set(v*4096+t,G.day+180);visC.delete(v);rpC=null;snC=null;
   if(rnd()<.25){addRel(t,v,-15);if(v===player)addLog(`Your spies were discovered by ${nations[t].name}. Relations worsen.`,'bad');else if(t===player)addLog(`Spies from ${nations[v].name} were caught in your country.`,'info')}return null}
-function aiSpies(n){if(!G.fog||n.gold<300||rnd()>.05)return;const id=n.id;const en=G.enemies[id];let t=-1;if(en&&en.size){let bp=-1;for(const e of en){if(!nations[e].alive||spied(id,e))continue;const p=armyPower(e);if(p>bp){bp=p;t=e}}}
+function aiSpies(n){if(!G.fog||n.gold<300||rnd()>.05)return;const id=n.id;const en=G.enemies[id];let t=-1;if(en&&en.size){let bp=-1;for(const e of en){if(!nations[e].alive||spied(id,e))continue;const p=seenArmyPower(id,e);if(p>bp){bp=p;t=e}}}
   else{const nb=neighbours(id).filter(x=>!spied(id,x)&&!friendly(id,x));if(nb.length)t=nb.sort((a,b)=>rel(id,a)-rel(id,b))[0]}if(t>=0)sendSpies(id,t)}
 /* per-type breakdown under unit icons */
 const USHORT={inf:'Inf',cav:'Cav',art:'Art',at:'AT',mot:'Mot',car:'ACar',tank:'Tank'},SSHORT={dd:'DD',cr:'CR',bb:'BB',ss:'Sub',tr:'Tr',cv:'CV'},SCOL={dd:'#9fd4ff',cr:'#6fa8d6',bb:'#3d6f9e',ss:'#6b6b6b',tr:'#c9b48a',cv:'#8a7fd0'},PSHORT={ftr:'Ftr',cas:'CAS',bmb:'Bmb',nav:'Nav'},PCOL={ftr:'#ffd27a',cas:'#d8653f',bmb:'#9a5b3c',nav:'#5aa0c8'};
 function drawBreak(items,cx,y,z){if(!settings.unitDetail||z<=1.6||!items.length)return 0;const lab=z>3.2,lh=lab?11:9.5;ctx.font=`600 ${lab?9.5:8.5}px "Barlow Semi Condensed",sans-serif`;ctx.textAlign='left';ctx.textBaseline='middle';
   let w=0;const txt=items.map(([l,c,n])=>lab?n+' '+l:String(n));for(const t of txt)w=Math.max(w,ctx.measureText(t).width);w+=12;const x=cx-w/2;
   ctx.fillStyle='rgba(20,14,8,.58)';ctx.fillRect(x,y,w,lh*items.length+2);items.forEach(([l,c,n],i)=>{const yy=y+1+i*lh+lh/2;ctx.fillStyle=c;ctx.fillRect(x+2.5,yy-3,6,6);ctx.fillStyle='#f6eedb';ctx.fillText(txt[i],x+10.5,yy+.5)});return lh*items.length+2}
-const approx=n=>n<5?'?':'~'+Math.round(n/5)*5;
+// The player sees '?' below five. Use a single estimate for that entire band.
+function roughCount(n){return n<5?2:Math.round(n/5)*5}
+const approx=n=>n<5?'?':'~'+roughCount(n);
 function drawUnits(){
   unitHits=[];battleHits=[];if(!G||screen!=='game')return;const s=cam.s,z=s/fitS;const sx=x=>x*s+cam.x,sy=y=>y*s+cam.y;const {lx,ly}=M.prov;
   // occupation-progress & paths for selected
@@ -2820,9 +3020,9 @@ function infoNation(host){
   if(meV&&!atWar(P,id))host.append(el('div','hintline warn',`As a dependent of ${nations[nations[P].overlord].name}, you cannot declare war or make alliances on your own.`));
   if(atWar(P,id)){kv(host,'War score',(pairScore(P,id)>0?'+':'')+pairScore(P,id));if(G.enemies[P].size>=2)row.append(btn('Peace conference…',()=>conferenceModal(),'',false,'Talk to all your enemies at once'));row.append(btn('Negotiate peace',()=>peaceModal(id),'primary',meV&&atWar(nations[P].overlord,id)&&id!==nations[P].overlord,'Your overlord decides on peace in its wars'))}
   else{row.append(btn('Declare war',()=>modal('Declare war?',`<p>Declare war on ${esc(n.name)}? Its allies and vassals may join against you.</p>`,[['Cancel',null],['Declare war',()=>{if(!vGate(P,'war',id)){toast('Your overlord does not allow this war.','bad');return}if(isFedFollower(P)){toast('Your federation conducts foreign policy: only its leader can declare war.','bad');return}declareWar(P,id);renderInfo()}]]),'danger',truce||sameBloc(P,id)||allied(P,id)||meV,truce?`Truce in force (${Math.ceil((G.truce.get(rk(P,id))-G.day)/30)} months left)`:meV?'Vassals cannot declare war':''));
-    if(allied(P,id))row.append(btn('Break alliance',()=>{nations[P].allies.delete(id);n.allies.delete(P);addRel(P,id,-30);addLog(`You broke your alliance with ${n.name}.`,'bad');renderInfo()}));
+    if(allied(P,id))row.append(btn('Break alliance',()=>{cutAlliance(P,id);renderInfo()}));
     else row.append(btn('Propose alliance',()=>{const me=nations[P];me.allyAsk=me.allyAsk||{};if(G.day-(me.allyAsk[id]??-9999)<180)return toast('You proposed recently. Wait a few months.','bad');me.allyAsk[id]=G.day;if(!vGate(P,'ally',id)){toast('Your overlord does not allow this alliance.','bad');return}if(allyAccepts(id,P)){formAlliance(P,id)}else toast(rel(id,P)>-10?`${n.name} refuses the alliance. It does not see enough benefit for itself right now.`:`${n.name} refuses the alliance. Improve relations first.`,'bad');renderInfo()},'',sameBloc(P,id)||meV||atWar(nations[P].overlord,id)||nations[P].allies.size>=3||n.allies.size>=3,'A nation can have at most 3 allies'));
-    if(!atWar(P,id)&&!friendly(P,id)){if(hasAccess(P,id))row.append(btn('Give up our military access',()=>{endAccess(P,id,'you gave it up');renderInfo()}));else row.append(btn('Ask for military access',()=>{const me=nations[P];me.accAsk=me.accAsk||{};if(G.day-(me.accAsk[id]||-9999)<180)return toast('You asked recently. Wait a few months.','bad');me.accAsk[id]=G.day;const r=accessWillAccept(P,id);if(r.ok){grantAccess(P,id);addRel(P,id,3);toast(`${n.name} lets your armies pass through its land.`,'good')}else toast(`${n.name} refuses: ${r.why}.`,'bad');renderInfo()},'',meV,'Lets your armies move through their land without an alliance'));
+    if(!atWar(P,id)&&!friendly(P,id)){if(hasAccess(P,id))row.append(btn('Give up our military access',()=>{endAccess(P,id,'you gave it up');renderInfo()}));else row.append(btn('Ask for military access',()=>{const me=nations[P];me.accAsk=me.accAsk||{};if(G.day-(me.accAsk[id]??-9999)<365)return toast('You asked recently. Wait a year between requests.','bad');me.accAsk[id]=G.day;const r=accessWillAccept(P,id);if(r.ok){grantAccess(P,id);addRel(P,id,5);toast(`${n.name} lets your armies pass through its land.`,'good')}else toast(`${n.name} refuses: ${r.why}.`,'bad');renderInfo()},'',meV,'Lets your armies move through their land without an alliance'));
       if(hasAccess(id,P))row.append(btn('Take back their military access',()=>{endAccess(id,P,'you took it back');addRel(id,P,-10);renderInfo()},'danger'))}
     if(!meV&&!sameBloc(P,id)){const gv=nations[P].guar&&nations[P].guar.has(id);row.append(gv?btn('Withdraw guarantee',()=>{dropGuarantee(P,id);addRel(P,id,-10);toast('Guarantee withdrawn.','info');renderInfo()}):btn('Guarantee independence',()=>{giveGuarantee(P,id);renderInfo()},'',allied(P,id)||nations[P].guar&&nations[P].guar.size>=3,'You promise to be asked to defend them if attacked. At most 3.'))}
     if(!meV&&!sameBloc(P,id)&&!allied(P,id))row.append(btn('Ultimatum…',()=>ultimatumModal(id),'danger',!!ultimatumAllowed(P,id),ultimatumAllowed(P,id)||'Demand gold or a border province, or face war'));
@@ -3089,7 +3289,7 @@ function aiWings(n){const id=n.id;const my=G.wings.filter(w=>!w.dead&&w.nat===id
   const front=[];for(const p of (G.provsOf[id]||[]))for(const q of M.nb[p])if(atWar(id,G.ctrl[q])){front.push(q);break}
   for(const w of my){if(whealth(w)<.45){w.mission=null;continue}const k=PLK.reduce((a,b)=>(w.planes[b]||0)>(w.planes[a]||0)?b:a,'ftr');const r=wrange(w);const inR=p=>distKm(w.base,p)<=r;
     if(k==='bmb'){let best=-1,bs=0;for(const e of en)for(const p of (G.provsOf[e]||[])){if(!atWar(id,G.ctrl[p])||!inR(p))continue;const s=G.mil[p]*3+G.civ[p]*2+G.abase[p]*2+G.mine[p];if(s>bs){bs=s;best=p}}if(best>=0){setMission(w,'bomb',best);continue}}
-    if(k==='nav'&&M.Z){let bz=-1,bs=0;for(const f of G.fleets){if(f.dead||!atWar(id,f.nat))continue;const z=f.zone,d=Math.hypot(M.sea.x[z]-M.prov.lx[w.base],M.sea.y[z]-M.prov.ly[w.base])*G.kmpx;if(d>r)continue;const s=fstats(f).n;if(s>bs){bs=s;bz=z}}if(bz>=0){setMission(w,'naval',-1,bz);continue}}
+    if(k==='nav'&&M.Z){let bz=-1,bs=0;for(const f of G.fleets){if(f.dead||!atWar(id,f.nat))continue;const level=seeLevel(id,f,'fleet');if(!level)continue;const z=f.zone,d=Math.hypot(M.sea.x[z]-M.prov.lx[w.base],M.sea.y[z]-M.prov.ly[w.base])*G.kmpx;if(d>r)continue;const s=level===2?fstats(f).n:roughCount(fstats(f).n);if(s>bs){bs=s;bz=z}}if(bz>=0){setMission(w,'naval',-1,bz);continue}}
     const tg=fights.filter(inR);const t2=tg.length?tg[(rnd()*tg.length)|0]:front.filter(inR)[0];if(t2!=null)setMission(w,k==='ftr'?'sup':'cas',t2);else w.mission=null}}
 
 /* ---- panel ---- */
@@ -3292,13 +3492,13 @@ function sendHome(a,b){for(const d of G.divs){if(d.dead||d.nat!==a||d.sea)contin
 function accessMonth(){if(!G.access)return;for(const k of [...G.access.keys()]){const a=Math.floor(k/4096),b=k%4096;if(!nations[a]||!nations[b]||!nations[a].alive||!nations[b].alive)G.access.delete(k);else if(atWar(a,b))endAccess(a,b,'war')}}
 function accessWillAccept(a,b){if(atWar(a,b)||sameBloc(a,b)||allied(a,b))return {ok:true};const r=rel(a,b);if(r<-15)return {ok:false,why:'relations are too poor'};
   for(const e of (G.enemies[a]||[]))if(allied(b,e)||sameBloc(b,e))return {ok:false,why:`it is friends with ${nations[e].name}, your enemy`};
-  const pa=armyPower(a),pb=armyPower(b);let ch=.35+r/120+(pa>pb*2?.25:0)-(pb>pa*2?.15:0);
+  const pa=seenArmyPower(b,a),pb=armyPower(b);let ch=.35+r/120+(pa>pb*2?.25:0)-(pb>pa*2?.15:0);
   if(aiIQ(b)>=3&&neighbours(b).includes(a)&&aiOutlook(b,a)>sidePower(b)*1.5)return {ok:false,why:'it fears you could use the passage against it'};
   if(aiIQ(b)>=2)for(const e of (G.enemies[a]||[]))if(atWar(b,e))ch+=.3;return {ok:rnd()<ch,why:'it does not trust you enough yet'}}
-function aiAskAccess(a,b,target){if(hasAccess(a,b))return true;const n=nations[a];n.accAsk=n.accAsk||{};if(G.day-(n.accAsk[b]||-9999)<365)return false;n.accAsk[b]=G.day;
+function aiAskAccess(a,b,target){if(hasAccess(a,b))return true;const n=nations[a];n.accAsk=n.accAsk||{};if(G.day-(n.accAsk[b]??-9999)<365)return false;n.accAsk[b]=G.day;
   if(b===player){if(G.pending||G.over)return false;G.pending=true;running=false;syncSpeed();
-    modal(`${nations[a].name} asks for military access`,`<p>${esc(nations[a].name)} wants to move its armies through your land to fight ${esc(nations[target].name)}.</p><p class="muted small">Saying yes improves relations with ${esc(nations[a].name)} but angers ${esc(nations[target].name)}. You can take access back later in the Nation tab.</p>`,
-      [['Refuse',()=>{G.pending=false;addRel(a,player,-12)}],['Allow',()=>{G.pending=false;grantAccess(a,player);addRel(a,player,12);addRel(target,player,-15)}]]);return false}
+    modal(`${nations[a].name} asks for military access`,`<p>${esc(nations[a].name)} wants to move its armies through your land to fight ${esc(nations[target].name)}.</p><p class="muted small">Saying yes improves relations with ${esc(nations[a].name)} by 5. You can take access back later in the Nation tab.</p>`,
+      [['Refuse',()=>{G.pending=false}],['Allow',()=>{G.pending=false;grantAccess(a,player);addRel(a,player,5)}]]);return false}
   const r=accessWillAccept(a,b);if(r.ok){grantAccess(a,b);addRel(a,b,5);return true}return false}
 function transitNations(id,e){const P=M.P,prev=new Int32Array(P).fill(-2),q=[];for(const p of (G.provsOf[id]||[]))if(G.ctrl[p]===id){prev[p]=-1;q.push(p)}
   let hit=-1;for(let h=0;h<q.length&&hit<0;h++){const p=q[h];for(const r of M.nb[p]){if(prev[r]!==-2||!landP(r)||G.ctrl[r]<0)continue;prev[r]=p;if(G.ctrl[r]===e||atWar(id,G.ctrl[r])){hit=r;break}q.push(r)}}
@@ -3306,9 +3506,9 @@ function transitNations(id,e){const P=M.P,prev=new Int32Array(P).fill(-2),q=[];f
 
 /* ================= SMARTER ARMY AI ================= */
 function safeProv(id,from,front){const seen=new Set([from]);let lvl=[from];for(let dpt=0;dpt<5;dpt++){const nx=[];for(const p of lvl)for(const r of M.nb[p]){if(seen.has(r)||G.ctrl[r]!==id)continue;seen.add(r);if(!front.has(r))return r;nx.push(r)}lvl=nx}return -1}
-function enemyNear(id,p,depth){const seen=new Set([p]);let lvl=[p];for(let k=0;k<=depth;k++){for(const q of lvl)if(divsAt(q).some(e=>atWar(id,e.nat)))return true;const nx=[];for(const q of lvl)for(const r of M.nb[q])if(!seen.has(r)&&landP(r)){seen.add(r);nx.push(r)}lvl=nx}return false}
+function enemyNear(id,p,depth){const seen=new Set([p]);let lvl=[p];for(let k=0;k<=depth;k++){for(const q of lvl)if(divsAt(q).some(e=>atWar(id,e.nat)&&seeLevel(id,e,'army')))return true;const nx=[];for(const q of lvl)for(const r of M.nb[q])if(!seen.has(r)&&landP(r)){seen.add(r);nx.push(r)}lvl=nx}return false}
 function aiWar(n,free){const id=n.id,en=G.enemies[id];const ready=d=>!d.battle&&!d.path.length&&!d.sea&&!d.lift&&!d.dead;
-  const front=new Map();for(const p of (G.provsOf[id]||[])){if(G.ctrl[p]!==id)continue;let threat=0,tg=[];for(const q of M.nb[p]){if(!landP(q))continue;const c=G.ctrl[q];if(atWar(id,c)){tg.push(q);threat+=1+divsAt(q).filter(e=>atWar(id,e.nat)).reduce((s,e)=>s+e.st.n*e.str/8,0)}}if(tg.length)front.set(p,{tg,threat})}
+  const front=new Map();for(const p of (G.provsOf[id]||[])){if(G.ctrl[p]!==id)continue;let threat=0,tg=[];for(const q of M.nb[p]){if(!landP(q))continue;const c=G.ctrl[q];if(atWar(id,c)){tg.push(q);threat+=1+frontEstimate(id,q).units/8}}if(tg.length)front.set(p,{tg,threat})}
   // 1. pull worn-out armies back to rest
   for(const d of free){if(!ready(d)||!front.has(d.prov))continue;if(d.str<.35||d.org<d.st.org*.25){const s=safeProv(id,d.prov,front);if(s>=0){const pa=findPath(id,d.prov,s);if(pa){d.path=pa;d.prog=0}}}}
   // 1b. strategic retreat: a stack facing a far stronger force falls back to better ground next to friends
@@ -3334,7 +3534,7 @@ function aiWar(n,free){const id=n.id,en=G.enemies[id];const ready=d=>!d.battle&&
   const src=new Map();for(const p of front.keys()){const here=divsAt(p).filter(d=>d.nat===id&&ready(d)&&d.org>d.st.org*.55&&d.str>.45);if(here.length)src.set(p,here)}
   const objSet=new Set(n.plan&&n.plan.stage==='war'?n.plan.obj:[]);for(const w of G.wars)if(w.goal&&w.goal.by===id&&w.goal.provs&&(w.att.has(id)||w.def.has(id)))for(const p of w.goal.provs)objSet.add(p);
   const tgs=new Set();for(const [p,f] of front)if(src.has(p))for(const q of f.tg)tgs.add(q);const cand=[];
-  for(const q of tgs){const ed=divsAt(q).filter(e=>atWar(id,e.nat));const ep=ed.reduce((s,e)=>s+e.st.def*e.str*(1+e.ent*.3+G.fort[q]*.2),0)*(1-TERR[M.terr[q]].atk)*(riverAny(q)?1.15:1);
+  for(const q of tgs){const ep=frontEstimate(id,q).defence*(1-TERR[M.terr[q]].atk)*(riverAny(q)?1.15:1);
     const ps=[...src.keys()].filter(p=>M.nb[p].has(q));let mp=0;for(const p of ps)mp+=pw(src.get(p));const flank=1+.25*(ps.length-1);const ratio=ep?mp*3.2*flank/ep:9;
     const c=G.ctrl[q];const val=ratio*(nations[c]&&q===nations[c].cap?1.7:1)*(G.pop[q]>200?1.2:1)*(owner[q]===id?1.4:1)*(G.fort[q]?.85:1)*(objSet.has(q)?1.6:1)*(1+provValue(id,q)/40);cand.push({q,ps,ratio,val})}
   cand.sort((a,b)=>b.val-a.val);const used=new Set();
@@ -3343,7 +3543,7 @@ function aiWar(n,free){const id=n.id,en=G.enemies[id];const ready=d=>!d.battle&&
       if(f.tg.length>1&&f.threat>2){if(here.length===1&&here[0].st.n>=10){const nd=splitArmy(here[0],halfOf(here[0]));go=nd?[nd]:[]}else if(here.length>1)go=here.slice(1);else go=[]}
       for(const d of go){d.path=[c.q];d.prog=0}}}
   // 4c. counteroffensive: enemy armies deep in our land, short of supply or cut off from their own side, are surrounded by converging forces
-  {const done=new Set();for(const e of G.divs){if(e.dead||e.sea||e.battle||!atWar(id,e.nat)||done.has(e.prov))continue;const q=e.prov;if(owner[q]!==id&&G.ctrl[q]!==id)continue;done.add(q);if(aiSeenDef(id,q)<0)continue;
+  {const done=new Set();for(const e of G.divs){if(e.dead||e.sea||e.battle||!atWar(id,e.nat)||done.has(e.prov))continue;const q=e.prov;if(owner[q]!==id&&G.ctrl[q]!==id||!seeLevel(id,e,'army'))continue;done.add(q);if(aiSeenDef(id,q)<0)continue;
       const ep=aiSeenDef(id,q);if(ep<=0)continue;const cut=(seeLevel(id,e,'army')===2&&e.sup<.5)||![...M.nb[q]].some(r=>landP(r)&&G.ctrl[r]>=0&&friendly(e.nat,G.ctrl[r]));if(!cut&&aiIQ(id)<4)continue;
       const need=ep*(cut?1.3:1.8)*(1+.12*Math.max(0,3-aiIQ(id)));const near=[];const seen=new Set([q]);let lvl=[q];for(let k=0;k<3;k++){const nx=[];for(const p of lvl)for(const r of M.nb[p]){if(seen.has(r)||!landP(r))continue;seen.add(r);nx.push(r);for(const d of divsAt(r))if(d.nat===id&&ready(d)&&d.str>.5&&d.org>d.st.org*.5)near.push(d)}lvl=nx}
       near.sort((a,b)=>divPower(b)-divPower(a));let got=0;const go=[];for(const d of near){if(got>=need)break;const f=front.get(d.prov);if(f&&f.threat>4&&!f.tg.includes(q))continue;go.push(d);got+=divPower(d)}
@@ -3368,8 +3568,26 @@ function aiMix(n,mine){let t=0,a=0,c=0;for(const d of mine)for(const k in d.comp
   for(const q of n.queue){t+=q.count;if(q.type==='art')a+=q.count;else if(q.type==='cav')c+=q.count}return {a:t?a/t:0,c:t?c/t:0}}
 const cavShare=d=>{let t=0;for(const k in d.comp)t+=d.comp[k];return t?(d.comp.cav||0)/t:0};
 // enemy defence at a province as this AI believes it (fog-aware), or -1 if it cannot see the province
-function aiSeenDef(id,q){let s=0;for(const e of divsAt(q))if(!e.dead&&atWar(id,e.nat))s+=divPower(e)*(1+G.fort[q]*.2);
-  if(!G.fog)return s;const V=visionOf(id);if(V.inner[q]||spied(id,G.ctrl[q]))return s;if(V.outer[q])return s*(.6+.8*hash01(id,q,(G.day/20)|0));return -1}
+function frontEstimate(id,q){
+  let power=0,units=0,defence=0;
+  const fort=G.fort[q]*.2;
+  for(const e of divsAt(q)){
+    if(e.dead||!atWar(id,e.nat))continue;
+    const level=seeLevel(id,e,'army');
+    if(level===2){
+      units+=e.st.n*e.str;power+=divPower(e)*(1+fort);
+      defence+=e.st.def*e.str*(1+e.ent*.3+fort)
+    }else if(level===1){
+      const size=roughCount(e.st.n);
+      units+=size;power+=20*size*(1+fort);defence+=size*BT.inf.def*(1+fort)
+    }
+  }
+  return {power,units,defence}
+}
+function aiSeenDef(id,q){
+  if(G.fog&&!visionOf(id).outer[q]&&!spied(id,G.ctrl[q]))return -1;
+  return frontEstimate(id,q).power
+}
 function aiAround(id,p){let s=0;for(const q of M.nb[p])if(landP(q))s+=Math.max(0,aiSeenDef(id,q))/(1+G.fort[q]*.2);return s}
 function ownNear(id,from,maxd){const seen=new Set([from]);let lvl=[from];for(let k=0;k<maxd;k++){const nx=[];for(const p of lvl)for(const q of M.nb[p]){if(seen.has(q)||!landP(q))continue;seen.add(q);if(G.ctrl[q]===id&&!divsAt(q).some(e=>!e.dead&&atWar(id,e.nat)))return q;nx.push(q)}lvl=nx}return -1}
 function aiSplitRaiders(id,ready,front){const out=[];let have=0;for(const d of G.divs)if(!d.dead&&d.nat===id&&cavShare(d)>=.8)have++;if(have>=3)return out;
@@ -3386,8 +3604,8 @@ function aiRaid(id,raiders){let n=0;
     if(deep){const h=ownNear(id,d.prov,9);if(h>=0){const pa=findPath(id,d.prov,h);if(pa){d.path=pa;d.prog=0;n++}}}}}
 // enemy armies at sea near our coast: province -> units heading for it
 function aiSeaThreat(id){const out=new Map();if(!M.Z)return out;let V=null,got=false;
-  for(const d of G.divs){if(d.dead||!d.sea||!atWar(id,d.nat))continue;if(!got){V=G.fog?visionOf(id):null;got=true}const z=d.sea.zone;if(V&&!V.zout[z])continue;
-    for(const p of (M.sea.coast[z]||[]))if(G.ctrl[p]===id)out.set(p,(out.get(p)||0)+d.st.n);const t=d.sea.dest;if((!G.fog||spied(id,d.nat))&&t>=0&&G.ctrl[t]===id)out.set(t,(out.get(t)||0)+d.st.n*2)}return out}
+  for(const d of G.divs){if(d.dead||!d.sea||!atWar(id,d.nat))continue;if(!got){V=G.fog?visionOf(id):null;got=true}const z=d.sea.zone;if(V&&!V.zout[z]&&!spied(id,d.nat))continue;
+    for(const p of (M.sea.coast[z]||[]))if(G.ctrl[p]===id)out.set(p,(out.get(p)||0)+(seeLevel(id,d,'army')===2?d.st.n:roughCount(d.st.n)));const t=d.sea.dest;if((!G.fog||spied(id,d.nat))&&t>=0&&G.ctrl[t]===id)out.set(t,(out.get(t)||0)+d.st.n*2)}return out}
 // Amphibious landings use the same short crossings and fleet capacity as player orders.
 function aiAmph(n){const id=n.id;if(!M.Z||!G.enemies[id].size||((G.day/30|0)+id)%(aiIQ(id)>=4?1:2))return;const iq=aiIQ(id),cap=iq>=4?3:2,com=new Map();
   const ok=d=>!d.dead&&d.nat===id&&!d.battle&&!d.sea&&!d.seaGo&&!d.lift&&!d.amph&&!d.path.length&&d.st.n>=3&&![...M.nb[d.prov]].some(q=>landP(q)&&G.ctrl[q]>=0&&atWar(id,G.ctrl[q]));
@@ -3395,7 +3613,7 @@ function aiAmph(n){const id=n.id;if(!M.Z||!G.enemies[id].size||((G.day/30|0)+id)
   // transports decide what can cross: free transport fleets (and their room), otherwise only short crossings
   const lifts=G.fleets.filter(f=>liftUsable(f,id));let room=0;for(const f of lifts)room=Math.max(room,fleetRoom(f));let ships=lifts.length;
   for(const e of G.enemies[id]){if(done>=cap||!nations[e].alive||nations[e].cap<0)continue;if(findPath(id,nations[id].cap,nations[e].cap))continue;n.amphAt=G.day;
-    const tg=[];for(let p=0;p<M.P;p++)if(G.ctrl[p]===e&&M.pz[p].length&&landP(p)){const ds=aiSeenDef(id,p);if(ds<0)continue;tg.push({p,ds,val:(1+G.pop[p]/150+(G.port[p]?2:0)+(G.mil[p]+G.civ[p])*1.5+(nations[e].cap===p?3:0))/(1+ds/20)})}
+    const tg=[];for(let p=0;p<M.P;p++)if(G.ctrl[p]===e&&M.pz[p].length&&landP(p)){const ds=aiSeenDef(id,p);if(ds<0)continue;tg.push({p,ds,val:(n.plan?.stage==='war'&&n.plan.obj.includes(p)?2:1)*(1+G.pop[p]/150+(G.port[p]?2:0)+(G.mil[p]+G.civ[p])*1.5+(nations[e].cap===p?3:0))/(1+ds/20)})}
     tg.sort((a,b)=>b.val-a.val);
     for(const army of pool){if(done>=cap)break;let a=army;const byShip=room>=3&&ships>0;if(byShip){if(a.st.n>=12){const nd=splitArmy(a,halfOf(a));if(nd)a=nd}if(a.st.n>room){const t=fitTake(a,room);if(t)splitArmy(a,t)}}const pw=divPower(a);
       for(const t of tg.slice(0,6)){const cm=com.get(t.p)||0;if(t.ds>(pw+cm)*.7)continue;if(iq>=3?(cm&&cm>=t.ds*.9):hit.some(h=>h===t.p||[...M.nb[h]].includes(t.p)))continue;if(iq>=3&&hit.some(h=>h!==t.p&&[...M.nb[h]].includes(t.p)))continue;const hp=hopPlan(a,t.p);const short=hp&&!hopWhy(a,hp.at,t.p,hp.zones);if(!short&&!byShip)continue;const pl=short?hp:embarkPlan(a,M.pz[t.p]);if(!pl)continue;
@@ -3406,7 +3624,11 @@ function aiPeace(n,free){const id=n.id;const prep=n.plan&&n.plan.stage==='prepar
   const nbs=new Map();for(const p of (G.provsOf[id]||[]))for(const q of M.nb[p]){const c=G.ctrl[q];if(c>=0&&c!==id&&!friendly(id,c)){const arr=nbs.get(c)||[];arr.push(p);nbs.set(c,arr)}}if(!nbs.size)return;
   let worst=-1,wv=-1;for(const c of nbs.keys()){const v=seenArmyPower(id,c)*(rel(id,c)<-20?1.6:rel(id,c)<0?1.2:.8);if(v>wv){wv=v;worst=c}}if(n.focus>=0&&nbs.has(n.focus))worst=n.focus;const border=nbs.get(worst);
   const atCap=free.filter(d=>d.prov===n.cap);const mv=prep?free.filter(d=>!border.includes(d.prov)&&!(d.prov===n.cap&&atCap.length<2)):atCap.length>1?atCap.slice(1):free.filter(d=>!border.includes(d.prov)&&rnd()<.2);
-  for(const d of mv.slice(0,prep?8:3)){const tg=border[(rnd()*border.length)|0];const pa=findPath(id,d.prov,tg);if(pa){d.path=pa;d.prog=0}}}
+  for(const d of mv.slice(0,prep?8:3)){if(!prep){const tg=border[(rnd()*border.length)|0],pa=findPath(id,d.prov,tg);if(pa){d.path=pa;d.prog=0}continue}
+    const score=q=>edgeKm(d.prov,q)/(1+[...M.nb[q]].filter(x=>n.plan.obj.includes(x)).length*2);
+    for(const q of [...new Set(border)].sort((a,b)=>score(a)-score(b)).slice(0,4)){
+      const path=findPath(id,d.prov,q);if(path){d.path=path;d.prog=0;break}
+    }}}
 
 /* ================= RANDOM EVENTS ================= */
 function evm(n,k){let v=0;if(n.ev)for(const e of n.ev)if(e.k===k&&e.until>G.day)v+=e.v;return v}
@@ -3472,7 +3694,7 @@ function infoDiplo(host){
   const n=nations[P];
   if(n.overlord>=0){const ov=nations[n.overlord];const box=el('div','ncard');box.append(el('strong','',(SUBJECT_NAME[n.subType]+' of ')+ov.name));
     const pay=Math.round(Math.max(0,n.lastPay||0));kv(box,'You pay',fmt(pay)+' gold / month');{kv(box,'Loyalty',Math.round(n.loy)+'%');box.append(bar(n.loy/100,'#d6a74f'));if(n.annexWarn)box.append(el('div','hintline warn','Your overlord plans to annex you. Let loyalty drop below 80% or break free.'))}
-    kv(box,'Their army',fmt(Math.round(armyPower(ov.id)))+' (yours '+fmt(Math.round(armyPower(P)))+')');
+    kv(box,'Their army',fmt(Math.round(seenArmyPower(P,ov.id)))+' (yours '+fmt(Math.round(armyPower(P)))+')');
     const vassal=n.subType==='vassal',protectorate=n.subType==='protectorate';
     box.append(el('div','hintline',vassal?'You join your overlord’s wars. Breaking free means war.':protectorate?'Your protector defends you and controls foreign policy.':'You pay tribute but run your own foreign policy.'));
     const r=el('div','row'),action=vassal?'Declare independence':protectorate?'Leave protection':'Stop paying tribute';
@@ -3489,7 +3711,9 @@ function infoDiplo(host){
 function peaceModal(e){const P=player;
   if(followerIn(P,e)||followerIn(e,P))return toast('Negotiate with the leader of the war effort.','bad');
   const terms={provs:[],sub:null,gold:0};const occ=occupiedBy(P,e).sort((a,b)=>provValue(P,b)-provValue(P,a));
-  const propose=()=>{const cd=peaceWait(e);if(cd>0){toast(`${nations[e].name} will not talk yet. Wait ${cd} more days.`,'bad');return}const v=peaceVerdict(P,e,terms);
+  const propose=()=>{
+    if(!validGold())return toast('Use a whole amount of gold, zero or more.','bad');
+    const cd=peaceWait(e);if(cd>0){toast(`${nations[e].name} will not talk yet. Wait ${cd} more days.`,'bad');return}const v=peaceVerdict(P,e,terms);
     if(v.ok)makePeace(P,e,terms);else{G.peaceNo[e]=G.day;toast(`${nations[e].name} rejects your terms`+(v.why==='too_early'?': the war has only just begun.':v.why==='winning'?': they expect to keep winning.':v.why==='recover'?': they expect to win back what they lost.':'.')+' Try again in 30 days.','bad');addRel(P,e,-5)}renderInfo()};
   modal('Peace with '+nations[e].name,'',[['Cancel',null],['Surrender',()=>{makePeace(e,P,{prov:true});renderInfo()}],['Propose',propose]]);
   const c=$('modalBody').children[1];const sc=pairScore(P,e);c.append(helpBtn('peace','How peace works'));c.append(el('p','','War score: '+(sc>0?'+':'')+sc+'. They weigh how the war is going and how it is likely to go, their losses, money and morale, against what you ask.'));
@@ -3498,14 +3722,27 @@ function peaceModal(e){const P=player;
   c.append(el('h3','',`Provinces you occupy (${occ.length})`));if(occ.length){c.append(head);for(const p of occ){const l=el('label','check');const i=el('input');i.type='checkbox';i.onchange=()=>{terms.provs=occ.filter(q=>boxes.get(q).checked);upd()};boxes.set(p,i);
     const adj=[...M.nb[p]].some(q=>G.ctrl[q]===P&&owner[q]===P);l.append(i,document.createTextNode(`${M.prov.n[p]} · value ${Math.round(provValue(P,p))}${adj?' · borders your land':''}${G.coreOf[p]===e?' · their core':''}${p===nations[e].cap?' · capital':''}`));box.append(l)}c.append(box)}else c.append(el('p','muted small','You hold none of their land.'));
   const sg=el('div','seg');[['none','No subject'],['tributary','Tributary'],['protectorate','Protectorate'],['vassal','Vassal']].forEach(([k,l])=>{const b=btn(l,()=>{terms.sub=k==='none'?null:k;[...sg.children].forEach(x=>x.classList.toggle('on',x===b));upd()},k==='none'?'on':'');sg.append(b)});c.append(el('h3','','Make them'),sg);
-  const gs=el('select');[0,50,100,200,400,800].forEach(g=>gs.append(new Option(g?g+' gold':'No gold',g)));gs.onchange=()=>{terms.gold=+gs.value;upd()};c.append(el('h3','','Payment'),gs,el('p','muted small',`They have ${fmt(Math.max(0,Math.floor(nations[e].gold)))} gold. What they cannot pay now becomes reparations, paid monthly from their income.`));
-  const out=el('p','');c.append(out);function upd(){const cd=peaceWait(e);if(cd>0){out.className='bad';out.textContent=`They refused recently. Wait ${cd} more days before proposing again.`;return}const v=peaceVerdict(P,e,terms);out.className=v.ok?'good':'bad';
+  const gs=el('select');[0,50,100,200,400,800].forEach(g=>gs.append(new Option(g?g+' gold':'No gold',g)));gs.append(new Option('Custom amount','custom'));
+  const amount=el('input');amount.type='number';amount.min='0';amount.step='1';amount.value='0';
+  amount.setAttribute('aria-label','Custom gold demand');amount.hidden=true;
+  const validGold=()=>gs.value!=='custom'||amount.value!==''&&Number.isSafeInteger(amount.valueAsNumber)&&amount.valueAsNumber>=0;
+  gs.onchange=()=>{
+    amount.hidden=gs.value!=='custom';
+    if(amount.hidden)terms.gold=Number(gs.value);
+    else{amount.value=String(terms.gold);amount.focus()}
+    upd()
+  };
+  amount.oninput=()=>{if(validGold())terms.gold=amount.valueAsNumber;upd()};
+  c.append(el('h3','','Payment'),gs,amount,el('p','muted small',`They have ${fmt(Math.max(0,Math.floor(nations[e].gold)))} gold. What they cannot pay now becomes reparations, paid monthly from their income.`));
+  const out=el('p','');c.append(out);function upd(){
+    if(!validGold()){out.className='bad';out.textContent='Use a whole amount of gold, zero or more.';return}
+    const cd=peaceWait(e);if(cd>0){out.className='bad';out.textContent=`They refused recently. Wait ${cd} more days before proposing again.`;return}const v=peaceVerdict(P,e,terms);out.className=v.ok?'good':'bad';
     out.textContent=v.ok?(v.margin>8?'They will accept.':'They will accept, though only just.'):v.why==='subject'?'They will refuse: check your reach and their existing dependencies.':v.why==='too_early'?'They will refuse: the war is young and they are not beaten.':v.why==='winning'?'They will refuse: they expect to keep winning.':v.why==='recover'?'They will refuse: they expect to win back what they lost.':'They will refuse these terms. Ask for less.'}upd()}
 function conferenceModal(){const P=player;const en=[...G.enemies[P]].filter(e=>nations[e].alive&&e!==P&&!followerIn(P,e)&&!followerIn(e,P));if(en.length<2)return toast('You need two independent negotiating partners.','bad');
   const occ=e=>{let c=0;for(let p=0;p<M.P;p++)if(owner[p]===e&&G.ctrl[p]===P)c++;return c};
   const rows=en.map(e=>{const cd=peaceWait(e);const t={prov:false};const ok=aiAccepts(P,e,t),t2={prov:occ(e)>0};const ok2=occ(e)>0&&aiAccepts(P,e,t2);
     return `<li>${esc(nations[e].name)}: ${cd>0?'refused recently':ok?'would accept white peace':ok2?'would accept if you keep the land you hold':'would refuse'}</li>`}).join('');
-  const run=keep=>{let ok=0,no=0;for(const e of en){if(!atWar(P,e))continue;if(peaceWait(e)>0){no++;continue}const t={prov:keep&&occ(e)>0};if(aiAccepts(P,e,t)){makePeace(P,e,t);ok++}else{G.peaceNo[e]=G.day;no++}}
+  const run=keep=>{let ok=0,no=0;for(const e of en){if(!atWar(P,e))continue;if(peaceWait(e)>0){no++;continue}const t={prov:keep&&occ(e)>0};if(aiAccepts(P,e,t)){makePeace(P,e,t);ok++}else{G.peaceNo[e]=G.day;addRel(P,e,-5);no++}}
     toast(`Peace conference: ${ok} made peace, ${no} refused.`,ok?'good':'bad');renderInfo()};
   modal('Peace conference',`<p>Offer peace to every enemy at once. Each decides for itself.</p><ul class="muted small">${rows}</ul>`,
     [['Cancel',null],['White peace with all',()=>run(false)],['Keep what I hold',()=>run(true)]])}

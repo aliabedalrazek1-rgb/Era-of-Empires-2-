@@ -110,3 +110,55 @@ Forty years on the final code completed without a simulation exception or measur
 - 181 wars ended, median 62 days, eight over 900 days. The trace shows Syria abandoning a plan after diplomacy changed, the UK obtaining four of six objectives against Ireland, and Azerbaijan settling without gains against Armenia. There were 134 planned declarations and 175 order cancellations. The 443 aborted preparations indicate continued churn.
 - 182 of 213 selected ultimatums succeeded. This does not measure success against arbitrary targets. The run saw 36 leagues and three federations, 145 trade reroutes between modes, 119 cuts and 130 landings.
 - 37 revolts, 63 new states overall and 43 survivors. None reached 20 controlled provinces in this seed. The seed 2 run had three. Main-land share fell to 0.801 versus 0.842 on main, with 2.09 versus 1.71 exclaves per nation. Territorial value is implemented, but this comparison does not demonstrate more coherent borders.
+
+## Strategic AI, borders and equal rules follow-up
+
+Baseline for this pass is development commit `08f3202`. No map or save format changes.
+
+- Conquest candidates now account for the army that can reach the target and the likely support of allies. Defence pacts count a prospective participant once. Countries already fighting do not start a second conquest plan. Once a plan is chosen its objectives persist through reviews while still owned by the target.
+- Governments can spend gold on spies before committing. They budget for a reserve, raise the recruitment budget, position troops near intended gains, build transports for sea plans and give the planned landing coast priority. In a stalled advance with losses, rising exhaustion or debt, a government can narrow the war goal to held provinces and seek peace. This does not impose a time limit on wars.
+- A shared province selector grows bids using ownership, current claims, important ports, objectives, cost and the consequences of disconnecting the other country. A skipped province can become desirable when a neighbouring province has been added. Unconnected holdings remain possible. AI gifts and releases focus on exposed holdings and unrest. Players retain manual province selection. Capitulation, civil war and revolt can still break up regions.
+- The equality audit in `tools/EQUALITY.md` covers calls to war, organisation invitations, funded uprisings, coalition membership, military access, custom peace payments and approximate sightings. The in-game manual describes the new decisions and costs.
+
+### Reproducing the comparisons
+
+Use Node 24. The baseline uses the same harness and map data as the new version.
+
+```sh
+git show 08f3202:index.html > /tmp/previous.html
+node tools/verify.mjs
+node --expose-gc tools/sim.mjs --memory --html /tmp/previous.html --map europe --years 100 --seed 1 --out /tmp/base100.json
+node --expose-gc tools/sim.mjs --memory --map europe --years 100 --seed 1 --out /tmp/next100.json
+node --expose-gc tools/sim.mjs --memory --html /tmp/previous.html --map europe --years 80 --seed 2 --out /tmp/base80.json
+node --expose-gc tools/sim.mjs --memory --map europe --years 80 --seed 2 --out /tmp/next80.json
+node --expose-gc tools/sim.mjs --memory --fog --map europe --years 15 --seed 7 --out /tmp/lastfog.json
+node tools/compare.mjs /tmp/base100.json /tmp/next100.json /tmp/base80.json /tmp/next80.json /tmp/lastfog.json
+```
+
+- The 28 focused scenarios and 32 days under fog on each of 16 maps passed. These include synthetic tests for cutting a corridor, buying a remote claim, a stalled offensive, spy expenses, hidden naval forces, outer sightings, refusal consequences and stale calls.
+- Chromium, local server, isolated profiles. Used an in-memory hook for country selection and to trigger diplomatic situations. As France, joined Algeria’s attack against Austria, then in a fresh scenario declined defence with an overlapping guarantee. The alliance ended, relations fell by 40 and there was one prompt. In separate scenarios accepted a league invitation and opted into a coalition against Belgium. Declared war through Diplomacy, saw a validation error for −7 gold, requested 817 instead and confirmed rejection plus cooldown. A generated legacy save loaded at day 65, advanced to 130, saved in a second slot and reopened at day 130 without a pending decision. No user storage was accessed.
+- The final 15-year fog run had 59 wars end, with median duration 61 days, 122 scouting missions during preparations, 39 planned declarations, 71 aborted preparations and zero measured treasury drift. France initially courted Poland against Germany, switched to Italy, scouted, allied with Slovenia, massed forces and settled with one of six aims. Belarus repeatedly reconsidered Ukraine and Latvia. This is evidence of linked decisions and also a warning that changes of mind can still be frequent. The log retains only the first 400 plan entries.
+
+### Paired results on Europe
+
+| Measure | Seed 1 previous, 100 years | Seed 1 revised | Seed 2 previous, 80 years | Seed 2 revised |
+|---|---:|---:|---:|---:|
+| Final largest-region share | 71.6% | 82.7% | 73.7% | 83.8% |
+| Mean annual largest-region share | 78.4% | 91.9% | 80.2% | 88.5% |
+| Final extra regions per country | 1.93 | 1.43 | 1.83 | 1.27 |
+| Conquest plans | 1,782 | 655 | 1,102 | 714 |
+| Aborted preparations | 1,174 | 229 | 712 | 250 |
+| Planned declarations | 393 | 230 | 246 | 245 |
+| Wars ended | 576 | 330 | 399 | 350 |
+| Ended wars lasting over 900 days | 24 | 13 | 23 | 11 |
+| Revolts | 159 | 82 | 117 | 91 |
+| Civil wars | 8 | 6 | 4 | 3 |
+| New states | 250 | 138 | 198 | 152 |
+| Mean ms per day | 26.05 | 23.13 | 27.79 | 26.40 |
+| Final post-GC heap in MB | 44.4 | 40.6 | 41.2 | 40.1 |
+
+The share counts the provinces in each country's largest connected region divided by all provinces of countries with at least three. Islands count as separate regions unless linked by map adjacency. Annual samples are taken every 365 days. Neither geography metric measures the strategic value of an island. All five reported runs finished without exceptions or measured treasury drift. Day times include month processing. Processes shared CPU and experienced different loads, so the timings cannot isolate an engine speedup.
+
+The long runs started once the strategic, territorial and ally-call changes were in place. Subsequent player interactions and fog refinements were checked separately with the final code. A five-year seed 1 replay matched all non-timing fields in the yearly console output. The long runs used full visibility and an inactive observer. The 15-year fog run used the final gameplay code.
+
+Both samples improved on connectivity, with fewer aborted preparations. The histories diverged, especially in seed 1, where there were markedly fewer wars and new states. Some of the border improvement could reflect less political upheaval. Narrowing a stalled offensive was observed once in seed 1 and never in seed 2. The scenario test verifies its effects, but these campaigns give little evidence for its impact on typical wars. Two seeds on one map cannot establish balance across all scenarios.

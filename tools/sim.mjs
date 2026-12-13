@@ -3,7 +3,7 @@
 // starts an AI-only (spectator) campaign and records metrics.
 //
 // Usage: node tools/sim.mjs --map europe --years 50 --seed 1 [--start today|random] [--out file.json]
-//        [--html path/to/index.html] [--quiet] [--scenario name]
+//        [--html path/to/index.html] [--quiet] [--fog] [--scenario name]
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -16,7 +16,7 @@ export function parseArgs(argv) {
   const a = { map: 'europe', years: 30, seed: 1, start: 'today', out: null, html: path.join(root, 'index.html'), quiet: false, scenario: null, difficulty: 'normal' };
   for (let i = 2; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, ''), v = argv[i + 1];
-    if (k === 'quiet' || k === 'memory') { a[k] = true; continue }
+    if (k === 'fog' || k === 'quiet' || k === 'memory') { a[k] = true; continue }
     if (k in a) { a[k] = typeof a[k] === 'number' ? Number(v) : v; i++ }
   }
   return a;
@@ -174,6 +174,7 @@ export async function run(opts) {
   E(`rebuildOwnership(); player=0; initGame();`);
   flush();
   E(`{const o=addNation("Observer",-1);initNation(o);o.alive=false;G.enemies[o.id]=new Set();player=o.id;running=false;indexDivs();G.planLog=[]}`);
+  if(opts.fog) E('G.fog=true');
   const S = E(METRIC_FNS);
   const timeDay = [], timeMonth = [];
   // wrap monthTick to time it
@@ -207,7 +208,7 @@ export async function run(opts) {
   const durs = S.ended.map(x => x.dur).sort((a, b) => a - b);
   const births = [...S.born.values()].filter(b => !b.initial);
   const res = {
-    opts: { map: opts.map, years: opts.years, seed: opts.seed, start: opts.start, difficulty: opts.difficulty },
+    opts: { map: opts.map, years: opts.years, seed: opts.seed, start: opts.start, difficulty: opts.difficulty, fog: E('!!G.fog') },
     error: err,
     treasuryDrift: +maxDrift.toFixed(3),
     perf: { totalMs: Math.round(total), msPerDay: +avg(timeDay).toFixed(3), p95Day: pct(timeDay, .95), maxDay: +Math.max(...timeDay).toFixed(1), msPerMonth: +avg(S.ms.month).toFixed(2), p95Month: pct(S.ms.month, .95), heapMB: Math.round(process.memoryUsage().heapUsed / 1e6) },

@@ -114,6 +114,108 @@ scenario('unseen reinforcements stay hidden until intelligence arrives',`
   if(before!==seenArmyPower(a,target.id))return false;
   G.spies=new Map([[a*4096+target.id,G.day+90]]);
   return seenArmyPower(a,target.id)===armyPower(target.id)`);
+scenario('territorial bids preserve a corridor and reconsider connected claims',`
+  const [p,q,r,s]=G.provsOf[b],h=A.cap,nb=M.nb;
+  // h is the buyer's border. q is the only link between p and r.
+  try{
+    M.nb=nb.slice();M.nb[p]=[h,q];M.nb[q]=[h,p,r];M.nb[r]=[q];M.nb[s]=[];
+    if(!cutsLand(b,new Set([q]))||cutsLand(b,new Set([p,q])))return false;
+    const value=provValue;
+    try{
+      provValue=()=>4;
+      const bid=landBid(a,b,[s,q,p,r],4,2,()=>1);
+      G.coreOf[s]=a;
+      const remote=landBid(a,b,[s],1,1,()=>1);
+      return bid.join()=== [p,q].join()&&remote[0]===s
+    }finally{provValue=value}
+  }finally{M.nb=nb}`);
+scenario('peace package respects the actual cost and available occupations',`
+  declareWar(a,b,true,true);
+  for(const p of G.provsOf[b])G.ctrl[p]=a;
+  markCtrl();indexDivs(true);
+  const occ=occupiedBy(a,b);const budget=45;
+  const bid=pickProvinces(a,b,budget);
+  return new Set(bid).size===bid.length&&bid.every(p=>occ.includes(p))&&
+    peaceCost(a,b,{provs:bid})<=budget+.00001&&pickProvinces(a,b,0).length===0`);
+scenario('a stalled invasion narrows the active war goal and seeks peace',`
+  const [p,q]=G.provsOf[b],w=declareWar(a,b,true,true,null,{type:'conquest',provs:[p,q]});
+  A.plan={kind:'conquest',stage:'war',t:b,obj:[p,q],since:0,pow0:armyPower(a),exh0:0};
+  G.ctrl[p]=a;A.gold=-10;planStep(A);
+  const before=planPressure(a,b);
+  G.day=121;planStep(A);
+  return A.plan.limited&&w.goal.provs.length===1&&w.goal.provs[0]===p&&planPressure(a,b)>before&&atWar(a,b)`);
+scenario('a busy country does not open another conquest plan',`
+  declareWar(a,b,true,true);
+  return planCands(a).every(p=>p.kind!=='conquest')`);
+scenario('hidden fleets do not change projected power until spying',`
+  G.fog=true;
+  const z=visionOf(a).zout.findIndex(v=>!v);
+  if(z<0)return false;
+  const before=seenNavy(a,b);
+  mkFleet(b,z,{bb:12});navC=null;
+  if(seenNavy(a,b)!==before)return false;
+  A.gold=1000;sendSpies(a,b);
+  return seenNavy(a,b)===navyPow(b)&&navyPow(b)>before`);
+scenario('preparation pays for scouting only once and keeps a reserve',`
+  G.fog=true;A.gold=500;A.exp=40;A.inc=30;
+  A.plan={kind:'conquest',stage:'prepare',t:b,obj:[B.cap],since:0,askAlly:true};
+  const cost=spyCost(a,b);planStep(A);planStep(A);
+  return spied(a,b)&&A.gold===500-cost&&campaignReserve(A)===80`);
+scenario('offensive and defensive refusals have the same costs for either controller',`
+  for(const x of [a,c]){
+    player=a;formAlliance(x,b);
+    let r=rel(x,b);refuseCall(x,b,'attack');
+    if(!allied(x,b)||rel(x,b)!==r-5)return false;
+    refuseCall(x,b,'defence');
+    if(allied(x,b)||rel(x,b)!==r-45)return false;
+    giveGuarantee(x,b);r=rel(x,b);refuseCall(x,b,'guarantee');
+    if(guarOf(b).includes(x)||rel(x,b)!==r-25)return false
+  }
+  return true`);
+scenario('overlapping alliance and guarantee issue one call and ignore stale answers',`
+  player=c;formAlliance(b,c);giveGuarantee(c,b);
+  const show=modal,calls=[];
+  try{
+    modal=(title,body,buttons)=>calls.push(buttons);
+    const w=declareWar(a,b);
+    if(calls.length!==1||w.def.has(c))return false;
+    makePeace(a,b,{});calls[0][1][1]();
+    return !w.def.has(c)&&!atWar(a,c)
+  }finally{modal=show}`);
+scenario('offensive call lets the player join the correct side',`
+  player=c;formAlliance(a,c);
+  const show=modal;let buttons;
+  try{
+    modal=(title,body,opts)=>buttons=opts;
+    const w=declareWar(a,b);if(!buttons||w.att.has(c))return false;
+    buttons[1][1]();return w.att.has(c)&&atWar(c,b)&&!atWar(c,a)
+  }finally{modal=show}`);
+scenario('outer vision cannot distinguish readiness or equipment within a size band',`
+  player=c;G.fog=true;declareWar(a,b,true,true);
+  const p=B.cap;
+  G.divs=[];const unit=mkArmy(b,p,{inf:6});indexDivs(true);
+  const view=visionOf(a);view.outer[p]=1;view.inner[p]=0;
+  const before=frontEstimate(a,p);
+  unit.ent=1;unit.org=0;unit.str=.2;unit.st.def*=10;
+  if(before.units!==5||JSON.stringify(before)!==JSON.stringify(frontEstimate(a,p)))return false;
+  view.outer[p]=0;
+  if(aiSeenDef(a,p)!==-1||frontEstimate(a,p).power!==0)return false;
+  view.outer[p]=1;view.inner[p]=1;
+  return aiSeenDef(a,p)===divPower(unit)*(1+G.fort[p]*.2)
+`);
+scenario('a player rejection has the same 30 day peace delay',`
+  player=c;declareWar(a,c,true,true);const r=rel(a,c);
+  const show=modal;let buttons;
+  try{
+    modal=(title,body,opts)=>buttons=opts;
+    offerToPlayer(a,'white',{});buttons[0][1]();
+    if(G.pending||rel(a,c)!==r-5||A.refusedAt[c]!==G.day)return false;
+    G.day+=29;A.ptAt=-100;aiPeaceTalks(A);
+    return A.ptAt===-100&&atWar(a,c)
+  }finally{modal=show}`);
+scenario('coalition membership is optional and binds both controllers',`
+  player=c;G.coal=[{target:b,members:new Set([a,c,d]),until:1000}];
+  const w=declareWar(a,b);return w.att.has(c)&&w.att.has(d)&&atWar(c,b)&&atWar(d,b)`);
 scenario('manual links and generated values',`
   manual();const ids=new Set(MSEC.map(s=>s.id));
   return ids.size===MSEC.length&&ids.size>=45&&MSEC.every(s=>
