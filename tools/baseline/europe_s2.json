@@ -1,0 +1,1176 @@
+{
+ "opts": {
+  "map": "europe",
+  "years": 40,
+  "seed": 2,
+  "start": "today",
+  "difficulty": "normal"
+ },
+ "error": null,
+ "perf": {
+  "totalMs": 139251,
+  "msPerDay": 9.514,
+  "p95Day": 21.36,
+  "maxDay": 909.5,
+  "msPerMonth": 101.9,
+  "p95Month": 284.35,
+  "heapMB": 95
+ },
+ "wars": {
+  "ended": 701,
+  "active": 15,
+  "medianDays": 61,
+  "p90Days": 730,
+  "over900": 56,
+  "endReasons": "{}"
+ },
+ "births": {
+  "count": 163,
+  "avgInit": 8.4,
+  "maxInit": 22,
+  "survived": 94,
+  "grewTo20": 43
+ },
+ "final": {
+  "year": 1939,
+  "alive": 127,
+  "top": [
+   126,
+   112,
+   94,
+   92,
+   87
+  ],
+  "top5share": 0.257,
+  "tiny": 49,
+  "wars": 14,
+  "subjects": {
+   "tributary": 27,
+   "vassal": 13
+  },
+  "divs": 9774,
+  "liveDivs": 279,
+  "fleets": 55,
+  "medianGold": 249,
+  "coherence": {
+   "mainShare": 0.8282462493533368,
+   "exclavesPerNation": 1.569767441860465,
+   "foreignEdgesPerProv": 2.629854233065582
+  },
+  "orgs": 0
+ },
+ "yearly": [
+  {
+   "year": 1900,
+   "alive": 74,
+   "top": [
+    484,
+    121,
+    92,
+    89,
+    88
+   ],
+   "top5share": 0.44,
+   "tiny": 23,
+   "wars": 1,
+   "subjects": {},
+   "divs": 287,
+   "liveDivs": 203,
+   "fleets": 40,
+   "medianGold": 145,
+   "coherence": {
+    "mainShare": 0.9770642201834863,
+    "exclavesPerNation": 0.6981132075471698,
+    "foreignEdgesPerProv": 1.51552941061921
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1901,
+   "alive": 72,
+   "top": [
+    474,
+    121,
+    93,
+    90,
+    71
+   ],
+   "top5share": 0.427,
+   "tiny": 26,
+   "wars": 5,
+   "subjects": {
+    "tributary": 4
+   },
+   "divs": 505,
+   "liveDivs": 226,
+   "fleets": 44,
+   "medianGold": 119,
+   "coherence": {
+    "mainShare": 0.9760081674323634,
+    "exclavesPerNation": 0.8125,
+    "foreignEdgesPerProv": 1.4263085042260368
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1902,
+   "alive": 70,
+   "top": [
+    487,
+    118,
+    100,
+    98,
+    91
+   ],
+   "top5share": 0.45,
+   "tiny": 26,
+   "wars": 5,
+   "subjects": {
+    "tributary": 4
+   },
+   "divs": 745,
+   "liveDivs": 237,
+   "fleets": 44,
+   "medianGold": 126,
+   "coherence": {
+    "mainShare": 0.9723926380368099,
+    "exclavesPerNation": 0.9545454545454546,
+    "foreignEdgesPerProv": 1.3982272807197604
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1903,
+   "alive": 64,
+   "top": [
+    507,
+    122,
+    98,
+    93,
+    80
+   ],
+   "top5share": 0.453,
+   "tiny": 21,
+   "wars": 3,
+   "subjects": {
+    "tributary": 4
+   },
+   "divs": 867,
+   "liveDivs": 239,
+   "fleets": 47,
+   "medianGold": 179,
+   "coherence": {
+    "mainShare": 0.9679389312977099,
+    "exclavesPerNation": 1.1111111111111112,
+    "foreignEdgesPerProv": 1.481784505911108
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1904,
+   "alive": 62,
+   "top": [
+    515,
+    122,
+    98,
+    94,
+    80
+   ],
+   "top5share": 0.457,
+   "tiny": 19,
+   "wars": 4,
+   "subjects": {
+    "tributary": 5
+   },
+   "divs": 1176,
+   "liveDivs": 218,
+   "fleets": 48,
+   "medianGold": 128,
+   "coherence": {
+    "mainShare": 0.9466192170818505,
+    "exclavesPerNation": 1.2666666666666666,
+    "foreignEdgesPerProv": 1.5847643426862166
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1905,
+   "alive": 60,
+   "top": [
+    493,
+    122,
+    98,
+    94,
+    80
+   ],
+   "top5share": 0.446,
+   "tiny": 16,
+   "wars": 5,
+   "subjects": {
+    "tributary": 7
+   },
+   "divs": 1456,
+   "liveDivs": 221,
+   "fleets": 48,
+   "medianGold": 173,
+   "coherence": {
+    "mainShare": 0.9421319796954315,
+    "exclavesPerNation": 1.2826086956521738,
+    "foreignEdgesPerProv": 1.761546483351304
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1906,
+   "alive": 59,
+   "top": [
+    485,
+    126,
+    114,
+    106,
+    96
+   ],
+   "top5share": 0.466,
+   "tiny": 18,
+   "wars": 3,
+   "subjects": {
+    "tributary": 6,
+    "vassal": 1
+   },
+   "divs": 1647,
+   "liveDivs": 218,
+   "fleets": 45,
+   "medianGold": 154,
+   "coherence": {
+    "mainShare": 0.9308943089430894,
+    "exclavesPerNation": 1.2272727272727273,
+    "foreignEdgesPerProv": 1.7991772811862967
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1907,
+   "alive": 58,
+   "top": [
+    430,
+    136,
+    126,
+    115,
+    106
+   ],
+   "top5share": 0.459,
+   "tiny": 19,
+   "wars": 3,
+   "subjects": {
+    "tributary": 7,
+    "vassal": 1
+   },
+   "divs": 1811,
+   "liveDivs": 179,
+   "fleets": 47,
+   "medianGold": 166,
+   "coherence": {
+    "mainShare": 0.9267548321464903,
+    "exclavesPerNation": 1.2619047619047619,
+    "foreignEdgesPerProv": 1.780120173554845
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1908,
+   "alive": 60,
+   "top": [
+    360,
+    135,
+    123,
+    109,
+    106
+   ],
+   "top5share": 0.419,
+   "tiny": 21,
+   "wars": 7,
+   "subjects": {
+    "tributary": 7,
+    "vassal": 4
+   },
+   "divs": 1943,
+   "liveDivs": 192,
+   "fleets": 50,
+   "medianGold": 152,
+   "coherence": {
+    "mainShare": 0.8946564885496183,
+    "exclavesPerNation": 1.3255813953488371,
+    "foreignEdgesPerProv": 1.7331370963588375
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1909,
+   "alive": 60,
+   "top": [
+    331,
+    120,
+    118,
+    109,
+    106
+   ],
+   "top5share": 0.394,
+   "tiny": 18,
+   "wars": 6,
+   "subjects": {
+    "tributary": 5,
+    "vassal": 4
+   },
+   "divs": 2091,
+   "liveDivs": 218,
+   "fleets": 49,
+   "medianGold": 173,
+   "coherence": {
+    "mainShare": 0.877602844083291,
+    "exclavesPerNation": 1.4222222222222223,
+    "foreignEdgesPerProv": 1.8063125537042914
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1910,
+   "alive": 62,
+   "top": [
+    262,
+    147,
+    111,
+    106,
+    106
+   ],
+   "top5share": 0.368,
+   "tiny": 18,
+   "wars": 11,
+   "subjects": {
+    "tributary": 4,
+    "vassal": 4
+   },
+   "divs": 2244,
+   "liveDivs": 248,
+   "fleets": 54,
+   "medianGold": 138,
+   "coherence": {
+    "mainShare": 0.8781725888324873,
+    "exclavesPerNation": 1.391304347826087,
+    "foreignEdgesPerProv": 1.744878393193654
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1911,
+   "alive": 61,
+   "top": [
+    258,
+    149,
+    137,
+    106,
+    106
+   ],
+   "top5share": 0.38,
+   "tiny": 19,
+   "wars": 10,
+   "subjects": {
+    "tributary": 6,
+    "vassal": 4
+   },
+   "divs": 2421,
+   "liveDivs": 217,
+   "fleets": 51,
+   "medianGold": 136,
+   "coherence": {
+    "mainShare": 0.858739837398374,
+    "exclavesPerNation": 1.6444444444444444,
+    "foreignEdgesPerProv": 1.803777534927978
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1912,
+   "alive": 68,
+   "top": [
+    259,
+    140,
+    123,
+    106,
+    94
+   ],
+   "top5share": 0.363,
+   "tiny": 22,
+   "wars": 8,
+   "subjects": {
+    "tributary": 6,
+    "vassal": 5
+   },
+   "divs": 2521,
+   "liveDivs": 199,
+   "fleets": 50,
+   "medianGold": 152,
+   "coherence": {
+    "mainShare": 0.8529262086513995,
+    "exclavesPerNation": 1.6,
+    "foreignEdgesPerProv": 1.9752965824131243
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1913,
+   "alive": 69,
+   "top": [
+    280,
+    159,
+    120,
+    108,
+    91
+   ],
+   "top5share": 0.381,
+   "tiny": 20,
+   "wars": 11,
+   "subjects": {
+    "tributary": 5,
+    "vassal": 6
+   },
+   "divs": 2718,
+   "liveDivs": 208,
+   "fleets": 51,
+   "medianGold": 146,
+   "coherence": {
+    "mainShare": 0.8356234096692112,
+    "exclavesPerNation": 1.607843137254902,
+    "foreignEdgesPerProv": 1.9957432090193359
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1914,
+   "alive": 72,
+   "top": [
+    224,
+    148,
+    132,
+    127,
+    86
+   ],
+   "top5share": 0.361,
+   "tiny": 24,
+   "wars": 3,
+   "subjects": {
+    "tributary": 6,
+    "vassal": 7
+   },
+   "divs": 2969,
+   "liveDivs": 203,
+   "fleets": 46,
+   "medianGold": 128,
+   "coherence": {
+    "mainShare": 0.8479591836734693,
+    "exclavesPerNation": 1.72,
+    "foreignEdgesPerProv": 1.984138328777951
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1915,
+   "alive": 79,
+   "top": [
+    182,
+    147,
+    114,
+    102,
+    93
+   ],
+   "top5share": 0.321,
+   "tiny": 21,
+   "wars": 11,
+   "subjects": {
+    "tributary": 8,
+    "vassal": 8
+   },
+   "divs": 3135,
+   "liveDivs": 212,
+   "fleets": 48,
+   "medianGold": 140,
+   "coherence": {
+    "mainShare": 0.8572884811416922,
+    "exclavesPerNation": 1.5423728813559323,
+    "foreignEdgesPerProv": 2.206764354718508
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1916,
+   "alive": 81,
+   "top": [
+    149,
+    144,
+    115,
+    100,
+    98
+   ],
+   "top5share": 0.305,
+   "tiny": 24,
+   "wars": 8,
+   "subjects": {
+    "tributary": 9,
+    "vassal": 7
+   },
+   "divs": 3288,
+   "liveDivs": 210,
+   "fleets": 48,
+   "medianGold": 119,
+   "coherence": {
+    "mainShare": 0.8494897959183674,
+    "exclavesPerNation": 1.5737704918032787,
+    "foreignEdgesPerProv": 2.2431875004464663
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1917,
+   "alive": 81,
+   "top": [
+    145,
+    131,
+    129,
+    98,
+    97
+   ],
+   "top5share": 0.302,
+   "tiny": 23,
+   "wars": 10,
+   "subjects": {
+    "tributary": 10,
+    "vassal": 7
+   },
+   "divs": 3481,
+   "liveDivs": 224,
+   "fleets": 47,
+   "medianGold": 163,
+   "coherence": {
+    "mainShare": 0.8561224489795919,
+    "exclavesPerNation": 1.6885245901639345,
+    "foreignEdgesPerProv": 2.26470459517388
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1918,
+   "alive": 86,
+   "top": [
+    160,
+    129,
+    124,
+    111,
+    98
+   ],
+   "top5share": 0.313,
+   "tiny": 28,
+   "wars": 10,
+   "subjects": {
+    "tributary": 14,
+    "vassal": 8
+   },
+   "divs": 3864,
+   "liveDivs": 253,
+   "fleets": 49,
+   "medianGold": 153,
+   "coherence": {
+    "mainShare": 0.8248847926267281,
+    "exclavesPerNation": 1.7868852459016393,
+    "foreignEdgesPerProv": 2.345667573770746
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1919,
+   "alive": 87,
+   "top": [
+    151,
+    128,
+    124,
+    109,
+    103
+   ],
+   "top5share": 0.309,
+   "tiny": 30,
+   "wars": 13,
+   "subjects": {
+    "tributary": 17,
+    "vassal": 8
+   },
+   "divs": 4113,
+   "liveDivs": 233,
+   "fleets": 50,
+   "medianGold": 164,
+   "coherence": {
+    "mainShare": 0.8587512794268168,
+    "exclavesPerNation": 1.7704918032786885,
+    "foreignEdgesPerProv": 2.3604554680019976
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1920,
+   "alive": 89,
+   "top": [
+    151,
+    129,
+    120,
+    110,
+    108
+   ],
+   "top5share": 0.311,
+   "tiny": 32,
+   "wars": 14,
+   "subjects": {
+    "tributary": 16,
+    "vassal": 8
+   },
+   "divs": 4342,
+   "liveDivs": 239,
+   "fleets": 52,
+   "medianGold": 182,
+   "coherence": {
+    "mainShare": 0.816923076923077,
+    "exclavesPerNation": 1.9672131147540983,
+    "foreignEdgesPerProv": 2.4110852532495812
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1921,
+   "alive": 94,
+   "top": [
+    149,
+    110,
+    110,
+    110,
+    100
+   ],
+   "top5share": 0.291,
+   "tiny": 33,
+   "wars": 15,
+   "subjects": {
+    "tributary": 15,
+    "vassal": 9
+   },
+   "divs": 4580,
+   "liveDivs": 203,
+   "fleets": 49,
+   "medianGold": 133,
+   "coherence": {
+    "mainShare": 0.8197226502311248,
+    "exclavesPerNation": 1.9206349206349207,
+    "foreignEdgesPerProv": 2.405025180427583
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1922,
+   "alive": 94,
+   "top": [
+    156,
+    119,
+    117,
+    110,
+    104
+   ],
+   "top5share": 0.305,
+   "tiny": 33,
+   "wars": 11,
+   "subjects": {
+    "tributary": 16,
+    "vassal": 9
+   },
+   "divs": 4854,
+   "liveDivs": 203,
+   "fleets": 49,
+   "medianGold": 160,
+   "coherence": {
+    "mainShare": 0.8104508196721312,
+    "exclavesPerNation": 1.876923076923077,
+    "foreignEdgesPerProv": 2.484697249021053
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1923,
+   "alive": 93,
+   "top": [
+    160,
+    130,
+    122,
+    104,
+    104
+   ],
+   "top5share": 0.312,
+   "tiny": 32,
+   "wars": 8,
+   "subjects": {
+    "tributary": 15,
+    "vassal": 9
+   },
+   "divs": 5166,
+   "liveDivs": 207,
+   "fleets": 48,
+   "medianGold": 156,
+   "coherence": {
+    "mainShare": 0.7963152507676561,
+    "exclavesPerNation": 1.9242424242424243,
+    "foreignEdgesPerProv": 2.5386929561604674
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1924,
+   "alive": 97,
+   "top": [
+    160,
+    122,
+    111,
+    100,
+    94
+   ],
+   "top5share": 0.295,
+   "tiny": 36,
+   "wars": 13,
+   "subjects": {
+    "tributary": 13,
+    "vassal": 9
+   },
+   "divs": 5469,
+   "liveDivs": 200,
+   "fleets": 48,
+   "medianGold": 162,
+   "coherence": {
+    "mainShare": 0.818974358974359,
+    "exclavesPerNation": 1.8059701492537314,
+    "foreignEdgesPerProv": 2.4762657139725452
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1925,
+   "alive": 99,
+   "top": [
+    162,
+    109,
+    102,
+    93,
+    93
+   ],
+   "top5share": 0.281,
+   "tiny": 35,
+   "wars": 11,
+   "subjects": {
+    "tributary": 12,
+    "vassal": 9
+   },
+   "divs": 5667,
+   "liveDivs": 219,
+   "fleets": 47,
+   "medianGold": 170,
+   "coherence": {
+    "mainShare": 0.805228088159918,
+    "exclavesPerNation": 1.9411764705882353,
+    "foreignEdgesPerProv": 2.4832421918226943
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1926,
+   "alive": 98,
+   "top": [
+    161,
+    125,
+    109,
+    103,
+    93
+   ],
+   "top5share": 0.297,
+   "tiny": 34,
+   "wars": 16,
+   "subjects": {
+    "tributary": 14,
+    "vassal": 9
+   },
+   "divs": 6016,
+   "liveDivs": 233,
+   "fleets": 51,
+   "medianGold": 179,
+   "coherence": {
+    "mainShare": 0.8062532034853921,
+    "exclavesPerNation": 1.9253731343283582,
+    "foreignEdgesPerProv": 2.534877012059269
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1927,
+   "alive": 109,
+   "top": [
+    146,
+    111,
+    104,
+    94,
+    92
+   ],
+   "top5share": 0.275,
+   "tiny": 38,
+   "wars": 15,
+   "subjects": {
+    "tributary": 16,
+    "vassal": 12
+   },
+   "divs": 6254,
+   "liveDivs": 242,
+   "fleets": 52,
+   "medianGold": 154,
+   "coherence": {
+    "mainShare": 0.8182751540041068,
+    "exclavesPerNation": 1.6666666666666667,
+    "foreignEdgesPerProv": 2.5959968298647054
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1928,
+   "alive": 111,
+   "top": [
+    133,
+    114,
+    112,
+    105,
+    84
+   ],
+   "top5share": 0.276,
+   "tiny": 39,
+   "wars": 9,
+   "subjects": {
+    "tributary": 18,
+    "vassal": 12
+   },
+   "divs": 6499,
+   "liveDivs": 242,
+   "fleets": 53,
+   "medianGold": 146,
+   "coherence": {
+    "mainShare": 0.8062854198866564,
+    "exclavesPerNation": 1.8243243243243243,
+    "foreignEdgesPerProv": 2.583817367350206
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1929,
+   "alive": 112,
+   "top": [
+    133,
+    113,
+    108,
+    100,
+    98
+   ],
+   "top5share": 0.278,
+   "tiny": 41,
+   "wars": 8,
+   "subjects": {
+    "tributary": 22,
+    "vassal": 12
+   },
+   "divs": 6720,
+   "liveDivs": 237,
+   "fleets": 52,
+   "medianGold": 175,
+   "coherence": {
+    "mainShare": 0.8096957194430119,
+    "exclavesPerNation": 1.7972972972972974,
+    "foreignEdgesPerProv": 2.5292196613356173
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1930,
+   "alive": 114,
+   "top": [
+    141,
+    119,
+    100,
+    94,
+    89
+   ],
+   "top5share": 0.273,
+   "tiny": 43,
+   "wars": 8,
+   "subjects": {
+    "tributary": 24,
+    "vassal": 13
+   },
+   "divs": 6902,
+   "liveDivs": 246,
+   "fleets": 55,
+   "medianGold": 163,
+   "coherence": {
+    "mainShare": 0.8092544987146529,
+    "exclavesPerNation": 1.7468354430379747,
+    "foreignEdgesPerProv": 2.6233379916565043
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1931,
+   "alive": 120,
+   "top": [
+    136,
+    113,
+    95,
+    86,
+    84
+   ],
+   "top5share": 0.259,
+   "tiny": 44,
+   "wars": 14,
+   "subjects": {
+    "tributary": 23,
+    "vassal": 13
+   },
+   "divs": 7153,
+   "liveDivs": 241,
+   "fleets": 57,
+   "medianGold": 157,
+   "coherence": {
+    "mainShare": 0.829393627954779,
+    "exclavesPerNation": 1.630952380952381,
+    "foreignEdgesPerProv": 2.7008214393797365
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1932,
+   "alive": 122,
+   "top": [
+    136,
+    121,
+    89,
+    89,
+    86
+   ],
+   "top5share": 0.262,
+   "tiny": 44,
+   "wars": 17,
+   "subjects": {
+    "tributary": 25,
+    "vassal": 13
+   },
+   "divs": 7622,
+   "liveDivs": 246,
+   "fleets": 53,
+   "medianGold": 153,
+   "coherence": {
+    "mainShare": 0.841726618705036,
+    "exclavesPerNation": 1.6046511627906976,
+    "foreignEdgesPerProv": 2.7370718901551636
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1933,
+   "alive": 122,
+   "top": [
+    121,
+    118,
+    108,
+    93,
+    90
+   ],
+   "top5share": 0.267,
+   "tiny": 47,
+   "wars": 20,
+   "subjects": {
+    "tributary": 25,
+    "vassal": 13
+   },
+   "divs": 8122,
+   "liveDivs": 255,
+   "fleets": 50,
+   "medianGold": 155,
+   "coherence": {
+    "mainShare": 0.8378936499741869,
+    "exclavesPerNation": 1.654320987654321,
+    "foreignEdgesPerProv": 2.6168374305001136
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1934,
+   "alive": 126,
+   "top": [
+    105,
+    103,
+    98,
+    90,
+    88
+   ],
+   "top5share": 0.243,
+   "tiny": 47,
+   "wars": 18,
+   "subjects": {
+    "tributary": 27,
+    "vassal": 14
+   },
+   "divs": 8497,
+   "liveDivs": 268,
+   "fleets": 54,
+   "medianGold": 163,
+   "coherence": {
+    "mainShare": 0.8131130614352091,
+    "exclavesPerNation": 1.627906976744186,
+    "foreignEdgesPerProv": 2.6527891481514856
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1935,
+   "alive": 124,
+   "top": [
+    114,
+    110,
+    98,
+    88,
+    77
+   ],
+   "top5share": 0.245,
+   "tiny": 47,
+   "wars": 15,
+   "subjects": {
+    "tributary": 27,
+    "vassal": 12
+   },
+   "divs": 8696,
+   "liveDivs": 246,
+   "fleets": 61,
+   "medianGold": 181,
+   "coherence": {
+    "mainShare": 0.7872670807453416,
+    "exclavesPerNation": 1.7804878048780488,
+    "foreignEdgesPerProv": 2.610647697715867
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1936,
+   "alive": 127,
+   "top": [
+    110,
+    99,
+    98,
+    94,
+    79
+   ],
+   "top5share": 0.241,
+   "tiny": 50,
+   "wars": 14,
+   "subjects": {
+    "tributary": 25,
+    "vassal": 13
+   },
+   "divs": 8862,
+   "liveDivs": 255,
+   "fleets": 61,
+   "medianGold": 194,
+   "coherence": {
+    "mainShare": 0.8127263321262287,
+    "exclavesPerNation": 1.6666666666666667,
+    "foreignEdgesPerProv": 2.6463028827344446
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1937,
+   "alive": 126,
+   "top": [
+    105,
+    101,
+    100,
+    91,
+    87
+   ],
+   "top5share": 0.243,
+   "tiny": 50,
+   "wars": 8,
+   "subjects": {
+    "tributary": 26,
+    "vassal": 14
+   },
+   "divs": 9145,
+   "liveDivs": 267,
+   "fleets": 62,
+   "medianGold": 211,
+   "coherence": {
+    "mainShare": 0.8233471074380165,
+    "exclavesPerNation": 1.5294117647058822,
+    "foreignEdgesPerProv": 2.654071777494075
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1938,
+   "alive": 124,
+   "top": [
+    107,
+    101,
+    94,
+    90,
+    88
+   ],
+   "top5share": 0.241,
+   "tiny": 51,
+   "wars": 13,
+   "subjects": {
+    "tributary": 26,
+    "vassal": 12
+   },
+   "divs": 9476,
+   "liveDivs": 281,
+   "fleets": 58,
+   "medianGold": 220,
+   "coherence": {
+    "mainShare": 0.8168649767201241,
+    "exclavesPerNation": 1.6049382716049383,
+    "foreignEdgesPerProv": 2.5546401187651617
+   },
+   "orgs": 0
+  },
+  {
+   "year": 1939,
+   "alive": 127,
+   "top": [
+    126,
+    112,
+    94,
+    92,
+    87
+   ],
+   "top5share": 0.257,
+   "tiny": 49,
+   "wars": 14,
+   "subjects": {
+    "tributary": 27,
+    "vassal": 13
+   },
+   "divs": 9774,
+   "liveDivs": 279,
+   "fleets": 55,
+   "medianGold": 249,
+   "coherence": {
+    "mainShare": 0.8282462493533368,
+    "exclavesPerNation": 1.569767441860465,
+    "foreignEdgesPerProv": 2.629854233065582
+   },
+   "orgs": 0
+  }
+ ]
+}
