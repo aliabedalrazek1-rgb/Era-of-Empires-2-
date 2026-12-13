@@ -706,7 +706,7 @@ const RULES={incPop:.008,taxInc:[.6,1,1.4],taxMor:[.1,0,-.14],typeInc:[1,1.6,1.9
   morBase:.72,morCore:.08,morNonCore:-.25,morDist:.006,morDistMax:.25,morOE:.35,morOEMax:.45,morExh:.25,morStarve:.15,morDebt:.1,morGolden:.15,morVac:.1,morGarrison:.04,morOcc:.3,morRate:.15,
   coreDays:3650,coreGolden:1825,coreMor:.5,exhBase:.006,exhOcc:.05,exhLossMax:.05,exhDecay:.03,exhIncome:.12,aeDecay:.97,coalAE:18,coalMax:6,coalDays:3650,
   capitulate:.22,vacLoss:.25,vacDays:1825,goldenChance:.012,goldenDays:3650,civGold:2,resBase:1.6,mineBoost:.6,settleGold:4,settlePop:.05,settleMp:300,settleDays:25,
-  supCap:14,supPort:5,supCity:250000,supRange:1100,lowSup:.35,attrition:.004};
+  eventChance:.08,supCap:14,supPort:5,supCity:250000,supRange:1100,lowSup:.35,attrition:.004};
 function lostOrder(n,cost,what,kind){const g=addGold(n,Math.max(0,cost)*REFUND,'refund');if(n.id===player)addLog(`Work on ${what} was lost with the province. ${goldTxt(g)} gold was recovered.`,'bad')}
 
 /* ================= INDUSTRY & TECHNOLOGY ================= */
@@ -945,7 +945,9 @@ function hopWhy(d,from,to,zones){if(!zones||zones.length>2)return 'too far';cons
   if(d.hopAt!=null&&G.day-d.hopAt<HOP_GAP)return 'rest';return null}
 // fleets a nation may use for sealift: idle, not in battle, not reserved; a player fleet with warships is only used when its owner marked it for sealift
 function liftUsable(f,nat){if(f.dead||f.nat!==nat||!(f.ships.tr>0)||f.fight||f.job||f.path.length)return false;if(f.lift===false)return false;if(f.lift===true||nat!==player)return true;return fstats(f).war===0}
-function liftRoomMax(nat){let m=0;for(const f of G.fleets)if(!f.dead&&f.nat===nat&&f.ships.tr>0)m=Math.max(m,fleetRoom(f));return m}
+function liftRoomMax(nat,usable){let m=0;for(const f of G.fleets)if(!f.dead&&f.nat===nat&&f.ships.tr>0&&(!usable||liftUsable(f,nat)))m=Math.max(m,fleetRoom(f));return m}
+// a fleet with enough room that sealift may not use without the owner's leave (warships aboard, or busy with orders)
+function liftHeld(nat,n){for(const f of G.fleets)if(!f.dead&&f.nat===nat&&f.ships.tr>0&&!f.fight&&fleetRoom(f)>=n&&!liftUsable(f,nat))return f;return null}
 function fitTake(d,n){const keep=Math.max(1,n);const tot=d.st.n;if(tot<=keep)return null;const t={};let left=tot-keep;const ks=Object.keys(d.comp).filter(k=>d.comp[k]>0).sort((a,b)=>d.comp[a]-d.comp[b]);
   for(const k of ks){if(left<=0)break;const c=Math.min(d.comp[k],left);t[k]=c;left-=c}return t}
 function cancelLift(d,why){if(!d.lift)return;navStat('cancel');const f=d.lift.f!=null?fleetById(d.lift.f):null;if(f&&f.job&&f.job.d===d.id){f.job=null;if(!aboardOf(f).length)f.path=[]}d.lift=null;if(why&&d.nat===player)addLog(`${d.name}: sea move cancelled, ${why}.`,'bad')}
@@ -959,8 +961,8 @@ function liftTick(){if(!M.Z)return;let board=false;const live=new Map();for(cons
     if(!f&&(G.day+d.id)%2===0){let best=null,bc=1e9;
       for(const g of G.fleets){if(!liftUsable(g,d.nat)||fleetRoom(g)<d.st.n)continue;for(const z of M.pz[L.at]){const pa=g.zone===z?[]:zonePath(g.zone,z);if(pa&&pa.length<bc){bc=pa.length;best={g,pa}}}}
       if(best){f=best.g;f.job={d:d.id};f.path=best.pa.slice();f.prog=0;L.f=f.id;L.short=0;if(d.nat===player&&f.path.length)addLog(`${f.name} sails to ${M.prov.n[L.at]} to pick up ${d.name}.`,'info')}
-      else{L.short=d.st.n;L.room=liftRoomMax(d.nat);
-        if(d.nat===player){if(!L.warned){L.warned=true;addLog(`${d.name} waits for transports at ${M.prov.n[L.at]}: it needs room for ${d.st.n} units; your largest free transport fleet has room for ${Math.max(0,L.room)}. Build or free transports, split the army, or cancel the sea move.`,'bad')}}
+      else{L.short=d.st.n;L.room=liftRoomMax(d.nat,true);const hf=liftHeld(d.nat,d.st.n);L.held=hf?hf.id:null;
+        if(d.nat===player){if(!L.warned){L.warned=true;addLog(`${d.name} waits for transports at ${M.prov.n[L.at]}: it needs room for ${d.st.n} units; ${hf?`${hf.name} has the room but ${hf.job||hf.path.length?'has orders':'carries warships'}: allow it to be used for sealift in its panel`:`your largest free transport fleet has room for ${Math.max(0,L.room)}`}. You can also build transports, split the army, or cancel the sea move.`,'bad')}}
         else if(L.room>=3&&L.room<d.st.n&&!d.path.length&&!d.battle){const t=fitTake(d,L.room);if(t)splitArmy(d,t)}
         else if(G.day-L.t>60)cancelLift(d)}}
     if(f&&!f.path.length&&M.pz[L.at].includes(f.zone)&&d.prov===L.at&&!d.path.length&&!d.battle){
@@ -2304,7 +2306,7 @@ function aiMonth(n){
   n.focus=-1;aiStrategy(n);
   if(war)aiPeaceTalks(n);
   if(G.day<365)return;
-  aiDependency(n);
+  aiDependency(n);aiAskOverlord(n);
   if(n.allies.size<2&&rnd()<.05){/*max3*/const nb=neighbours(id);for(const x of nb)for(const y of neighbours(x)){if(y===id||allied(id,y)||atWar(id,y))continue;if(nb.includes(y))continue;if(allyValue(id,y)>=5&&rnd()<.4){if(!vGate(id,'ally',y))continue;if(y===player){if(!G.pending&&rnd()<.5){allianceOfferModal(id);break}continue}if(!vGate(y,'ally',id)||!allyAccepts(y,id))continue;formAlliance(id,y);break}}}
   if(n.overlord<0)for(const s of subjectsOf(id)){if(s.subType!=='vassal'||s.loyM<=360)continue;
     if(s.id===player){if(!s.annexWarn){s.annexWarn=G.day;addLog(`${n.name} is preparing to annex you within a year. Lower your loyalty or declare independence to avoid it.`,'bad',true)}else if(G.day-s.annexWarn>365&&rnd()<.3){annex(id,s.id)}}
@@ -2366,10 +2368,20 @@ function annex(ov,sub){{const pc=(G.provsOf[sub]||[]).length;nations[ov].ae+=Mat
 function declareIndependence(){const n=nations[player],ov=n.overlord;if(ov<0)return;const was=n.subType;freeSubject(player);
   if(was==='tributary'){addRel(player,ov,-40);addLog(`You stop paying tribute to ${nations[ov].name}.`,'info');if(rnd()<.55||armyPower(ov)>armyPower(player)*2)declareWar(ov,player,false,false,'force')}
   else{addLog(`You declare independence from ${nations[ov].name}!`,'info');const w=declareWar(player,ov,false,false,'force');if(w){for(const al of nations[ov].allies)if(nations[al].alive&&!w.def.has(al)&&al!==player)w.def.add(al);recomputeEnemies()}}renderInfo()}
-function askOverlord(kind){const n=nations[player],ov=nations[n.overlord];if(!ov)return;if(G.day-(n.askDay||-999)<180)return toast('You asked recently. Wait a few months.','bad');n.askDay=G.day;
-  const ok=rel(player,ov.id)>-20&&n.loy>40&&rnd()<.75;if(!ok){toast(`${ov.name} ignores your request.`,'bad');return}
-  if(kind==='gold'){const g=payGold(ov,n,Math.round(Math.min(Math.max(0,ov.gold*.1),150)),'aid');addLog(`${ov.name} sends you ${goldTxt(g)} gold.`,'good')}
-  else{let sent=0;for(const d of G.divs){if(sent>=2)break;if(d.dead||d.nat!==ov.id||d.battle||d.path.length)continue;if(n.cap<0)break;const pa=findPath(ov.id,d.prov,n.cap);if(pa){d.path=pa;sent++}}addLog(sent?`${ov.name} sends ${sent} division(s) to help you.`:`${ov.name} has no troops to spare.`,sent?'good':'info')}renderInfo()}
+// a subject asks its overlord for gold or troops; the overlord decides from loyalty, relations, its own means and
+// character, and whether the subject's war is its own (same rule for the player and computer subjects)
+function overlordAidWhy(sub){const n=nations[sub];if(n.overlord<0)return 'You have no overlord.';if(G.day-(n.askDay??-999)<180)return 'You asked recently. Wait a few months.';return null}
+function overlordGives(sub,kind){const n=nations[sub],o=n.overlord,ov=nations[o];const pa=persona(o);let v=(n.loy??50)/100+rel(o,sub)/150+pa.honour*.3-.45;
+  if(kind==='gold')v+=clamp((ov.gold-200)/1500,-.4,.3)-(ov.gold<0?.5:0);else v+=(G.enemies[sub].size?.25:-.4)+([...G.enemies[sub]].some(e=>atWar(o,e))?.2:0)-(G.enemies[o].size&&![...G.enemies[sub]].some(e=>atWar(o,e))?.3:0);
+  if(n.subType==='protectorate'&&kind==='troops'&&G.enemies[sub].size)v+=.2;return v>0}
+function overlordAid(sub,kind){const why=overlordAidWhy(sub);if(why){if(sub===player)toast(why,'bad');return false}const n=nations[sub],ov=nations[n.overlord];n.askDay=G.day;tally('aidAsk_'+kind);
+  if(!overlordGives(sub,kind)){if(sub===player)toast(`${ov.name} turns down your request.`,'bad');addRel(sub,ov.id,-3);return false}tally('aidGiven_'+kind);
+  if(kind==='gold'){const g=payGold(ov,n,Math.round(Math.min(Math.max(0,ov.gold*.1),150)),'aid');if(sub===player)addLog(`${ov.name} sends you ${goldTxt(g)} gold.`,'good');n.loy=Math.min(100,(n.loy??50)+2)}
+  else{let sent=0;const to=n.cap;for(const d of G.divs){if(sent>=2||to<0)break;if(d.dead||d.nat!==ov.id||d.battle||d.path.length||d.sea||d.lift)continue;const pa=findPath(ov.id,d.prov,to);if(pa){d.path=pa;d.prog=0;sent++}}
+    if(sub===player)addLog(sent?`${ov.name} sends ${sent} division(s) to help you.`:`${ov.name} has no troops to spare.`,sent?'good':'info');if(sent)n.loy=Math.min(100,(n.loy??50)+3)}return true}
+function askOverlord(kind){overlordAid(player,kind);renderInfo()}
+// computer subjects ask when they need it: troops when invaded, gold when broke
+function aiAskOverlord(n){if(n.overlord<0||overlordAidWhy(n.id))return;if(G.enemies[n.id].size&&occShare(n.id)>.05)overlordAid(n.id,'troops');else if(n.gold<0&&n.inc-n.exp<0)overlordAid(n.id,'gold')}
 function gameOver(){G.over=true;running=false;syncSpeed();const y=yearNow()-1900;
   modal('Your nation has fallen',`<p>${esc(nations[player].name)} was destroyed in ${yearNow()}, after ${y} years.</p><dl class="stat"><dt>Largest size</dt><dd>${fmt(G.stats.peak)} provinces</dd><dt>Wars fought</dt><dd>${G.stats.wars}</dd><dt>Battles won</dt><dd>${G.stats.won}</dd><dt>Battles lost</dt><dd>${G.stats.lost}</dd><dt>Best score</dt><dd>${fmt(G.stats.peakScore||0)}</dd><dt>Goals reached</dt><dd>${Object.keys(G.goals||{}).length} of ${GOALS.length}</dd></dl>`,
     [['Keep watching',()=>{player=-1;running=true;syncSpeed()}],['New game',()=>{G=null;show('setup');applyStart();home()}]])}
@@ -2698,7 +2710,8 @@ function armyDetail(host,d){
   const r=el('div','row');r.append(btn(orderMode?'Click a province…':'Move',()=>{orderMode=!orderMode;renderInfo()},orderMode?'on':'primary'),btn('Stop',()=>{d.path=[];leaveBattle(d);dirty=true;renderInfo()}),btn('Split…',()=>splitModal(d),'',d.battle||d.st.n<2),btn('Split in half',()=>{const nd=splitArmy(d,halfOf(d));if(nd){toast(`Split off ${nd.name}.`,'good');dirty=true}renderInfo()},'',d.battle||d.st.n<2||!!d.sea));host.append(r);
   if(d.lift){const L=d.lift,rr=el('div','row');rr.append(btn('Cancel sea move',()=>{cancelLift(d);d.path=[];dirty=true;renderInfo()}));
     if(L.short&&L.room>=1&&L.room<d.st.n)rr.append(btn(`Split off ${L.room} units to sail first`,()=>{const t=fitTake(d,L.room);const nd=t&&splitArmy(d,t);if(nd){L.warned=false;toast(`${nd.name} stays behind; ${d.name} (${d.st.n} units) waits for the transports.`,'good');dirty=true}renderInfo()}));host.append(rr);
-    if(L.short)host.append(el('div','hintline warn',`No free transport fleet has room for ${d.st.n} units (largest: ${Math.max(0,L.room||0)}). Build transports, mark a fleet as available for sealift, or split the army.`))}
+    if(L.short){const hf=L.held!=null?fleetById(L.held):null;host.append(el('div','hintline warn',`No free transport fleet has room for ${d.st.n} units`+(L.room>0?` (largest free: ${L.room})`:'')+'. '+(hf&&!hf.dead?`${hf.name} has the room but is not available for sealift (it ${hf.job||hf.path.length?'has orders':'carries warships'}).`:'Build transports, or split the army.')));
+      if(hf&&!hf.dead&&!hf.job&&!hf.path.length&&hf.lift!==true)rr.append(btn(`Allow ${hf.name} to carry it`,()=>{hf.lift=true;L.warned=false;toast(`${hf.name} is now available for sealift.`,'good');renderInfo()},'primary'))}}
   if(M.Z&&d.sea&&!d.sea.fleet)host.append(el('div','hintline','At sea on its own boats. It can land on a coast next to its sea zone; every day without transports costs it soldiers.'));
   else if(M.Z&&!d.sea&&!d.lift&&M.pz[d.prov]&&M.pz[d.prov].length)host.append(el('div','hintline',`Right-click the sea or an overseas coast to ship this army: it marches to a port and free transport fleets come to carry it (10 units per transport). Crossings under ${HOP_KM} km need no ships.`));
   const others=d.sea?[]:divsAt(d.prov).filter(x=>x!==d&&x.nat===player&&!x.battle);if(others.length&&!d.battle){const r2=el('div','row');r2.append(btn(`Merge with ${others.length} other${others.length>1?'s':''} here`,()=>{const m=mergeArmies([d,...others]);if(m)selDivs=new Set([m]);dirty=true;renderInfo()}));host.append(r2)}
@@ -3242,7 +3255,7 @@ const EVENTS=[
  {t:'Earthquake',w:.5,txt:n=>`A strong earthquake has hit ${M.prov.n[bigCity(n)]}.`,o:[['Rebuild quickly',n=>{addGold(n,-Math.round(90+n.inc*.6),'event')},'Costs gold'],['Rebuild slowly',n=>{const p=bigCity(n);if(G.civ[p])G.civ[p]--;else if(G.fort[p])G.fort[p]--;G.mor[p]=Math.max(0,G.mor[p]-.1)},'A building is lost, local morale drops']]},
  {t:'Stock market crash',w:.7,req:n=>yearNow()>=1920,txt:n=>'Panic on the stock exchange! Banks are failing.',o:[['Bail out the banks',n=>{addGold(n,-Math.round(120+n.inc),'event');addEv(n,'inc',-.08,12)},'Costs gold, income −8% for a year'],['Let them fail',n=>{addEv(n,'inc',-.22,12);morAll(n,-.05)},'Income −22% for a year, morale −5%']]},
  {t:'Spy affair',w:.7,req:n=>(G.provsOf[n.id]||[]).length>0,txt:n=>'Our police have caught a foreign spy.',o:[['Expose them publicly',n=>{const c=[...new Set((G.provsOf[n.id]||[]).flatMap(p=>[...M.nb[p]].map(q=>G.ctrl[q])))].filter(c=>c>=0&&c!==n.id);if(c.length)addRel(n.id,c[0],-20);morAll(n,.02)},'A neighbour is angered, morale +2%'],['Quietly swap prisoners',n=>{},'Nothing happens']]}];
-function eventsMonth(){if(!G||G.over)return;for(const n of nations){if(!n.alive)continue;if(n.ev)n.ev=n.ev.filter(e=>e.until>G.day);const isP=n.id===player;const ch=isP?.11:.05;if(rnd()>ch)continue;
+function eventsMonth(){if(!G||G.over)return;for(const n of nations){if(!n.alive)continue;if(n.ev)n.ev=n.ev.filter(e=>e.until>G.day);const isP=n.id===player;const ch=RULES.eventChance;if(rnd()>ch)continue;
     const pool=EVENTS.filter(e=>{try{return !e.req||e.req(n)}catch(_){return false}});const tw=pool.reduce((s,e)=>s+e.w,0);let r=rnd()*tw,ev=pool[0];for(const e of pool){r-=e.w;if(r<=0){ev=e;break}}if(!ev)continue;
     if(isP){if(G.pending)continue;let text;try{text=ev.txt(n)}catch(_){continue}G.pending=true;running=false;syncSpeed();
       modal(ev.t,`<p>${esc(text)}</p>`+ev.o.map(o=>`<p class="small muted"><b>${esc(o[0])}:</b> ${esc(o[2])}</p>`).join(''),ev.o.map(o=>[o[0],()=>{G.pending=false;try{o[1](n)}catch(_){}addLog(`${ev.t}: ${o[0]}.`,'info');renderInfo()}]))}
