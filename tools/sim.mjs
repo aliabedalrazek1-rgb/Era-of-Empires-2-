@@ -113,6 +113,9 @@ export async function boot(opts) {
   ctx.Math.random = mulberry32(opts.seed);
   ctx.window = ctx; ctx.globalThis = ctx; ctx.self = ctx;
   vm.createContext(ctx);
+  // the encyclopedia lives in manual.js next to the page; load it too so its tables can be checked headless
+  const man = path.join(path.dirname(opts.html), 'manual.js');
+  if (fs.existsSync(man)) vm.runInContext(fs.readFileSync(man, 'utf8'), ctx, { filename: 'manual.js' });
   vm.runInContext(src, ctx, { filename: 'index.html.js' });
   const E = ctx.__eoe;
   // let the boot's async world-map load finish, then load the requested map

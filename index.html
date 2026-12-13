@@ -114,7 +114,7 @@ input[type=range]{accent-color:var(--brass)}
 .mini{position:absolute;left:max(12px,env(safe-area-inset-left,0px));bottom:max(12px,env(safe-area-inset-bottom,0px));padding:6px}
 .mini canvas{display:block;border-radius:4px;cursor:pointer;touch-action:none}
 #setup .mini{left:auto;bottom:auto;top:max(12px,env(safe-area-inset-top,0px));right:max(12px,env(safe-area-inset-right,0px))}
-.modal.guide .panel{max-width:860px;padding:0;display:grid;grid-template-columns:200px minmax(0,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden;max-height:90vh;height:min(90vh,820px)}
+.modal.guide .panel{max-width:960px;padding:0;display:grid;grid-template-columns:240px minmax(0,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden;max-height:90vh;height:min(90vh,820px)}
 .guide nav,.guide .gbody{min-height:0}
 .guide .gbody{overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y}
 .guide nav{border-right:1px solid var(--line);padding:14px 8px;display:flex;flex-direction:column;gap:2px;overflow-y:auto;background:var(--panel2)}
@@ -128,11 +128,17 @@ input[type=range]{accent-color:var(--brass)}
 .guide ol.marks li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;align-items:start}
 .guide ol.marks li b.n{width:24px;height:24px;border-radius:50%;background:var(--brass);color:var(--brass-ink);display:grid;place-items:center;font-size:.8rem}
 .guide .gnav{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid var(--line);padding-top:12px;margin-top:4px}
+.guide .gsearch{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:5px;background:var(--panel);color:inherit;font:inherit;margin-bottom:8px}
+.guide .gtoc{display:flex;flex-direction:column;gap:1px}
+.guide .gch{font-weight:700;font-size:.8rem;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);padding:10px 10px 3px}
+.guide nav button b{display:block;color:var(--ink,inherit)}.guide .gsnip{display:block;font-size:.78rem;opacity:.8;line-height:1.3}
+.guide mark{background:#e8cf7a;color:#2a2218;border-radius:2px}.guide .formula{font-family:ui-monospace,Consolas,monospace;font-size:.86rem;background:var(--panel2);padding:4px 8px;border-radius:4px;display:inline-block}
+.guide a[data-see]{color:var(--brass);text-decoration:underline;cursor:pointer}
 .guide table{border-collapse:collapse;font-size:.88rem;width:100%}.guide td,.guide th{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
 .guide .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start}
 .guide .blegend{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px}.guide .blegend li{display:flex;align-items:center;gap:8px}.guide .blegend img{width:20px;height:20px;border:0;border-radius:0}
 .guide svg text{font-family:var(--f-body)}
-@media (max-width:760px){.modal.guide .panel{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr);height:min(92vh,900px)}.guide nav{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}.guide nav button{white-space:nowrap}.guide .two{grid-template-columns:1fr}}
+@media (max-width:760px){.modal.guide .panel{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr);height:min(92vh,900px)}.guide nav{max-height:32vh;border-right:0;border-bottom:1px solid var(--line)}.guide .two{grid-template-columns:1fr}}
 .hintbox{position:fixed;left:50%;bottom:max(70px,calc(env(safe-area-inset-bottom,0px) + 70px));transform:translateX(-50%);z-index:35;width:min(440px,calc(100% - 32px));padding:12px 14px;border-color:var(--brass);display:flex;flex-direction:column;gap:8px}
 .hintbox .hb{display:flex;gap:8px;justify-content:flex-end}
 .toasts{position:fixed;top:72px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:6px;z-index:30;pointer-events:none;width:min(460px,calc(100% - 32px))}
@@ -255,6 +261,7 @@ kbd{font-family:var(--f-mono);font-size:.8rem;background:var(--panel2);border:1p
 <div class="panel loading" id="loading" hidden>Unrolling the map…</div>
 <div class="modal" id="modal" hidden><div class="panel" id="modalBody"></div></div>
 
+<script src="manual.js"></script>
 <script>
 (()=>{
 'use strict';
@@ -692,6 +699,14 @@ function ledgerRoll(n){const L=n.led||{};let inc=0,exp=0;for(const k in L){if(!L
 const goldTxt=v=>fmt(Math.round(v));
 // an order that cannot be finished because its province was lost: half of its cost comes back
 const REFUND=.5;
+// core economic and stability rules in one place (the encyclopedia quotes these numbers)
+const RULES={incPop:.008,taxInc:[.6,1,1.4],taxMor:[.1,0,-.14],typeInc:[1,1.6,1.9],typeFood:[1.5,1,.8],nonCoreInc:.4,baseInc:1.5,
+  foodPop:.0105,eatPop:.0062,unitFood:.04,mpPop:.00022,mpCap:.05,popGrow:.0006,starve:.004,
+  adminK:.06,adminExp:1.4,adminGolden:.6,nonCoreSize:1.6,capEff:95,capGolden:40,vassalSize:.25,
+  morBase:.72,morCore:.08,morNonCore:-.25,morDist:.006,morDistMax:.25,morOE:.35,morOEMax:.45,morExh:.25,morStarve:.15,morDebt:.1,morGolden:.15,morVac:.1,morGarrison:.04,morOcc:.3,morRate:.15,
+  coreDays:3650,coreGolden:1825,coreMor:.5,exhBase:.006,exhOcc:.05,exhLossMax:.05,exhDecay:.03,exhIncome:.12,aeDecay:.97,coalAE:18,coalMax:6,coalDays:3650,
+  capitulate:.22,vacLoss:.25,vacDays:1825,goldenChance:.012,goldenDays:3650,civGold:2,resBase:1.6,mineBoost:.6,settleGold:4,settlePop:.05,settleMp:300,settleDays:25,
+  supCap:14,supPort:5,supCity:250000,supRange:1100,lowSup:.35,attrition:.004};
 function lostOrder(n,cost,what,kind){const g=addGold(n,Math.max(0,cost)*REFUND,'refund');if(n.id===player)addLog(`Work on ${what} was lost with the province. ${goldTxt(g)} gold was recovered.`,'bad')}
 
 /* ================= INDUSTRY & TECHNOLOGY ================= */
@@ -783,9 +798,9 @@ function industryMonth(){
   const fac=nations.map(()=>({civ:0,mil:0}));
   for(const n of nations)if(n.alive){n.resM={iron:0,coal:0,oil:0,rubber:0};n.useM={iron:0,coal:0,oil:0,rubber:0}}
   for(let p=0;p<M.P;p++){const o=owner[p];if(o<0||!landP(p)||G.ctrl[p]!==o)continue;const n=nations[o];fac[o].civ+=G.civ[p];fac[o].mil+=G.mil[p];
-    if(G.rsrc[p]>=0){const r=RES[G.rsrc[p]].k;const v=1.6*(1+G.mine[p]*.6)*(1+tmods(o).mine+polOf(nations[o]).mine)*(.4+.6*G.mor[p]);n.resM[r]+=v;n.stock[r]+=v;sup[r]+=v}}
+    if(G.rsrc[p]>=0){const r=RES[G.rsrc[p]].k;const v=RULES.resBase*(1+G.mine[p]*RULES.mineBoost)*(1+tmods(o).mine+polOf(nations[o]).mine)*(.4+.6*G.mor[p]);n.resM[r]+=v;n.stock[r]+=v;sup[r]+=v}}
   for(const n of nations){if(!n.alive||!n.stock)continue;const id=n.id,m=tmods(id);n.fac=fac[id];
-    n.civGold=fac[id].civ*2*(1+m.civ)*(.4+.6*(n.avgMor||.7));addGold(n,n.civGold,'civ');
+    n.civGold=fac[id].civ*RULES.civGold*(1+m.civ)*(.4+.6*(n.avgMor||.7));addGold(n,n.civGold,'civ');
     // oil upkeep for motorised/armour
     let oil=0;for(const d of G.divs)if(!d.dead&&d.nat===id)for(const k in OILU)if(d.comp[k])oil+=d.comp[k]*OILU[k];
     dem.oil+=oil;const og=Math.min(oil,n.stock.oil);n.stock.oil-=og;n.useM.oil+=og;n.oilShort=oil>0&&og<oil*.8;
@@ -1231,7 +1246,7 @@ function dayTick(){if(G.vreq&&G.vreq.length)vreqTick();if(G.day%5===0)compactDiv
   for(const d of G.divs){if(d.dead)continue;const n=nations[d.nat];
     if(!d.battle){if(!d.path.length)d.ent=Math.min(1,d.ent+.02);d.org=Math.min(d.st.org,d.org+d.st.org*.05*(d.path.length?.5:1)*(.3+d.sup*.7));
       if(d.sup>.4&&n.mp>0&&d.str<1)heal(d,n)}
-    if(d.sup<.35){hurt(d,.004*(1-d.sup));d.org=Math.max(0,d.org-1.5)}
+    if(d.sup<RULES.lowSup){hurt(d,RULES.attrition*(1-d.sup));d.org=Math.max(0,d.org-1.5)}
     if(!d.dead&&weather(d.prov)==='winter'&&M.terr[d.prov]===3)hurt(d,.002);
     if(!d.dead&&d.str<=.05)killDiv(d,'collapsed from attrition')}
   for(const n of nations){if(!n.alive||!n.queue)continue;
@@ -1356,30 +1371,30 @@ function monthTick(){
   const P=M.P,N=nations.length;const inc=new Float32Array(N),food=new Float32Array(N),mpg=new Float32Array(N),provs=new Float32Array(N),morS=new Float32Array(N),popS=new Float32Array(N);
   for(const n of nations)if(n.alive&&n.cap>=0&&G.ctrl[n.cap]===n.id){}
   // effective size and overextension
-  for(let p=0;p<P;p++){const o=owner[p];if(o<0||!landP(p))continue;provs[o]+=(G.coreOf[p]===o?1:1.6)*G.provNorm}
+  for(let p=0;p<P;p++){const o=owner[p];if(o<0||!landP(p))continue;provs[o]+=(G.coreOf[p]===o?1:RULES.nonCoreSize)*G.provNorm}
   if(G.oeHold)for(const [hp,h] of G.oeHold){if(G.day>h.until||owner[hp]<0||nations[owner[hp]].overlord!==h.from){G.oeHold.delete(hp);continue}provs[h.from]+=1.2*G.provNorm}
-  for(const n of nations){if(!n.alive)continue;let eff=provs[n.id];for(const s of subjectsOf(n.id))if(s.subType==='vassal')eff+=provs[s.id]*.25;
-    const cap=95+(n.golden>0?40:0);n.oe=Math.max(0,eff/cap-1);n.eff=eff}
+  for(const n of nations){if(!n.alive)continue;let eff=provs[n.id];for(const s of subjectsOf(n.id))if(s.subType==='vassal')eff+=provs[s.id]*RULES.vassalSize;
+    const cap=RULES.capEff+(n.golden>0?RULES.capGolden:0);n.oe=Math.max(0,eff/cap-1);n.eff=eff}
   // province morale & output
   const dist=capDist();
   for(let p=0;p<P;p++){const o=owner[p];if(o<0||!landP(p))continue;const n=nations[o];const core=G.coreOf[p]===o;const occ=G.ctrl[p]!==o;
-    let tg=.72+(core?.08:-.25)-Math.min(.25,(dist[p]||0)*.006)-Math.min(.45,n.oe*.35)-n.exh*.25-(n.food<=0&&n.fbal<0?.15:0)-(n.gold<-Math.max(30,n.inc*4)?.1:0)+[.1,0,-.14][n.tax]+(n.golden>0?.15:0)-(n.vac>0?.1:0)+(divsAt(p).some(d=>d.nat===o)?.04:0);
-    if(occ)tg-=.3;G.mor[p]+=(clamp(tg,.03,1)-G.mor[p])*.15;if(!occ){if(G.mor[p]<.2)G.low[p]=Math.min(250,G.low[p]+1);else G.low[p]=0}
+    const R=RULES;let tg=R.morBase+(core?R.morCore:R.morNonCore)-Math.min(R.morDistMax,(dist[p]||0)*R.morDist)-Math.min(R.morOEMax,n.oe*R.morOE)-n.exh*R.morExh-(n.food<=0&&n.fbal<0?R.morStarve:0)-(n.gold<-Math.max(30,n.inc*4)?R.morDebt:0)+R.taxMor[n.tax]+(n.golden>0?R.morGolden:0)-(n.vac>0?R.morVac:0)+(divsAt(p).some(d=>d.nat===o)?R.morGarrison:0);
+    if(occ)tg-=R.morOcc;G.mor[p]+=(clamp(tg,.03,1)-G.mor[p])*R.morRate;if(!occ){if(G.mor[p]<.2)G.low[p]=Math.min(250,G.low[p]+1);else G.low[p]=0}
     const m=G.mor[p],pop=G.pop[p];popS[o]+=pop;morS[o]+=m*pop;
-    if(!occ){inc[o]+=pop*.008*(G.auto&&G.auto[p]?.55:1)*[.6,1,1.4][n.tax]*(.35+.65*m)*(core?1:.4)*[1,1.6,1.9][G.type[p]];food[o]+=pop*.0105*TERR[M.terr[p]].food*[1.5,1,.8][G.type[p]]*(.55+m*.45);mpg[o]+=pop*1000*.00022*m*(1+(n.mods?n.mods.mpRec:0))}
-    food[o]-=pop*.0062;G.pop[p]=Math.max(.5,pop*(1+(n.food<=0&&n.fbal<0?-.004:.0006*m)));
-    if(!core&&!occ&&G.day-G.since[p]>(n.golden>0?1825:3650)&&m>.5){G.coreOf[p]=o;if(o===player)addLog(`${M.prov.n[p]} is now core land.`,'good')}}
+    if(!occ){inc[o]+=pop*R.incPop*(G.auto&&G.auto[p]?SEP.autoInc:1)*R.taxInc[n.tax]*(.35+.65*m)*(core?1:R.nonCoreInc)*R.typeInc[G.type[p]];food[o]+=pop*R.foodPop*TERR[M.terr[p]].food*R.typeFood[G.type[p]]*(.55+m*.45);mpg[o]+=pop*1000*R.mpPop*m*(1+(n.mods?n.mods.mpRec:0))}
+    food[o]-=pop*R.eatPop;G.pop[p]=Math.max(.5,pop*(1+(n.food<=0&&n.fbal<0?-R.starve:R.popGrow*m)));
+    if(!core&&!occ&&G.day-G.since[p]>(n.golden>0?R.coreGolden:R.coreDays)&&m>R.coreMor){G.coreOf[p]=o;if(o===player)addLog(`${M.prov.n[p]} is now core land.`,'good')}}
   const upk=new Float32Array(N),units=new Float32Array(N);for(const d of G.divs)if(!d.dead){upk[d.nat]+=d.st.upkeep;units[d.nat]+=d.st.n}
   for(const n of nations){if(!n.alive)continue;const id=n.id;
-    const admin=.06*Math.pow(provs[id],1.4)*(n.golden>0?.6:1)*(1-autonomyRelief(id));
-    let i=(inc[id]+1.5)*(1+evm(n,'inc')+polOf(n).inc-(G.enemies[id].size?n.exh*.12:0));
+    const admin=RULES.adminK*Math.pow(provs[id],RULES.adminExp)*(n.golden>0?RULES.adminGolden:1)*(1-autonomyRelief(id));
+    let i=(inc[id]+RULES.baseInc)*(1+evm(n,'inc')+polOf(n).inc-(G.enemies[id].size?n.exh*RULES.exhIncome:0));
     addGold(n,i,'tax');addGold(n,-upk[id],'army');addGold(n,-admin,'admin');n.admin=admin;
     if(n.overlord>=0&&nations[n.overlord].alive){const pay=Math.max(0,i)*subjectRate(n);n.lastPay=pay;addGold(n,-pay,'tribute');addGold(nations[n.overlord],pay,'tribute')}
-    n.fbal=food[id]-units[id]*.04;n.food=Math.max(0,n.food+n.fbal);
-    n.mp=Math.min(popS[id]*1000*.05,n.mp+mpg[id]);n.avgMor=popS[id]?morS[id]/popS[id]:0;
+    n.fbal=food[id]-units[id]*RULES.unitFood;n.food=Math.max(0,n.food+n.fbal);
+    n.mp=Math.min(popS[id]*1000*RULES.mpCap,n.mp+mpg[id]);n.avgMor=popS[id]?morS[id]/popS[id]:0;
     // war exhaustion grows with the war's real burden: casualties against the manpower pool and occupied land (a quiet war wears slowly)
-    if(G.enemies[id].size){const mpMax=Math.max(1,popS[id]*1000*.05);n.exh=Math.min(1,n.exh+.006+.05*occShare(id)+clamp((n.lossM||0)/mpMax*1.5,0,.05));n.lossW=(n.lossW||0)+(n.lossM||0)}else n.exh=Math.max(0,n.exh-.03);n.lossM=0;
-    n.ae*=.97;if(n.golden>0)n.golden=Math.max(0,n.golden-30);if(n.vac>0)n.vac=Math.max(0,n.vac-30);if(n.golden<0)n.golden=0;if(n.vac<0)n.vac=0;
+    if(G.enemies[id].size){const mpMax=Math.max(1,popS[id]*1000*.05);n.exh=Math.min(1,n.exh+RULES.exhBase+RULES.exhOcc*occShare(id)+clamp((n.lossM||0)/mpMax*1.5,0,RULES.exhLossMax));n.lossW=(n.lossW||0)+(n.lossM||0)}else n.exh=Math.max(0,n.exh-RULES.exhDecay);n.lossM=0;
+    n.ae*=RULES.aeDecay;if(n.golden>0)n.golden=Math.max(0,n.golden-30);if(n.vac>0)n.vac=Math.max(0,n.vac-30);if(n.golden<0)n.golden=0;if(n.vac<0)n.vac=0;
     if(n.gold<-50&&id===player&&G.day%90<31)addLog('The treasury is empty. Morale is falling everywhere.','bad');
     if(n.overlord>=0)subjectMonth(n)}
   industryMonth();navyMonth();airMonth();goalsMonth();accessMonth();eventsMonth();econMonth();warMonth();memoryMonth();
@@ -1680,7 +1695,7 @@ function aiGive(n){const id=n.id;if(G.enemies[id].size||(G.provsOf[id]||[]).leng
    share an identity form a movement, which grows from unrest to demands (the owner chooses autonomy, reform or
    suppression) and to revolt. Nation-wide collapse of legitimacy splits a country in a civil war. No size caps, no
    protection for new states. */
-const SEP={rise:.06,form:.58,demand:.7,revolt:.8,cool:1460,aidCost:10,aidFind:.04};
+const SEP={rise:.06,form:.58,demand:.7,revolt:.8,cool:1460,aidCost:10,aidFind:.04,autoInc:.55};
 const identOf=p=>M.prov.c?M.prov.c[p]:-1;
 const natIdent=id=>{const n=nations[id];return n&&n.cap>=0?identOf(n.cap):-1};
 function autonomyRelief(id){if(!G.auto)return 0;let a=0,t=0;for(const p of (G.provsOf[id]||[]))if(owner[p]===id){t++;if(G.auto[p])a++}return t?a/t*.5:0}
@@ -1758,11 +1773,11 @@ function aiSepAid(n){const id=n.id;if(!diploTurn(n))return;const mine=(G.sepAid|
   if(n.gold<300||persona(id).ambition<.45||mine.length>=1||rnd()>.3)return;let best=-1,bv=40;for(const x of neighbours(id)){const g=grievance(id,x)-rel(id,x)/2;if(g>bv&&!sepAidWhy(id,x)){bv=g;best=x}}if(best>=0)toggleSepAid(id,best)}
 
 function yearTick(){
-  for(const n of nations){if(!n.alive)continue;const pc=nationStats(n.id).prov;if(n.provY&&pc<n.provY*.75&&!n.vac){n.vac=1825;if(isAI(n.id))addLog(`${n.name} is collapsing. Its lands are vulnerable.`,'info')}n.provY=pc;n.incY=n.incL||n.inc;n.incL=n.inc;
-    if(!n.golden&&rnd()<.012&&pc>3){n.golden=3650;addLog(`${n.name} enters a golden age.`,n.id===player?'good':'info',n.id===player)}}
+  for(const n of nations){if(!n.alive)continue;const pc=nationStats(n.id).prov;if(n.provY&&pc<n.provY*(1-RULES.vacLoss)&&!n.vac){n.vac=RULES.vacDays;if(isAI(n.id))addLog(`${n.name} is collapsing. Its lands are vulnerable.`,'info')}n.provY=pc;n.incY=n.incL||n.inc;n.incL=n.inc;
+    if(!n.golden&&rnd()<RULES.goldenChance&&pc>3){n.golden=RULES.goldenDays;addLog(`${n.name} enters a golden age.`,n.id===player?'good':'info',n.id===player)}}
   // coalitions against aggressive expanders
-  for(const n of nations){if(!n.alive||n.ae+coercion(n.id)*.5<18)continue;const nb=neighbours(n.id).filter(x=>isAI(x)&&!sameBloc(x,n.id)&&!atWar(x,n.id));if(nb.length<2)continue;
-    const members=nb.slice(0,6);G.coal=G.coal.filter(c=>c.target!==n.id);G.coal.push({target:n.id,members:new Set(members),until:G.day+3650});
+  for(const n of nations){if(!n.alive||n.ae+coercion(n.id)*.5<RULES.coalAE)continue;const nb=neighbours(n.id).filter(x=>isAI(x)&&!sameBloc(x,n.id)&&!atWar(x,n.id));if(nb.length<2)continue;
+    const members=nb.slice(0,RULES.coalMax);G.coal=G.coal.filter(c=>c.target!==n.id);G.coal.push({target:n.id,members:new Set(members),until:G.day+RULES.coalDays});
     nb.forEach(x=>addRel(x,n.id,-20));addLog(`${nb.length} nations form a coalition against ${n.name}.`,n.id===player?'bad':'info',n.id===player);
     if(rnd()<.5)declareWar(nb[0],n.id,true);n.ae*=.6}
   G.coal=G.coal.filter(c=>c.until>G.day&&nations[c.target].alive);
@@ -1812,7 +1827,7 @@ function declareWar(a,b,quiet,noAllies,opt,goal){
   G.wars.push(w);recomputeEnemies();addRel(a,ta,-50);{const k=a*4096+ta;if(G.cb&&G.cb.get(k)>G.day){G.cb.delete(k)}else nations[a].ae+=2}if(w.att.has(player)||w.def.has(player))G.stats.wars++;
   const txt=`${nations[a].name} declares war on ${nations[ta].name}`+(w.def.size+w.att.size>2?` (${w.att.size} vs ${w.def.size} nations)`:'')+'.';
   const pl=w.def.has(player)||w.att.has(player);addLog(txt,w.def.has(player)?'bad':pl?'info':'info',w.def.has(player));
-  if(player>=0&&nations[ta].allies.has(player)&&!w.att.has(player)&&!truceYoung(player,a)){const al=ta;modal('An ally asks for help',`<p>${esc(nations[al].name)} has been attacked by ${esc(nations[a].name)} and calls on you to join the war.</p>`,[['Refuse',()=>{nations[al].allies.delete(player);nations[player].allies.delete(al);addRel(al,player,-40);addLog(`You refused to help ${nations[al].name}. The alliance is broken.`,'bad')}],['Join the war',()=>{w.def.add(player);recomputeEnemies();addLog(`You join the war against ${nations[a].name}.`,'info')}]])}
+  if(player>=0&&(nations[ta].allies.has(player)||guarOf(ta).includes(player))&&!w.att.has(player)&&!w.def.has(player)&&!truceYoung(player,a)){const al=ta;modal('An ally asks for help',`<p>${esc(nations[al].name)} has been attacked by ${esc(nations[a].name)} and calls on you to join the war.</p>`,[['Refuse',()=>{nations[al].allies.delete(player);nations[player].allies.delete(al);addRel(al,player,-40);addLog(`You refused to help ${nations[al].name}. The alliance is broken.`,'bad')}],['Join the war',()=>{w.def.add(player);recomputeEnemies();addLog(`You join the war against ${nations[a].name}.`,'info')}]])}
   if(player>=0&&nations[player].guar&&nations[player].guar.has(ta)&&!nations[ta].allies.has(player)&&!w.att.has(player)&&!w.def.has(player)&&a!==player&&!truceYoung(player,a)){const al=ta;modal('You guaranteed their independence',`<p>${esc(nations[a].name)} has attacked ${esc(nations[al].name)}, which you promised to protect.</p>`,[['Withdraw the guarantee',()=>{dropGuarantee(player,al);addRel(al,player,-25);addLog(`You withdrew your guarantee of ${nations[al].name}.`,'bad')}],['Join the war',()=>{w.def.add(player);recomputeEnemies();addLog(`You join the war to protect ${nations[al].name}.`,'info')}]])}
   return w}
 /* ================= NATIONAL CHARACTER, MEMORY AND THE VALUE OF LAND =================
@@ -1986,7 +2001,7 @@ function subjectFits(a,b,kind){return reach(a,b)>=(SUB_REACH[kind]||.5)&&nations
 function checkCapitulation(){
   if(G.day%5)return;const s=warStats();
   for(const n of nations){if(!n.alive||!G.enemies[n.id].size)continue;const own=s.pop[n.id],held=s.held[n.id];
-    if(own&&held/own<.22&&n.cap>=0&&(G.ctrl[n.cap]!==n.id)){addLog(`${n.name} capitulates!`,n.id===player?'bad':'info',n.id===player);
+    if(own&&held/own<RULES.capitulate&&n.cap>=0&&(G.ctrl[n.cap]!==n.id)){addLog(`${n.name} capitulates!`,n.id===player?'bad':'info',n.id===player);
       for(const f of [...G.enemies[n.id]]){if(!atWar(f,n.id))continue;const pv=occupiedBy(f,n.id);makePeace(f,n.id,{provs:pv})}
       warEndStat('capitulation');dirtyOwn=true}}
   fixNations();
@@ -2092,7 +2107,7 @@ function ultToPlayer(a,kind,p,g,credible){const A=nations[a],P=player;G.pending=
 function ultimatumModal(t){const P=player,T=nations[t];const g=ultGold(P,t),p=ultProv(P,t),bad=ultimatumAllowed(P,t);
   const est=k=>k==='gold'?(g?ultBalance(P,t,'gold',g,P):0):(p>=0?ultBalance(P,t,'prov',p,P):0);const say=b=>b>1.3?'they will probably give in':b>.9?'it could go either way':b>=ULT.credible?'they will probably refuse':'they will refuse, and the threat is not credible enough for a just cause';
   modal('Ultimatum to '+T.name,`<p>Demand something from ${esc(T.name)} under threat of war. If they give in, you get it with no war but gain infamy and a reputation for coercion that makes others wary. If they refuse a credible threat, you get a just cause for war for 6 months.</p><p class="muted small">${bad?esc(bad):`Your advisers' estimate: gold demand — ${g?say(est('gold')):'they have nothing worth taking'}; province demand — ${p>=0?say(est('prov')):'no border province'}. They count their allies, guarantors, your reach and what is at stake.`}</p>`,
-    [['Cancel',null],[g?`Demand ${fmt(g)} gold`:'Nothing to demand',()=>{if(bad)return toast(bad,'bad');if(!g)return;sendUltimatum(P,t,'gold');renderInfo()}],[p>=0?`Demand ${M.prov.n[p]}`:'No border province to demand',()=>{if(bad)return toast(bad,'bad');if(p<0)return;sendUltimatum(P,t,'prov');renderInfo()}]])}
+    [['Cancel',null],[g?`Demand ${fmt(g)} gold`:'Nothing to demand',()=>{if(bad)return toast(bad,'bad');if(!g)return;sendUltimatum(P,t,'gold');renderInfo()}],[p>=0?`Demand ${M.prov.n[p]}`:'No border province to demand',()=>{if(bad)return toast(bad,'bad');if(p<0)return;sendUltimatum(P,t,'prov');renderInfo()}]]);$('modalBody').children[1].append(helpBtn('ultimatums','How ultimatums work'))}
 // AI: coercion is one course of action among others; it needs a credible edge and must be worth the infamy
 function aiCoerce(n){const id=n.id;if(G.enemies[id].size||n.exh>.25||(n.overlord>=0&&n.subType!=='tributary'))return;const pa=persona(id),iq=aiIQ(id);
   if(rnd()>.22*(pa.greed+pa.ambition))return;if(n.ae+coercion(id)*.5>8+pa.ambition*8-(iq>=3?2:0))return;
@@ -2134,7 +2149,11 @@ function openRoute(a,b){G.routes=G.routes||[];G.routes.push({a,b,since:G.day});a
 function closeRoute(r,why){G.routes=G.routes.filter(x=>x!==r);if(r.a===player||r.b===player)addLog(`Trade route between ${nations[r.a].name} and ${nations[r.b].name} ended: ${why}.`,'bad')}
 function routeAccepts(a,b){const A=nations[a],B=nations[b];if(rel(b,a)<-5)return {ok:false,why:'relations are too poor'};if(B.inc<A.inc*.12&&aiIQ(b)>=2)return {ok:false,why:'it sees too little to gain'};
   if(aiIQ(b)>=3){for(const e of (G.enemies[b]||[]))if(allied(a,e))return {ok:false,why:'you are friends with its enemy'}}return {ok:true}}
-function aiTrade(n){const id=n.id;if(!diploTurn(n)||rnd()>.08||routesOf(id).length>=routeCap(id))return;let best=-1,bv=-1;
+function aiTrade(n){const id=n.id;if(!diploTurn(n))return;
+  // close borders to the trade of a bitter enemy whose routes cross our land; reopen once relations mend
+  const nt=G.noTransit&&G.noTransit[id];if(nt)for(const x of [...nt])if(!nations[x].alive||rel(id,x)>-20)toggleTransit(id,x);
+  for(const r of G.routes||[]){if(r.via!=='land'||!r.pv||r.a===id||r.b===id)continue;if(!r.pv.some(p=>G.ctrl[p]===id))continue;for(const x of [r.a,r.b])if(rel(id,x)<-60&&!(nt&&nt.has(x))&&aiIQ(id)>=2){toggleTransit(id,x);tally('closeTransit')}}
+  if(rnd()>.08||routesOf(id).length>=routeCap(id))return;let best=-1,bv=-1;
   for(const y of new Set([...neighbours(id),...n.allies,...protectorCands(id)])){if(!isAI(y)||!nations[y].alive||routeWhy(id,y)||rel(id,y)<5||!routeAccepts(id,y).ok||!routeAccepts(y,id).ok)continue;const v=routeYield(id,y)+rel(id,y)*.05;if(v>bv){bv=v;best=y}}
   if(best>=0)openRoute(id,best)}
 /* ================= TRADE NETWORK: routes follow real land and sea paths =================
@@ -2329,12 +2348,13 @@ function recruitCost(type,count,id){const b=BT[type];const m=id!=null&&nations[i
 function recruitErr(id,type,count){const n=nations[id],c=recruitCost(type,count,id);if(!unitOK(type,id))return BT[type].n+' needs research first.';if(n.gold<c.gold)return `Not enough gold: need ${Math.ceil(c.gold)}.`;if(n.mp<c.mp)return 'Not enough manpower.';for(const e in c.eq)if((n.eq?n.eq[e]:0)<c.eq[e])return `Not enough ${EQ[e].n.toLowerCase()}: need ${Math.ceil(c.eq[e])}, have ${Math.floor(n.eq[e])}. Produce more in the Industry tab.`;return null}
 function recruit(id,type,count,prov){const n=nations[id],c=recruitCost(type,count,id);if(count<1||recruitErr(id,type,count))return false;addGold(n,-c.gold,'recruit');n.mp-=c.mp;for(const e in c.eq)n.eq[e]-=c.eq[e];n.queue.push({type,count,days:c.days,prov});return true}
 const BNAME={fort:'Fort',barracks:'Barracks',civ:'Civilian factory',mil:'Military factory',mine:'Mine',rail:'Railway',port:'Port',cbat:'Coastal battery'};const BDAYS={fort:120,barracks:90,civ:180,mil:180,mine:120,rail:60,port:120,cbat:150};
-const buildCost=(p,kind,id)=>kind==='cbat'?70*((G.cbat?G.cbat[p]:0)+1):kind==='air'?90*((G.abase?G.abase[p]:0)+1):kind==='fort'?45*(G.fort[p]+1):kind==='barracks'?70:kind==='civ'?120:kind==='mil'?140:kind==='mine'?60*(G.mine[p]+1):kind==='port'?80:Math.round(30*(1-(id!=null?tmods(id).railCost:0)));
+const BCOST={fort:45,barracks:70,civ:120,mil:140,mine:60,rail:30,port:80,cbat:70,air:90},BLEVEL={fort:3,mine:3,cbat:3,air:3}; // levelled buildings cost base x (current level + 1)
+const buildCost=(p,kind,id)=>kind==='cbat'?BCOST.cbat*((G.cbat?G.cbat[p]:0)+1):kind==='air'?BCOST.air*((G.abase?G.abase[p]:0)+1):kind==='fort'?BCOST.fort*(G.fort[p]+1):kind==='mine'?BCOST.mine*(G.mine[p]+1):kind==='rail'?Math.round(BCOST.rail*(1-(id!=null?tmods(id).railCost:0))):BCOST[kind];
 function buildErr(id,p,kind){const n=nations[id],c=buildCost(p,kind,id);if(G.builds.some(b=>b.p===p&&b.kind===kind))return `A ${BNAME[kind].toLowerCase()} is already being built here.`;
   if((kind==='civ'||kind==='mil')&&G.civ[p]+G.mil[p]+G.builds.filter(b=>b.p===p&&(b.kind==='civ'||b.kind==='mil')).length>=slotsOf(p))return 'No free factory space in this province. Bigger cities have more space.';
   if(kind==='mine'&&(G.rsrc[p]<0||G.mine[p]>=3))return G.rsrc[p]<0?'This province has no resource to mine.':'The mine is already at its highest level.';if(kind==='rail'&&G.rail[p])return 'This province already has a railway.';if(kind==='port'&&(!M.pz[p]||!M.pz[p].length))return 'Only coastal provinces can have a port.';if(kind==='port'&&G.port[p])return 'This province already has a port.';if(kind==='cbat'&&(!M.pz[p]||!M.pz[p].length))return 'Only coastal provinces can have a coastal battery.';if(kind==='cbat'&&G.cbat[p]>=3)return 'The coastal battery is already at its highest level.';if(kind==='air'&&!planeOK('ftr',id))return 'Airbases need the technology Military aviation.';if(kind==='air'&&G.abase[p]>=3)return 'The airbase is already at its highest level.';if(n.gold<c)return `Not enough gold: you need ${c}, you have ${Math.floor(n.gold)}.`;return null}
 function build(id,p,kind){if(buildErr(id,p,kind))return false;const n=nations[id],c=buildCost(p,kind,id);addGold(n,-c,'build');G.builds.push({nat:id,p,kind,days:BDAYS[kind],cost:c});return true}
-function settleCost(p){return {gold:Math.round(4+G.pop[p]*.05),mp:300,days:Math.round(25/TERR[M.terr[p]].mv)}}
+function settleCost(p){const R=RULES;return {gold:Math.round(R.settleGold+G.pop[p]*R.settlePop),mp:R.settleMp,days:Math.round(R.settleDays/TERR[M.terr[p]].mv)}}
 function seaSettle(id,p){if(!M.Z||!M.pz[p]||!M.pz[p].length)return false;const zs=M.pz[p];return G.fleets.some(f=>!f.dead&&f.nat===id&&f.ships.tr&&zs.includes(f.zone))||G.divs.some(d=>!d.dead&&d.nat===id&&d.sea&&zs.includes(d.sea.zone))}
 function settleWhy(id,p){const n=nations[id];if(!landP(p))return 'Nobody can settle wasteland.';if(owner[p]>=0)return 'This land already belongs to '+nations[owner[p]].name+'.';
   if(n.settle.some(s=>s.p===p))return 'Settlers are already on their way there.';if(![...M.nb[p]].some(q=>G.ctrl[q]===id)&&!seaSettle(id,p))return 'This land must touch land you control, or have one of your transports (transport ships or an army at sea) in the water next to it.';
@@ -3282,7 +3302,7 @@ function peaceModal(e){const P=player;const terms={provs:[],sub:null,gold:0};con
   const propose=()=>{const cd=peaceWait(e);if(cd>0){toast(`${nations[e].name} will not talk yet. Wait ${cd} more days.`,'bad');return}const v=peaceVerdict(P,e,terms);
     if(v.ok)makePeace(P,e,terms);else{G.peaceNo[e]=G.day;toast(`${nations[e].name} rejects your terms`+(v.why==='too_early'?': the war has only just begun.':v.why==='winning'?': they expect to keep winning.':v.why==='recover'?': they expect to win back what they lost.':'.')+' Try again in 30 days.','bad');addRel(P,e,-5)}renderInfo()};
   modal('Peace with '+nations[e].name,'',[['Cancel',null],['Surrender',()=>{makePeace(e,P,{prov:true});renderInfo()}],['Propose',propose]]);
-  const c=$('modalBody').children[1];const sc=pairScore(P,e);c.append(el('p','','War score: '+(sc>0?'+':'')+sc+'. They weigh how the war is going and how it is likely to go, their losses, money and morale, against what you ask.'));
+  const c=$('modalBody').children[1];const sc=pairScore(P,e);c.append(helpBtn('peace','How peace works'));c.append(el('p','','War score: '+(sc>0?'+':'')+sc+'. They weigh how the war is going and how it is likely to go, their losses, money and morale, against what you ask.'));
   const box=el('div','dlist');box.style.maxHeight='200px';box.style.overflow='auto';const boxes=new Map();
   const head=el('div','row');head.append(btn('Best they would accept',()=>{const t=bestTerms(P,e)||{};terms.provs=(t.provs||(t.prov!=null?[t.prov]:[])).filter(p=>occ.includes(p));for(const [p,i] of boxes)i.checked=terms.provs.includes(p);upd()}),btn('None',()=>{terms.provs=[];for(const i of boxes.values())i.checked=false;upd()}),btn('All',()=>{terms.provs=occ.slice();for(const i of boxes.values())i.checked=true;upd()}));
   c.append(el('h3','',`Provinces you occupy (${occ.length})`));if(occ.length){c.append(head);for(const p of occ){const l=el('label','check');const i=el('input');i.type='checkbox';i.onchange=()=>{terms.provs=occ.filter(q=>boxes.get(q).checked);upd()};boxes.set(p,i);
@@ -3394,63 +3414,37 @@ const COUNTER_SVG=`<svg viewBox="0 0 480 190" role="img" aria-label="Army counte
 
 const UNIT_LEGEND=()=>`<table><tr><th>Symbol</th><th>Unit</th><th>Colour in the strip</th></tr>${BTK.map(k=>{const P={inf:'M6 4 L26 18 M26 4 L6 18',mot:'M6 4 L26 18 M26 4 L6 18',cav:'M6 18 L26 4',car:'M6 18 L26 4',at:'M6 18 L16 4 L26 18',art:'',tank:''}[k];const ex=k==='art'?'<circle cx="16" cy="11" r="3" fill="#1d140c"/>':k==='tank'?'<ellipse cx="16" cy="11" rx="7" ry="4" fill="none" stroke="#1d140c" stroke-width="2"/>':'';const wh=k==='mot'||k==='car'?'<circle cx="11" cy="22" r="1.8" fill="#1d140c"/><circle cx="21" cy="22" r="1.8" fill="#1d140c"/>':'';
   return `<tr><td><svg viewBox="0 0 32 26" width="40" height="32"><rect x="6" y="4" width="20" height="14" fill="#e9e3d0" stroke="#1d140c" stroke-width="2"/>${P?`<path d="${P}" stroke="#1d140c" stroke-width="2" fill="none"/>`:''}${ex}${wh}</svg></td><td>${BT[k].n}</td><td><span style="display:inline-block;width:28px;height:10px;background:${UCOL[k]};border:1px solid #1d140c"></span></td></tr>`}).join('')}</table><p class="small muted">The symbol shows the army's main unit type. Zoom in to see each army's number.</p>`;
-const GUIDE=[
- {t:'What the game is about',img:'overview',marks:['Your resources. The number in brackets is the change per month. Red means trouble.','Game speed. Pause, or run time at 0.25× to 8×. Press Space to pause.','Settle: claim empty land next to your borders.','Control Mode: freely edit the map and nations at any time.','The info panel: Province, Nation, Army, Diplomacy and Log.','The minimap. Click it to jump anywhere.','Map modes: political, subjects, terrain, morale and more.','Zoom buttons. ⌂ jumps back to your nation.'],
-  html:`<p>You rule one nation, starting on 1 January 1900. Build its economy and army, expand carefully and survive. There is <b>no final victory</b>: you play as long as you like. The game only ends if your nation is destroyed.</p>`},
- {t:'Moving around the map',img:'zoom',marks:['Hover over a province to see its name, owner, region and terrain.'],
-  html:`<ul><li><b>Zoom:</b> mouse wheel, pinch on a phone, or the <kbd>+</kbd> <kbd>−</kbd> keys.</li><li><b>Move:</b> drag the map, or use the arrow keys.</li><li><b>Double-click</b> a province to zoom in on it.</li><li>The closer you zoom, the more you see: province borders, cities, province names and rivers.</li></ul>`},
- {t:'Setting up a game',img:'setup',marks:['Choose a map.','Choose a starting world: random nations, today’s countries or an empty world. Tick the box to turn real deserts and ice into wasteland.','Customise: Select, Paint (give land to a nation), Clear (the eraser), Wasteland, Flood, New nation and Capital. Pick a brush size below.','Your nation: rename it, change its colour, make it a vassal or tributary, then press “Play as this nation”.','Start the game.'],html:''},
- {t:'Map symbols',img:'symbols',marks:['Crown: a vassal. It is drawn in a lighter shade of its overlord’s colour, with a dashed border between them.','Coin: a tributary. It keeps its own colour, with stripes in its overlord’s colour.','Star: the capital of an independent nation.'],
-  html:`<h3>Army counters</h3>${COUNTER_SVG}${UNIT_LEGEND()}<ul><li><b>Grey hatching:</b> wasteland. Nobody can own, settle or cross it.</li><li><b>Stripes</b> in another nation’s colour: land occupied by that nation in a war.</li><li><b>Round ⚔ marker:</b> a battle. The red and green ring shows who is winning (green is your side). Click it to open the battle.</li><li><b>Arrows:</b> armies on the move into enemy land (red for enemies).</li></ul>${BUILD_LEGEND()}<h3>What units are made of</h3><p class="small">Zoom in a little and every army, fleet and air wing shows a small list under its icon: how many of each type it has (for example <b>11 Inf · 2 Cav · 2 Art</b>, <b>2 BB · 3 DD</b>, <b>6 Ftr · 4 CAS</b>). Zoom in more to see the type names. Turn it off in ⚙ Settings.</p>
-<h3>Fog of war (optional)</h3><ul class="small"><li>Turn it on when starting a game (step 5) or any time in ⚙ Settings.</li><li><b>Inner range</b> (bright): you see everything there, with exact units. <b>Outer range</b> (half dark): you see that something is there and its rough size (<b>?</b> and <b>~15</b>). <b>Outside</b> (dark): enemy units are hidden.</li><li>Vision comes from your and your allies’ land, your armies (<b>cavalry, motorised and armoured cars scout further</b>), fleets (destroyers, cruisers and carriers see further), ports, coastal batteries, forts, airbases and planes on missions.</li><li><b>Submarines</b> stay hidden unless one of your destroyers is close.</li><li><b>Spies</b> (Nation tab, costs gold): reveal all of that nation’s units for about 6 months. They can be caught, which hurts relations.</li><li>Computer nations follow the fog too when they judge your strength and decide on war: hidden armies make you look weaker or stronger than you are. They use spies as well.</li></ul>`},
- {t:'Economy',img:null,
-  html:`<p>Your nation lives on four things, shown in the top bar.</p><table><tr><th>Gold</th><td>Comes from taxes on your provinces. Pays for armies, buildings and the running costs of your land.</td></tr><tr><th>Food</th><td>Comes from farmland. Your people and your armies eat it. If it runs out, morale falls and people starve.</td></tr><tr><th>Manpower</th><td>The men available for your army. It refills slowly from your population.</td></tr><tr><th>Morale</th><td>How content your provinces are. Low morale means less income, and in the end rebellion.</td></tr></table>
-  <ul><li>Provinces are <b>farmland</b> (food), <b>trade</b> (gold) or <b>industry</b> (more gold).</li><li><b>Tax rate</b> (Nation tab): low tax raises morale, high tax raises gold.</li><li><b>Build</b> forts and barracks from the Province tab. Barracks let you recruit there.</li></ul>`},
- {t:'Armies',img:'army',marks:['Move: then click a province. Faster: right-click a province. On a phone: long-press it.','Split the army. Choose how many of each unit go into the new army, or split it in half.','The units in this army, with their health.','Appoint a general. Each has a skill level and a special trait.'],
-  html:`<p>An army is a group of units, for example 12 infantry, 3 artillery and 1 cavalry. <b>Click a counter</b> on the map to select an army; Shift-click to add more. Select several armies in the same province to <b>merge</b> them.</p>
-  <div class="two"><img src="guide/recruit.jpg" alt="Recruit panel"><ol class="marks"><li><b class="n">1</b><span>Choose a barracks.</span></li><li><b class="n">2</b><span>Choose how many of each unit to train.</span></li><li><b class="n">3</b><span>Recruit. Finished units join an army waiting there, or form a new one.</span></li></ol></div>
-  <table><tr><th>Unit</th><th>From</th><th>What it does</th></tr>${BTK.map(k=>`<tr><td>${BT[k].n}</td><td>${BT[k].year}</td><td>${BT[k].info}</td></tr>`).join('')}</table>
-  <ul><li>An army moves at the speed of its <b>slowest unit</b>.</li><li>Damaged units <b>heal</b> slowly when the army has supply and you have manpower.</li><li>Armies need <b>supply</b> from your capital and big cities. Without it they weaken, and armies cut off completely can be destroyed.</li></ul>`},
- {t:'Industry',img:'resources',marks:[],
-  html:`<p class="small muted">The Resources map mode: grey-blue iron, black coal, purple oil, green rubber.</p><div class="two"><img src="guide/industry.jpg" alt="Industry tab"><div><p>Your army needs <b>equipment</b>: infantry need rifles, artillery needs guns, armoured cars and motorised infantry need vehicles, tanks need tanks. You need equipment to <b>recruit</b> units and to <b>heal</b> them after battles.</p>
-  <ul><li><b>Military factories</b> make equipment. Assign them to products with the + and − buttons under <b>Production lines</b>.</li><li><b>Civilian factories</b> give gold and make building and research faster.</li><li>Factories use <b>resources</b>: iron, coal, oil and rubber. Provinces produce them (see the Resources map mode), and a <b>mine</b> raises a province’s output.</li><li>Short of something? <b>Buy</b> it on the market. Prices rise when the world is short.</li><li>Motorised and armoured units burn <b>oil</b> every month. Without oil they move and fight much worse.</li><li>Build factories, mines and <b>railways</b> from the Province tab. Railways make armies move much faster and carry supply further.</li></ul></div></div>`},
- {t:'Technology',img:null,marks:[],
-  html:`<div class="two"><img src="guide/tech.jpg" alt="Tech tab"><div><p>Research new technologies in the <b>Tech</b> tab. You can research 2 at a time (3 after Research institutes). Each takes months; more civilian factories make it faster.</p>
-  <ul><li>Every technology has a <b>year</b>. You can research ahead of time, but it is much slower.</li><li>New units, like <b>armoured cars, tanks, motorised infantry and anti-tank guns</b>, unlock through research.</li><li>Weapon technologies make units stronger. Units recruited before keep their <b>old equipment</b> until you press <b>Upgrade equipment</b> on the army (costs gold and equipment).</li><li><b>Doctrines</b>: pick one of trench warfare, mass assault or mobile warfare. Choosing one locks the others.</li><li>AI nations research too, so falling behind is dangerous.</li></ul></div></div>`},
- {t:'Navy',img:'navy',marks:['A fleet. The blue number is its ship count. Click it to select it, then right-click a sea zone to send it there.','The Navy tab: your fleets, transport room and ship building.','Sea control map mode: each sea zone in the colour of the nation whose warships rule it.','Choose the port where new ships are built.'],
-  html:`<p>The sea is split into <b>sea zones</b>. Ships are built in <b>ports</b> and grouped into <b>fleets</b>, which you can split and merge like armies.</p>
-  <table><tr><th>Ship</th><th>What it does</th></tr>${Object.keys(SHIPS).map(k=>`<tr><td>${SHIPS[k].n}</td><td>${SHIPS[k].info}</td></tr>`).join('')}</table>
-  <ul><li><b>Naval battles</b> start when enemy warships meet in a zone. Damaged ships repair slowly in zones next to your ports.</li><li><b>Crossing the sea:</b> order an army to a coastal province overseas. It marches to a port and sails if you have enough <b>transport room</b> (each transport carries 10 army units). Armies at sea are attacked by enemy warships unless your own warships are there too.</li><li><b>Landing</b> in enemy land is costly: the army fights at a big penalty for the first days. Capture a port to supply the invasion.</li><li><b>Short straits</b> can be crossed on foot, unless enemy warships guard them.</li><li><b>Blockade:</b> enemy warships next to your ports cut your trade and cost gold every month. Submarines raid trade too.</li><li>Ships need <b>ship parts</b> from your military factories (Industry tab).</li></ul><h3>Armies at sea</h3><ul><li><b>Put to sea:</b> select an army and right-click any <b>water</b> (or press Move, then click the water). It marches to the nearest coast it can stand on, puts to sea and sails there. No port or transport ships needed.</li><li><b>Sail:</b> right-click other water to keep sailing. The army moves zone by zone, like a ship.</li><li><b>Land:</b> right-click a coastal province — <b>your own, an enemy’s at war, or one where you have right of way</b>. The army sails to the water next to it and lands from there (never further).</li><li>A land army ordered to an overseas province does all of this by itself.</li><li>Landing on a defended coast starts a battle. If it fails, the army falls back to its boats.</li><li>Armies at sea are defenceless against enemy warships: escort them.</li><li><b>Settling from the sea:</b> a transport next to empty land (transport ships, or an army at sea) lets you settle it, even if it touches none of your land.</li></ul>
-<h3>Ship maintenance</h3><ul><li>Ships in the water next to one of your ports cost <b>nothing</b>.</li><li>The further a fleet sails from your ports, the more it costs each month (shown in the Navy tab).</li></ul>
-<h3>Shore bombardment and coastal defence</h3><ul><li><b>Warships next to a coastal battle shell the enemy</b>: battleships hit hardest, cruisers medium, destroyers a little. Ships busy in a sea battle shoot less.</li><li><b>Forts</b> and <b>coastal batteries</b> reduce bombardment of the province they stand in.</li><li><b>Coastal battery</b> (build it in the Province tab, levels 1–3): shoots every day at enemy ships in the sea next to it.</li><li>Artillery defending a coast also fires back at bombarding ships, weakly.</li><li>Other ways to stop enemy ships: your own fleet, submarines, and air wings on the naval-strike mission.</li></ul>`},
- {t:'Air force',img:'air',marks:['An air wing at its airbase. The yellow number is its plane count; the coloured dot shows its mission.','The mission area: about 260 km across. Your planes act on everything inside it.','Choose a mission, then click the map.','The Air tab: build planes and see all your wings.'],
-  html:`<p>Research <b>Military aviation</b> (Tech tab) to build <b>airbases</b> (Province tab) and planes (Air tab). Each airbase level holds 30 planes. Planes need <b>aircraft</b> from your military factories and oil to fly.</p>
-  <table><tr><th>Plane</th><th>Range</th><th>What it does</th></tr>${PLK.map(k=>`<tr><td>${PLANES[k].n}</td><td>${PLANES[k].range} km</td><td>${PLANES[k].info}</td></tr>`).join('')}</table>
-  <table><tr><th>Mission</th><td></td></tr>${Object.keys(MISSIONS).map(k=>`<tr><th>${MISSIONS[k].n}</th><td>${MISSIONS[k].t}</td></tr>`).join('')}</table>
-  <ul><li><b>Control of the air:</b> enemy planes in the same area fight yours. The side with more air power (mostly fighters) loses fewer planes and its missions work better.</li><li>Planes <b>resting at base</b> repair and defend the area around their base.</li><li>If the enemy captures an airbase, its planes fly to another base, or are lost if none is in reach.</li><li><b>Carriers</b> act as air cover for their fleet, and Naval aviation makes them much stronger.</li><li><b>Right-click</b> the map with a wing selected for a quick mission, or right-click one of your airbases to move there.</li></ul>`},
- {t:'Battles',img:'battle',marks:['The attacking armies, with health (green) and organisation (blue).','The defending armies.','The battle marker on the map.'],
-  html:`<p>A battle starts when an army moves into a province defended by an enemy army. Battles last several days. An army <b>retreats</b> when its organisation runs out; an army with nowhere to retreat to is destroyed.</p>
-  <table><tr><th>Terrain</th><td>Mountains, hills, forests, marsh and cities favour the defender.</td></tr><tr><th>Rivers</th><td>Attacking across a river is much harder.</td></tr><tr><th>Digging in</th><td>Armies that stay still slowly dig in and defend better.</td></tr><tr><th>Forts</th><td>Build them in border provinces for a big defence bonus.</td></tr><tr><th>Flanking</th><td>Attacking one province from several sides gives a bonus.</td></tr><tr><th>Battle width</th><td>Only so many units fight at once. Narrow terrain (mountains) fits fewer.</td></tr><tr><th>Weather</th><td>Mud in spring and autumn, and winter cold, weaken attacks.</td></tr><tr><th>Unit mix</th><td>Artillery hits hard; armour breaks through but struggles in rough terrain.</td></tr><tr><th>Supply, generals, experience</th><td>All add up.</td></tr></table>`},
- {t:'Holding a big country',img:'morale',marks:[],
-  html:`<p>Growing is easy. <b>Staying big is hard.</b> The picture shows the morale map mode: green is content, red is close to revolt.</p>
-  <ul><li><b>Running costs</b> rise faster than your size. Every new province costs more than the last.</li><li>Provinces <b>far from your capital</b> have lower morale.</li><li><b>Conquered land</b> starts unhappy and produces little. After about 10 peaceful years it becomes <b>core land</b>.</li><li>Provinces that stay at very low morale for 18 months can <b>rebel</b> and form a new nation.</li><li>Expanding too fast makes your neighbours form a <b>coalition</b> against you.</li></ul>
-  <h3>Your chances to grow</h3><ul><li><b>Golden ages:</b> rare periods of lower costs and higher morale.</li><li><b>Collapsing neighbours:</b> a nation that loses a quarter of its land becomes easy to take for a few years.</li><li><b>Vassals</b> let you control land without paying its full cost.</li></ul>`},
- {t:'Score, goals and saving',img:null,
-  html:`<p>There is no final victory, but the <b>Goals</b> tab shows how well you are doing.</p><ul><li><b>Score</b> rewards development: economy, technology, stability and military count for more than raw size. A small, rich, modern nation can beat a giant empire.</li><li><b>Rankings</b> compare you with every nation on the map.</li><li><b>Goals</b> such as surviving 30 years, holding out against a much bigger enemy or researching 25 technologies give bonus score.</li></ul>
-  <h3>Random events</h3><p>Every few months something happens: a boom, a bad harvest, an inventor, an earthquake, a stock market crash and more. Most events give you a choice, and each choice shows what it will do. Other nations get events too.</p><h3>Saving</h3><ul><li>Open <b>Menu</b> to save into one of 3 slots or load a game. The game does not save by itself, so save manually.</li><li><b>Continue</b> on the main menu loads your most recent save.</li><li>Saves are kept in this browser on this device. They are lost if you clear your browser data or use a private window.</li></ul>
-  <h3>Difficulty</h3><table><tr><th>Easy</th><td>You earn 15% more; other nations earn less and rarely attack you.</td></tr><tr><th>Normal</th><td>A fair challenge.</td></tr><tr><th>Hard</th><td>Other nations earn more, research faster, fight better and target you more often.</td></tr></table>`},
- {t:'Diplomacy',img:'diplo',marks:['Your wars, with the war score against each enemy and a button to negotiate.'],
-  html:`<div class="two"><img src="guide/peace.jpg" alt="Peace window"><div><p><b>Peace deals:</b> take the provinces you occupy, make the enemy your tributary or vassal, and ask for gold. The better the war score, the more they accept.</p></div></div>
-  <ul><li><b>Military access:</b> ask a nation to let your armies pass through its land without an alliance, for example to reach an enemy behind it. Friendly, weaker nations agree more often. Other nations may ask you too, and you can take access back at any time. Access ends automatically if the two nations go to war.</li><li>From a nation’s page: <b>declare war</b>, <b>propose an alliance</b> (at most 3 allies), <b>send a gift</b>, or <b>demand tribute or vassalage</b> if you are much stronger.</li><li>Allies may join your defensive wars, and the AI’s allies join theirs.</li><li><b>You can become a subject too.</b> A vassal pays 25% of its income, joins its overlord’s wars and cannot declare its own. A tributary pays and stays free. Break away with “Declare independence” or “Stop paying tribute”, but expect war.</li></ul>`}];
-let gPage=0;
-function openGuide(i){gPage=i||0;$('guide').hidden=false;const nav=$('gNav');nav.textContent='';GUIDE.forEach((g,k)=>{const b=el('button','',(k+1)+'. '+g.t);b.type='button';b.onclick=()=>{gPage=k;drawGuide()};nav.append(b)});drawGuide()}
-function drawGuide(){const g=GUIDE[gPage],b=$('gBody');[...$('gNav').children].forEach((x,k)=>x.classList.toggle('on',k===gPage));b.innerHTML='';b.append(el('h2','',g.t));
-  if(g.img){const im=el('img');im.src='guide/'+g.img+'.jpg';im.alt=g.t;b.append(im)}
+/* ---- encyclopedia: chapters and sections come from manual.js, fed the live rule tables ---- */
+let MAN=null,MSEC=[],gPage=0,gQuery='';
+function manual(){if(MAN)return MAN;
+  const K={RULES,BT,BTK,SHIPS,PLANES,PLK,MISSIONS,TECH,TERR,RES,EQ,UEQ,OILU,POLICY,BDAYS,BNAME,BCOST,BLEVEL,REFUND,SUBJECT_RATE,SUB_GAP,SWITCH_GAP,ULT,SEP,MOVE_OPTS,ORG,TRADE,HOP_KM,HOP_GAP,FREE_SEA_KM,SHIP_DAY,ADRIFT_LOSS,TRUCE_D,GIVE_CD,AIR_R,SPEEDS,TRAITS,EVENTS:EVENTS.map(e=>e.t),GOALS,DIFF_HINT,COUNTER_SVG,UNIT_LEGEND,BUILD_LEGEND};
+  try{MAN=typeof window.EOE_MANUAL==='function'?window.EOE_MANUAL(K):[]}catch(e){console.error(e);MAN=[]}
+  if(!MAN.length)MAN=[{id:'none',t:'Manual',secs:[{id:'none',t:'Manual unavailable',html:'<p>The file manual.js could not be loaded. Keep it next to index.html.</p>'}]}];
+  MSEC=[];for(const c of MAN)for(const s of c.secs){s.ch=c;MSEC.push(s)}return MAN}
+function secText(s){if(s.txt==null){const d=document.createElement('div');d.innerHTML=(s.html||'').replace(/<\/(li|p|td|th|tr|h3|div|ol|ul)>/g,'$& ');s.txt=(s.t+' '+(s.marks||[]).join(' ')+' '+d.textContent).replace(/\s+/g,' ')}return s.txt}
+function openGuide(i){manual();gPage=typeof i==='string'?Math.max(0,MSEC.findIndex(s=>s.id===i)):(i||0);$('guide').hidden=false;gQuery='';buildGuideNav();drawGuide()}
+function buildGuideNav(){const nav=$('gNav');nav.textContent='';const q=el('input','gsearch');q.type='search';q.placeholder='Search the manual…';q.setAttribute('aria-label','Search the manual');q.value=gQuery;
+  const list=el('div','gtoc');nav.append(q,list);
+  const fill=()=>{list.textContent='';const terms=gQuery.toLowerCase().split(/\s+/).filter(Boolean);
+    if(terms.length){const hits=MSEC.map((s,k)=>({s,k,t:secText(s).toLowerCase()})).filter(x=>terms.every(w=>x.t.includes(w)));
+      list.append(el('div','small muted',hits.length?hits.length+' section'+(hits.length>1?'s':''):'Nothing found.'));if(hits.length&&!hits.some(h=>h.k===gPage))gPage=hits[0].k;
+      for(const h of hits){const b=el('button','');b.type='button';const at=h.t.indexOf(terms[0]);const raw=secText(h.s);const snip=(at>40?'…':'')+raw.slice(Math.max(0,at-40),at+80)+'…';
+        b.append(el('b','',h.s.t),el('span','gsnip',snip));b.onclick=()=>{gPage=h.k;drawGuide()};b.dataset.k=h.k;list.append(b)}}
+    else MAN.forEach((c,ci)=>{list.append(el('div','gch',(ci+1)+'. '+c.t));for(const s of c.secs){const k=MSEC.indexOf(s);const b=el('button','',s.t);b.type='button';b.dataset.k=k;b.onclick=()=>{gPage=k;drawGuide()};list.append(b)}});
+    markNav()};
+  q.oninput=()=>{gQuery=q.value.trim();fill();if(gQuery)drawGuide()};fill()}
+function markNav(){for(const b of $('gNav').querySelectorAll('button[data-k]'))b.classList.toggle('on',+b.dataset.k===gPage);const on=$('gNav').querySelector('button.on');if(on&&on.scrollIntoView)on.scrollIntoView({block:'nearest'})}
+function hiText(root,terms){if(!terms.length)return;const re=new RegExp('('+terms.map(t=>t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')','gi');const walk=n=>{if(n.nodeType===3){if(!re.test(n.data))return;re.lastIndex=0;const f=document.createElement('span');f.innerHTML=esc(n.data).replace(re,'<mark>$1</mark>');n.replaceWith(f);return}if(n.nodeName==='SVG'||n.nodeName==='svg'||n.nodeName==='MARK')return;for(const c of [...n.childNodes])walk(c)};walk(root)}
+function drawGuide(){manual();const g=MSEC[gPage],b=$('gBody');markNav();b.innerHTML='';b.append(el('div','small muted',g.ch.t),el('h2','',g.t));
+  if(g.img){const im=el('img');im.src='guide/'+g.img+'.jpg';im.alt=g.t;im.loading='lazy';b.append(im)}
   if(g.marks&&g.marks.length){const ol=el('ol','marks');g.marks.forEach((m,k)=>{const li=el('li');li.append(el('b','n',String(k+1)),el('span','',m));ol.append(li)});b.append(ol)}
-  const h=el('div');h.innerHTML=g.html;b.append(h);
-  const nv=el('div','gnav');nv.append(btn('Back',()=>{gPage--;drawGuide()},'',gPage===0),el('span','small muted',(gPage+1)+' / '+GUIDE.length),gPage<GUIDE.length-1?btn('Next',()=>{gPage++;drawGuide()},'primary'):btn('Close',()=>{$('guide').hidden=true},'primary'));b.append(nv);b.scrollTop=0}
+  const h=el('div');h.innerHTML=g.html||'';b.append(h);hiText(b,gQuery.toLowerCase().split(/\s+/).filter(w=>w.length>1));
+  const nv=el('div','gnav');nv.append(btn('Back',()=>{gPage--;drawGuide()},'',gPage===0),el('span','small muted',(gPage+1)+' / '+MSEC.length),gPage<MSEC.length-1?btn('Next',()=>{gPage++;drawGuide()},'primary'):btn('Close',()=>{$('guide').hidden=true},'primary'));b.append(nv);b.scrollTop=0}
+$('gBody').addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a[data-see]');if(!a)return;e.preventDefault();const k=MSEC.findIndex(s=>s.id===a.dataset.see);if(k>=0){gPage=k;drawGuide()}});
+// a small "?" that opens the manual at one section
+const helpBtn=(id,label)=>{const b=btn(label||'?',()=>{running=false;syncSpeed();openGuide(id)},'small');b.title='Open the manual';b.setAttribute('aria-label','Help: '+(label||id));return b};
 $('guide').addEventListener('click',e=>{if(e.target===$('guide'))$('guide').hidden=true});
-document.addEventListener('keydown',e=>{if($('guide').hidden)return;if(e.key==='Escape')$('guide').hidden=true;else if(e.key==='ArrowRight'&&gPage<GUIDE.length-1){gPage++;drawGuide()}else if(e.key==='ArrowLeft'&&gPage>0){gPage--;drawGuide()}},true);
+document.addEventListener('keydown',e=>{if($('guide').hidden)return;if(e.target&&e.target.tagName==='INPUT'){if(e.key==='Escape')$('guide').hidden=true;return}if(e.key==='Escape')$('guide').hidden=true;else if(e.key==='ArrowRight'&&gPage<MSEC.length-1){gPage++;drawGuide()}else if(e.key==='ArrowLeft'&&gPage>0){gPage--;drawGuide()}},true);
 $('gHelp').onclick=()=>{running=false;syncSpeed();openGuide(0)};
 /* first-game tips */
 const HINTS=[['Your armies are the boxes on the map with a number. Click one to select it.',()=>selDivs.size>0],
