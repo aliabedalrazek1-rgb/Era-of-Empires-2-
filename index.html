@@ -459,7 +459,9 @@ function frame(){
   cam.moving=moving;if(moving)dirty=true;
   if(miniDirty)drawMini();
   if(dirty){dirty=false;udirty=false;draw();drawMiniView()}else if(udirty){udirty=false;drawOverlay()}
+  if(G&&screen==='game'&&now-topT>150){topT=now;updateTop()} // keeps gold and other figures current, even while paused
 }
+let topT=0;
 /* The sea background (depth image, sea-zone lines, coastal glow) only depends on the camera and the coastline.
    It is drawn once and re-used pixel for pixel while the camera stands still. */
 let bgCache=null,bgKey='',bgLast='',coastSig='';
@@ -668,6 +670,27 @@ const BT={
   tank:{n:'Tank',sa:14,ha:12,def:8,bt:30,hard:.8,mp:400,cost:45,spd:5,w:1,org:30,year:1916,days:55,armor:1,info:'Breaks through enemy lines. Hard to damage, but slow and poor in rough terrain.'}};
 const ORD=n=>n+(n%100>=11&&n%100<=13?'th':['th','st','nd','rd'][n%10]||'th');
 const compTxt=c=>BTK.filter(k=>c[k]>0).map(k=>c[k]+' '+BT[k].n.toLowerCase()).join(', ');
+/* ================= TREASURY ================= */
+// Every change to a nation's gold goes through addGold or payGold. Each change is recorded once in the
+// nation's ledger for the current month (n.led), so income, costs and one-off payments can be shown exactly.
+const LEDGER={tax:'Taxes',civ:'Civilian factories',tribute:'Tribute',trade:'Trade agreements',toll:'Transit tolls',market:'Market',
+  army:'Army upkeep',admin:'Administration',navy:'Fleet upkeep',blockade:'Blockade and raiding',peace:'Peace terms',reparations:'Reparations',
+  ultimatum:'Ultimatums',gift:'Gifts',recruit:'Recruiting',build:'Construction',ships:'Shipbuilding',planes:'Aircraft',upgrade:'Army upgrades',
+  settle:'Settlers',spies:'Spies',general:'Generals',event:'Events',aid:'Aid',refund:'Refunds',levy:'Federal levy',fed:'Federal grants',
+  reform:'Reforms',separatists:'Support for separatists',founding:'Founding treasury',split:'Treasury split',annex:'Annexation'};
+// recurring items: these make up the monthly income and cost figures
+const LED_REC=new Set(['tax','civ','tribute','trade','toll','army','admin','navy','blockade','reparations','levy','fed']);
+function addGold(n,v,why){if(typeof n==='number')n=nations[n];if(!n||!v||!isFinite(v))return 0;n.gold+=v;const L=n.led||(n.led={});L[why]=(L[why]||0)+v;if(G)G.goldFlow=(G.goldFlow||0)+v;return v}
+// moves up to amt gold from one nation to another; never more than the payer has. Returns what was actually paid.
+function payGold(from,to,amt,why){if(typeof from==='number')from=nations[from];if(typeof to==='number')to=nations[to];if(!from||!to||!(amt>0))return 0;
+  const x=Math.min(amt,Math.max(0,from.gold));if(x<=0)return 0;addGold(from,-x,why);addGold(to,x,why);return x}
+// at the start of each month: keep last month's ledger for display, and derive the income/cost figures from it
+function ledgerRoll(n){const L=n.led||{};let inc=0,exp=0;for(const k in L){if(!LED_REC.has(k))continue;if(L[k]>0)inc+=L[k];else exp-=L[k]}n.ledL=L;n.led={};n.inc=inc;n.exp=exp}
+const goldTxt=v=>fmt(Math.round(v));
+// an order that cannot be finished because its province was lost: half of its cost comes back
+const REFUND=.5;
+function lostOrder(n,cost,what,kind){const g=addGold(n,Math.max(0,cost)*REFUND,'refund');if(n.id===player)addLog(`Work on ${what} was lost with the province. ${goldTxt(g)} gold was recovered.`,'bad')}
+
 /* ================= INDUSTRY & TECHNOLOGY ================= */
 const RES=[{k:'iron',n:'Iron',c:'#7d8fa6',base:2},{k:'coal',n:'Coal',c:'#3b3632',base:1.5},{k:'oil',n:'Oil',c:'#5a3a6e',base:4},{k:'rubber',n:'Rubber',c:'#4f8f4a',base:4}];
 const EQ={rifles:{n:'Rifles',rate:2.5,res:{iron:.3}},guns:{n:'Artillery guns',rate:.9,res:{iron:.9,coal:.5}},vehicles:{n:'Vehicles',rate:.5,res:{iron:1.2,oil:.6,rubber:.2}},tanks:{n:'Tanks',rate:.25,res:{iron:3,coal:1,oil:1.2,rubber:.3}}};
@@ -759,7 +782,7 @@ function industryMonth(){
   for(let p=0;p<M.P;p++){const o=owner[p];if(o<0||!landP(p)||G.ctrl[p]!==o)continue;const n=nations[o];fac[o].civ+=G.civ[p];fac[o].mil+=G.mil[p];
     if(G.rsrc[p]>=0){const r=RES[G.rsrc[p]].k;const v=1.6*(1+G.mine[p]*.6)*(1+tmods(o).mine+polOf(nations[o]).mine)*(.4+.6*G.mor[p]);n.resM[r]+=v;n.stock[r]+=v;sup[r]+=v}}
   for(const n of nations){if(!n.alive||!n.stock)continue;const id=n.id,m=tmods(id);n.fac=fac[id];
-    n.civGold=fac[id].civ*2*(1+m.civ)*(.4+.6*(n.avgMor||.7));n.gold+=n.civGold;n.inc+=n.civGold;
+    n.civGold=fac[id].civ*2*(1+m.civ)*(.4+.6*(n.avgMor||.7));addGold(n,n.civGold,'civ');
     // oil upkeep for motorised/armour
     let oil=0;for(const d of G.divs)if(!d.dead&&d.nat===id)for(const k in OILU)if(d.comp[k])oil+=d.comp[k]*OILU[k];
     dem.oil+=oil;const og=Math.min(oil,n.stock.oil);n.stock.oil-=og;n.useM.oil+=og;n.oilShort=oil>0&&og<oil*.8;
@@ -769,8 +792,13 @@ function industryMonth(){
     for(const r of RES)n.stock[r.k]=Math.max(0,n.stock[r.k])}
   for(const r of RES){const ratio=(dem[r.k]+20)/(sup[r.k]+20);G.price[r.k]=Math.round(r.base*clamp(ratio,.6,2.5)*100)/100}
 }
-function trade(id,r,qty){const n=nations[id];const pr=G.price[r];if(qty>0){if((n.blockade||0)>=.5)return false;const cost=pr*qty;if(n.gold<cost)return false;n.gold-=cost;n.stock[r]+=qty;return true}
-  const q=-qty;if(n.stock[r]<q)return false;n.stock[r]-=q;n.gold+=pr*q*.8;return true}
+function tradeWhy(id,r,qty){const n=nations[id],pr=tradePrice(id,r,qty>0);if(qty>0){if((n.blockade||0)>=.5)return 'Your ports are blockaded: you cannot import resources.';if(n.gold<pr*qty)return `Not enough gold: ${qty} cost ${Math.ceil(pr*qty)}.`;return null}
+  if(n.stock[r]<-qty)return `You only have ${Math.floor(n.stock[r])} to sell.`;return null}
+function trade(id,r,qty){const n=nations[id];const pr=tradePrice(id,r,qty>0);if(qty>0){if((n.blockade||0)>=.5)return false;const cost=pr*qty;if(n.gold<cost)return false;addGold(n,-cost,'market');n.stock[r]+=qty;return true}
+  const q=-qty;if(n.stock[r]<q)return false;n.stock[r]-=q;addGold(n,pr*q,'market');return true}
+// market price for one nation: sellers get 80% of the world price; access to trade partners makes buying cheaper (see the trade network)
+function tradePrice(id,r,buy){const base=G.price[r];const a=marketAccess(id);return buy?base*(1.15-.15*a):base*.8*(.9+.1*a)}
+function marketAccess(id){return 1}
 function startResearch(id,tid){const n=nations[id],t=TID[tid];const slots=2+tmods(id).slot;if(n.research.length>=slots||n.tech.has(tid)||n.research.some(r=>r.id===tid))return false;
   if(t.req&&!t.req.every(r=>n.tech.has(r)))return false;if(t.grp&&TECH.some(x=>x.grp===t.grp&&(n.tech.has(x.id)||n.research.some(r=>r.id===x.id))))return false;n.research.push({id:tid,prog:0});return true}
 function researchSpeed(id,t){const n=nations[id];const f=n.fac?n.fac.civ:0;const ahead=Math.max(0,t.y-yearNow());return (1+Math.min(1.5,f*.02))*(1/(1+ahead*.5))*(difficulty==='hard'&&id!==player?1.15:difficulty==='easy'&&id!==player?.9:1)}
@@ -780,7 +808,7 @@ function researchDay(){for(const n of nations){if(!n.alive||!n.research||!n.rese
 function autoLinesIfEmpty(n){if(!n.lines.vehicles&&!n.lines.tanks)return;}
 function upgradeCost(d){const n=nations[d.nat];const c={gold:0,eq:{}};for(const k in d.comp){if((d.mult[k]||1)>=n.mult[k]-1e-6)continue;c.gold+=BT[k].cost*.25*d.comp[k];const e=eqNeed(k,d.comp[k]);for(const x in e)c.eq[x]=(c.eq[x]||0)+e[x]}return c}
 function upgradeArmy(d){const n=nations[d.nat],c=upgradeCost(d);if(!c.gold)return 'Already up to date.';if(n.gold<c.gold)return `Not enough gold: need ${Math.round(c.gold)}.`;for(const x in c.eq)if(n.eq[x]<c.eq[x])return `Not enough ${EQ[x].n.toLowerCase()}: need ${Math.ceil(c.eq[x])}, have ${Math.floor(n.eq[x])}.`;
-  n.gold-=c.gold;for(const x in c.eq)n.eq[x]-=c.eq[x];for(const k in d.comp)d.mult[k]=n.mult[k];recalc(d);return null}
+  addGold(n,-c.gold,'upgrade');for(const x in c.eq)n.eq[x]-=c.eq[x];for(const k in d.comp)d.mult[k]=n.mult[k];recalc(d);return null}
 const outdated=d=>{const n=nations[d.nat];return Object.keys(d.comp).some(k=>(d.mult[k]||1)<n.mult[k]-1e-6)};
 
 /* ---- AI ---- */
@@ -994,18 +1022,18 @@ function shipUpkeepBase(f){let v=0;for(const k in f.ships)v+=SHIPS[k].cost*f.shi
 function portSteps(id){const pz=portZones(id),D=new Int16Array(M.Z).fill(-1),q=[];for(const z of pz){D[z]=0;q.push(z)}for(let i=0;i<q.length;i++){const u=q[i];for(const v of M.sea.nb[u])if(D[v]<0){D[v]=D[u]+1;q.push(v)}}return D}
 function fleetUpkeep(f,D){const st=D[f.zone];if(st===0)return 0;const fac=st<0?4:Math.min(4,.5+.5*st);return shipUpkeepBase(f)*fac}
 function navyMonth(){if(!M.Z)return;
-  for(const n of nations){if(!n.alive)continue;const my=G.fleets.filter(f=>!f.dead&&f.nat===n.id);if(!my.length){n.navUpk=0;continue}const D=portSteps(n.id);let u=0;for(const f of my){f.upk=fleetUpkeep(f,D);u+=f.upk}n.navUpk=u;n.gold-=u;n.exp=(n.exp||0)+u}
+  for(const n of nations){if(!n.alive)continue;const my=G.fleets.filter(f=>!f.dead&&f.nat===n.id);if(!my.length){n.navUpk=0;continue}const D=portSteps(n.id);let u=0;for(const f of my){f.upk=fleetUpkeep(f,D);u+=f.upk}n.navUpk=u;addGold(n,-u,'navy')}
   for(const n of nations){if(!n.alive)continue;const pz=portZones(n.id);if(!pz.size){n.blockade=0;continue}let bl=0;for(const z of pz)if(hostileWar(z,n.id)&&!ownWar(z,n.id))bl++;n.blockade=bl/pz.size;
     let raid=0;const coast=new Set();for(const p of (G.provsOf[n.id]||[]))for(const z of M.pz[p])coast.add(z);for(const z of coast)for(const f of fleetsIn(z))if(atWar(f.nat,n.id))raid+=(f.ships.ss||0)*2+(f.ships.cr||0)*.5;
-    const loss=n.inc*.3*n.blockade+raid;if(loss>0){n.gold-=loss;n.blockLoss=loss}else n.blockLoss=0;
+    const loss=n.inc*.3*n.blockade+raid;if(loss>0){addGold(n,-loss,'blockade');n.blockLoss=loss}else n.blockLoss=0;
     const f=factories(n.id);if(n.navq)for(const q of n.navq){}}
 }
 function navyDay(){for(const n of nations){if(!n.alive||!n.navq||!n.navq.length)continue;for(const q of n.navq)q.days--;const done=n.navq.filter(q=>q.days<=0);n.navq=n.navq.filter(q=>q.days>0);
-  for(const q of done){if(!G.port[q.port]||G.ctrl[q.port]!==n.id)continue;const z=bigZone(q.port);const host=G.fleets.find(f=>!f.dead&&f.nat===n.id&&f.zone===z&&!f.path.length);const sh={[q.type]:q.count};
+  for(const q of done){if(!G.port[q.port]||G.ctrl[q.port]!==n.id){const alt=(G.provsOf[n.id]||[]).find(p=>G.port[p]&&owner[p]===n.id);if(alt==null){lostOrder(n,shipCost(q.type,q.count).gold,`${q.count} ${SHIPS[q.type].n.toLowerCase()}${q.count>1?'s':''}`,'ships');continue}q.port=alt}const z=bigZone(q.port);const host=G.fleets.find(f=>!f.dead&&f.nat===n.id&&f.zone===z&&!f.path.length);const sh={[q.type]:q.count};
     if(host){host.ships[q.type]=(host.ships[q.type]||0)+q.count;host.E[q.type]=(host.E[q.type]||0)+q.count}else mkFleet(n.id,z,sh);if(n.id===player)addLog(`${q.count} ${SHIPS[q.type].n.toLowerCase()}${q.count>1?'s':''} launched at ${M.prov.n[q.port]}.`,'good')}}}
 function shipCost(k,c){const b=SHIPS[k];return {gold:b.cost*c,parts:b.parts*c,days:b.days+c*10}}
 function shipErr(id,k,c,port){const n=nations[id],x=shipCost(k,c);if(!shipOK(k,id))return SHIPS[k].n+' needs research first.';if(!G.port[port]||G.ctrl[port]!==id)return 'You need a port to build ships.';if(n.gold<x.gold)return `Not enough gold: need ${x.gold}.`;if(n.eq.parts<x.parts)return `Not enough ship parts: need ${x.parts}, have ${Math.floor(n.eq.parts)}. Make them in the Industry tab.`;return null}
-function buildShips(id,k,c,port){if(shipErr(id,k,c,port))return false;const n=nations[id],x=shipCost(k,c);n.gold-=x.gold;n.eq.parts-=x.parts;n.navq.push({type:k,count:c,days:x.days,port});return true}
+function buildShips(id,k,c,port){if(shipErr(id,k,c,port))return false;const n=nations[id],x=shipCost(k,c);addGold(n,-x.gold,'ships');n.eq.parts-=x.parts;n.navq.push({type:k,count:c,days:x.days,port});return true}
 /* flexible split helpers (fleets, air wings) */
 function halfTake(comp){const t={};let any=0,tot=0;const ks=Object.keys(comp).filter(k=>comp[k]>0).sort((a,b)=>comp[b]-comp[a]);for(const k of ks){t[k]=Math.floor(comp[k]/2);any+=t[k];tot+=comp[k]}
   if(!any&&tot>=2){let need=Math.floor(tot/2);for(const k of ks.slice().reverse()){if(need<=0)break;t[k]=comp[k];need-=comp[k]}}return t}
@@ -1088,7 +1116,7 @@ function initGame(){setTimeout(()=>{if(G){G.fog=!!$('sFog').checked;visC=new Map
   const P=M.P;
   G={day:0,pop:new Float32Array(P),mor:new Float32Array(P).fill(.72),coreOf:new Int16Array(owner),ctrl:new Int16Array(owner),since:new Int32Array(P),fort:new Uint8Array(P),bar:new Uint8Array(P),type:new Uint8Array(P),
     builds:[],divs:[],nextDiv:1,low:new Uint8Array(P),coal:[],battles:[],wars:[],nextWar:1,enemies:[],truce:new Map(),rel:new Map(),log:[],over:false,armies:[],at:new Map(),provsOf:[],
-    stats:{peak:0,wars:0,won:0,lost:0,start:0},supMap:new Map()};
+    stats:{peak:0,wars:0,won:0,lost:0,start:0},supMap:new Map(),ver:SAVE_VER};
   let km=0,px=0;for(let p=0;p<P;p++){km+=M.prov.km[p];px+=M.prov.px[p]}G.kmpx=Math.sqrt(km/px);G.provNorm=1900/P;
   for(let p=0;p<P;p++){const t=M.terr[p],ci=M.prov.city[p],cp=ci>=0?M.cities[ci][3]:0;
     G.pop[p]=Math.max(1,(M.prov.km[p]*TERR[t].dens+cp*.55)/1000);
@@ -1102,7 +1130,7 @@ function initGame(){setTimeout(()=>{if(G){G.fog=!!$('sFog').checked;visC=new Map
   indexDivs();initNatIndustry();initNavy();initAir();for(const n of nations)if(n.alive)autoLines(n);G.stats.peak=nationStats(player).prov;supplyCompute();running=true;speedI=4;
   addLog(`${nations[player].name} enters the year 1900.`,'info');
 }
-function initNation(n){const pop=natPop(n.id);n.gold=Math.round(40+pop*.03);n.food=Math.round(pop*.05);n.mp=Math.round(pop*1000*.006);n.tax=1;n.queue=[];n.armyNo=n.armyNo||0;n.lastReb=-9999;n.ae=0;n.exh=0;n.golden=0;n.vac=0;n.loy=70;n.loyM=0;
+function initNation(n){const pop=natPop(n.id);n.gold=0;n.led={};addGold(n,Math.round(40+pop*.03),'founding');n.food=Math.round(pop*.05);n.mp=Math.round(pop*1000*.006);n.tax=1;n.queue=[];n.armyNo=n.armyNo||0;n.lastReb=-9999;n.ae=0;n.exh=0;n.golden=0;n.vac=0;n.loy=70;n.loyM=0;
   n.inc=0;n.exp=0;n.fbal=0;n.allies=n.allies||new Set();n.agg=.6+rnd()*.8;n.gen=1+((rnd()*3)|0);n.lostY=0;n.provY=0;n.settle=[];n.peakProv=0;n.oe=0;
   G.enemies[n.id]=new Set();if(n.cap>=0)G.bar&&(G.bar[n.cap]=1);n.eq=null;n.tech=null;n.research=null;n.lines=null;n.stock=null;if(G.rsrc&&G.provsOf)natIndustryDefaults(n)}
 function natPop(id){let s=0;for(let p=0;p<M.P;p++)if(owner[p]===id)s+=G?G.pop[p]:M.prov.km[p]*.03;return s}
@@ -1145,6 +1173,8 @@ function dayTick(){if(G.vreq&&G.vreq.length)vreqTick();
       if(host)addUnits(host,comp);else{const a=mkArmy(n.id,loc,comp);if(!G.at.has(loc))G.at.set(loc,[]);G.at.get(loc).push(a)}if(n.id===player)addLog(`${r.count} ${BT[r.type].n.toLowerCase()} ready in ${M.prov.n[loc]}${host?', joined '+host.name:''}.`,'good')}}
     for(const s of n.settle)s.days--;const fin=n.settle.filter(s=>s.days<=0);n.settle=n.settle.filter(s=>s.days>0);
     for(const s of fin){if(owner[s.p]<0&&landP(s.p)&&([...M.nb[s.p]].some(q=>G.ctrl[q]===n.id)||s.sea||seaSettle(n.id,s.p))){owner[s.p]=n.id;G.ctrl[s.p]=n.id;G.coreOf[s.p]=n.id;G.since[s.p]=G.day;G.mor[s.p]=.5;ctrlDirty=true;dirtyOwn=true}}}
+  // construction in a province its builder no longer owns is cancelled: half the cost is refunded (land given away voluntarily gives no refund)
+  G.builds=G.builds.filter(b=>{if(owner[b.p]===b.nat)return true;if(nations[b.nat].alive)lostOrder(nations[b.nat],b.cost||buildCost(b.p,b.kind,b.nat),`the ${BNAME[b.kind].toLowerCase()} in ${M.prov.n[b.p]}`,'build');return false});
   for(const b of G.builds){const nn=nations[b.nat];const f=nn.fac?nn.fac.civ:0;b.days-=(1+Math.min(1.2,f*.03))*(1+tmods(b.nat).build)}
   for(const b of G.builds.filter(b=>b.days<=0)){if(owner[b.p]===b.nat){const k=b.kind;if(k==='fort')G.fort[b.p]=Math.min(3,G.fort[b.p]+1);else if(k==='barracks')G.bar[b.p]=1;else if(k==='civ')G.civ[b.p]++;else if(k==='mil')G.mil[b.p]++;else if(k==='mine')G.mine[b.p]++;else if(k==='rail'){G.rail[b.p]=1;G.railDirty=true}else if(k==='port'){G.port[b.p]=1;portL=null}else if(k==='cbat')G.cbat[b.p]=Math.min(3,G.cbat[b.p]+1);else if(k==='air')G.abase[b.p]=Math.min(3,G.abase[b.p]+1);
     dirty=true;if(b.nat===player)addLog(`${BNAME[k]} finished in ${M.prov.n[b.p]}.`,'good')}}
@@ -1270,25 +1300,31 @@ function monthTick(){
     if(!occ){inc[o]+=pop*.008*[.6,1,1.4][n.tax]*(.35+.65*m)*(core?1:.4)*[1,1.6,1.9][G.type[p]];food[o]+=pop*.0105*TERR[M.terr[p]].food*[1.5,1,.8][G.type[p]]*(.55+m*.45);mpg[o]+=pop*1000*.00022*m*(1+(n.mods?n.mods.mpRec:0))}
     food[o]-=pop*.0062;G.pop[p]=Math.max(.5,pop*(1+(n.food<=0&&n.fbal<0?-.004:.0006*m)));
     if(!core&&!occ&&G.day-G.since[p]>(n.golden>0?1825:3650)&&m>.5){G.coreOf[p]=o;if(o===player)addLog(`${M.prov.n[p]} is now core land.`,'good')}}
-  for(const n of nations){if(!n.alive)continue;const id=n.id;let exp=0,mpUse=0;
-    for(const d of G.divs)if(!d.dead&&d.nat===id){exp+=d.st.upkeep;mpUse+=d.st.mp*.0000}
-    const admin=.06*Math.pow(provs[id],1.4)*(n.golden>0?.6:1);exp+=admin;
-    let i=(inc[id]+1.5)*(1+evm(n,'inc')+polOf(n).inc-(G.enemies[id].size?n.exh*.12:0));if(difficulty==='hard'&&id!==player)i*=1.25;else if(difficulty==='easy')i*=id===player?1.15:.9;
-    if(n.overlord>=0&&nations[n.overlord].alive){const pay=Math.max(0,i)*(n.subType==='vassal'?.25:.08);n.lastPay=pay;i-=pay;nations[n.overlord].gold+=pay;nations[n.overlord].tribIn=(nations[n.overlord].tribIn||0)+pay}
-    n.inc=i+(n.tribIn||0);n.tribIn=0;n.exp=exp;n.gold+=i-exp;n.admin=admin;
-    n.fbal=food[id]-G.divs.reduce((s,d)=>s+(!d.dead&&d.nat===id?d.st.n*.04:0),0);n.food=Math.max(0,n.food+n.fbal);
+  const upk=new Float32Array(N),units=new Float32Array(N);for(const d of G.divs)if(!d.dead){upk[d.nat]+=d.st.upkeep;units[d.nat]+=d.st.n}
+  for(const n of nations){if(!n.alive)continue;const id=n.id;
+    const admin=.06*Math.pow(provs[id],1.4)*(n.golden>0?.6:1)*(1-autonomyRelief(id));
+    let i=(inc[id]+1.5)*(1+evm(n,'inc')+polOf(n).inc-(G.enemies[id].size?n.exh*.12:0));
+    addGold(n,i,'tax');addGold(n,-upk[id],'army');addGold(n,-admin,'admin');n.admin=admin;
+    if(n.overlord>=0&&nations[n.overlord].alive){const pay=Math.max(0,i)*subjectRate(n);n.lastPay=pay;addGold(n,-pay,'tribute');addGold(nations[n.overlord],pay,'tribute')}
+    n.fbal=food[id]-units[id]*.04;n.food=Math.max(0,n.food+n.fbal);
     n.mp=Math.min(popS[id]*1000*.05,n.mp+mpg[id]);n.avgMor=popS[id]?morS[id]/popS[id]:0;
     if(G.enemies[id].size)n.exh=Math.min(1,n.exh+.015);else n.exh=Math.max(0,n.exh-.03);
-    n.ae*=.97;if(n.golden>0)n.golden-=30;if(n.vac>0)n.vac-=30;
+    n.ae*=.97;if(n.golden>0)n.golden=Math.max(0,n.golden-30);if(n.vac>0)n.vac=Math.max(0,n.vac-30);if(n.golden<0)n.golden=0;if(n.vac<0)n.vac=0;
     if(n.gold<-50&&id===player&&G.day%90<31)addLog('The treasury is empty. Morale is falling everywhere.','bad');
     if(n.overlord>=0)subjectMonth(n)}
   industryMonth();navyMonth();airMonth();goalsMonth();accessMonth();eventsMonth();econMonth();
+  for(const n of nations)if(n.alive)ledgerRoll(n);
   rebellions();
   for(const n of nations)if(n.alive&&isAI(n.id))aiMonth(n);
   if(monthNow()===0)yearTick();
   const st=nationStats(player);if(nations[player]&&nations[player].alive)G.stats.peak=Math.max(G.stats.peak,st.prov);
 }
 function capDist(){const D=new Int32Array(M.P).fill(99);for(const n of nations){if(!n.alive||n.cap<0)continue;const q=[n.cap];D[n.cap]=0;let h=0;while(h<q.length){const p=q[h++];for(const r of M.nb[p])if(owner[r]===n.id&&D[r]>D[p]+1){D[r]=D[p]+1;q.push(r)}}}return D}
+const SUBJECT_RATE={vassal:.25,tributary:.08,protectorate:.05};
+const SUBJECT_NAME={vassal:'Vassal',tributary:'Tributary',protectorate:'Protectorate'};
+const subjectRate=n=>SUBJECT_RATE[n.subType]||0;
+// share of administration costs saved by provinces that have been granted autonomy
+function autonomyRelief(id){return 0}
 function subjectMonth(n){const ov=nations[n.overlord];if(!ov.alive)return;const pr=armyPower(ov.id)/(armyPower(n.id)+1);
   if(n.subType==='vassal'&&isAI(ov.id))for(const x of [...n.allies])if(nations[x].alive&&(atWar(ov.id,x)||rel(ov.id,x)<-30))cutAlliance(n.id,x,true);
   if(n.subType==='vassal'){n.loy=clamp(n.loy+(pr>2?1:-1.5)+(rel(n.id,ov.id)>0?.5:-.5)-(G.enemies[ov.id].size&&ov.exh>.5?1:0),0,100);n.loyM=n.loy>80?n.loyM+1:0;if(!n.loyM)n.annexWarn=0;
@@ -1410,8 +1446,8 @@ function declareWar(a,b,quiet,noAllies,opt){
   G.wars.push(w);recomputeEnemies();addRel(a,ta,-50);{const k=a*4096+ta;if(G.cb&&G.cb.get(k)>G.day){G.cb.delete(k)}else nations[a].ae+=2}if(w.att.has(player)||w.def.has(player))G.stats.wars++;
   const txt=`${nations[a].name} declares war on ${nations[ta].name}`+(w.def.size+w.att.size>2?` (${w.att.size} vs ${w.def.size} nations)`:'')+'.';
   const pl=w.def.has(player)||w.att.has(player);addLog(txt,w.def.has(player)?'bad':pl?'info':'info',w.def.has(player));
-  if(nations[ta].allies.has(player)&&!w.att.has(player)&&!truceYoung(player,a)){const al=ta;modal('An ally asks for help',`<p>${esc(nations[al].name)} has been attacked by ${esc(nations[a].name)} and calls on you to join the war.</p>`,[['Refuse',()=>{nations[al].allies.delete(player);nations[player].allies.delete(al);addRel(al,player,-40);addLog(`You refused to help ${nations[al].name}. The alliance is broken.`,'bad')}],['Join the war',()=>{w.def.add(player);recomputeEnemies();addLog(`You join the war against ${nations[a].name}.`,'info')}]])}
-  if(nations[player].guar&&nations[player].guar.has(ta)&&!nations[ta].allies.has(player)&&!w.att.has(player)&&!w.def.has(player)&&a!==player&&!truceYoung(player,a)){const al=ta;modal('You guaranteed their independence',`<p>${esc(nations[a].name)} has attacked ${esc(nations[al].name)}, which you promised to protect.</p>`,[['Withdraw the guarantee',()=>{dropGuarantee(player,al);addRel(al,player,-25);addLog(`You withdrew your guarantee of ${nations[al].name}.`,'bad')}],['Join the war',()=>{w.def.add(player);recomputeEnemies();addLog(`You join the war to protect ${nations[al].name}.`,'info')}]])}
+  if(player>=0&&nations[ta].allies.has(player)&&!w.att.has(player)&&!truceYoung(player,a)){const al=ta;modal('An ally asks for help',`<p>${esc(nations[al].name)} has been attacked by ${esc(nations[a].name)} and calls on you to join the war.</p>`,[['Refuse',()=>{nations[al].allies.delete(player);nations[player].allies.delete(al);addRel(al,player,-40);addLog(`You refused to help ${nations[al].name}. The alliance is broken.`,'bad')}],['Join the war',()=>{w.def.add(player);recomputeEnemies();addLog(`You join the war against ${nations[a].name}.`,'info')}]])}
+  if(player>=0&&nations[player].guar&&nations[player].guar.has(ta)&&!nations[ta].allies.has(player)&&!w.att.has(player)&&!w.def.has(player)&&a!==player&&!truceYoung(player,a)){const al=ta;modal('You guaranteed their independence',`<p>${esc(nations[a].name)} has attacked ${esc(nations[al].name)}, which you promised to protect.</p>`,[['Withdraw the guarantee',()=>{dropGuarantee(player,al);addRel(al,player,-25);addLog(`You withdrew your guarantee of ${nations[al].name}.`,'bad')}],['Join the war',()=>{w.def.add(player);recomputeEnemies();addLog(`You join the war to protect ${nations[al].name}.`,'info')}]])}
   return w}
 function recomputeEnemies(){for(const n of nations)G.enemies[n.id]=new Set();for(const w of G.wars)for(const a of w.att)for(const d of w.def){G.enemies[a].add(d);G.enemies[d].add(a)}}
 function warOf(a,b){return G.wars.find(w=>(w.att.has(a)&&w.def.has(b))||(w.def.has(a)&&w.att.has(b)))}
@@ -1551,8 +1587,8 @@ function econMonth(){const P=player;statsMonth();
   for(const r of [...(G.routes||[])]){const A=nations[r.a],B=nations[r.b];if(!A.alive||!B.alive){closeRoute(r,'a partner no longer exists');continue}
     if(atWar(r.a,r.b)){closeRoute(r,'war');continue}if(rel(r.a,r.b)<-25){closeRoute(r,'relations broke down');continue}
     r.y=0;if((A.blockade||0)>=.5||(B.blockade||0)>=.5){r.blk=1;continue}r.blk=0;
-    for(const [x,y] of [[A,B],[B,A]]){const g=routeYield(x.id,y.id);x.gold+=g;x.inc+=g;if(x===A)r.y=g;else r.y2=g;
-      if(x.stock&&y.stock)for(const q of RES){const k=q.k;if((x.useM[k]||0)>(x.resM[k]||0)&&x.stock[k]<25&&y.stock[k]>70){const cost=G.price[k]*6*.75;if(x.gold>cost){x.gold-=cost;y.gold+=cost;x.stock[k]+=6;y.stock[k]-=6}}}}}
+    for(const [x,y] of [[A,B],[B,A]]){const g=routeYield(x.id,y.id);addGold(x,g,'trade');if(x===A)r.y=g;else r.y2=g;
+      if(x.stock&&y.stock)for(const q of RES){const k=q.k;if((x.useM[k]||0)>(x.resM[k]||0)&&x.stock[k]<25&&y.stock[k]>70){const cost=G.price[k]*6*.75;if(x.gold>cost){payGold(x,y,cost,'market');x.stock[k]+=6;y.stock[k]-=6}}}}}
   for(const n of nations){if(!n.alive)continue;if(isAI(n.id)){aiEcon(n);aiTrade(n)}}
   if(P<0||!nations[P].alive)return;const n=nations[P];
   // war exhaustion warnings
@@ -1658,13 +1694,13 @@ function aiMil(n){
 }
 function recruitCost(type,count,id){const b=BT[type];const m=id!=null&&nations[id].mods?nations[id].mods:{infCost:0};return {gold:b.cost*count*(type==='inf'?1-m.infCost:1),mp:b.mp*count,days:b.days+Math.round(count*1.5),eq:eqNeed(type,count)}}
 function recruitErr(id,type,count){const n=nations[id],c=recruitCost(type,count,id);if(!unitOK(type,id))return BT[type].n+' needs research first.';if(n.gold<c.gold)return `Not enough gold: need ${Math.ceil(c.gold)}.`;if(n.mp<c.mp)return 'Not enough manpower.';for(const e in c.eq)if((n.eq?n.eq[e]:0)<c.eq[e])return `Not enough ${EQ[e].n.toLowerCase()}: need ${Math.ceil(c.eq[e])}, have ${Math.floor(n.eq[e])}. Produce more in the Industry tab.`;return null}
-function recruit(id,type,count,prov){const n=nations[id],c=recruitCost(type,count,id);if(count<1||recruitErr(id,type,count))return false;n.gold-=c.gold;n.mp-=c.mp;for(const e in c.eq)n.eq[e]-=c.eq[e];n.queue.push({type,count,days:c.days,prov});return true}
+function recruit(id,type,count,prov){const n=nations[id],c=recruitCost(type,count,id);if(count<1||recruitErr(id,type,count))return false;addGold(n,-c.gold,'recruit');n.mp-=c.mp;for(const e in c.eq)n.eq[e]-=c.eq[e];n.queue.push({type,count,days:c.days,prov});return true}
 const BNAME={fort:'Fort',barracks:'Barracks',civ:'Civilian factory',mil:'Military factory',mine:'Mine',rail:'Railway',port:'Port',cbat:'Coastal battery'};const BDAYS={fort:120,barracks:90,civ:180,mil:180,mine:120,rail:60,port:120,cbat:150};
 const buildCost=(p,kind,id)=>kind==='cbat'?70*((G.cbat?G.cbat[p]:0)+1):kind==='air'?90*((G.abase?G.abase[p]:0)+1):kind==='fort'?45*(G.fort[p]+1):kind==='barracks'?70:kind==='civ'?120:kind==='mil'?140:kind==='mine'?60*(G.mine[p]+1):kind==='port'?80:Math.round(30*(1-(id!=null?tmods(id).railCost:0)));
 function buildErr(id,p,kind){const n=nations[id],c=buildCost(p,kind,id);if(G.builds.some(b=>b.p===p&&b.kind===kind))return `A ${BNAME[kind].toLowerCase()} is already being built here.`;
   if((kind==='civ'||kind==='mil')&&G.civ[p]+G.mil[p]+G.builds.filter(b=>b.p===p&&(b.kind==='civ'||b.kind==='mil')).length>=slotsOf(p))return 'No free factory space in this province. Bigger cities have more space.';
   if(kind==='mine'&&(G.rsrc[p]<0||G.mine[p]>=3))return G.rsrc[p]<0?'This province has no resource to mine.':'The mine is already at its highest level.';if(kind==='rail'&&G.rail[p])return 'This province already has a railway.';if(kind==='port'&&(!M.pz[p]||!M.pz[p].length))return 'Only coastal provinces can have a port.';if(kind==='port'&&G.port[p])return 'This province already has a port.';if(kind==='cbat'&&(!M.pz[p]||!M.pz[p].length))return 'Only coastal provinces can have a coastal battery.';if(kind==='cbat'&&G.cbat[p]>=3)return 'The coastal battery is already at its highest level.';if(kind==='air'&&!planeOK('ftr',id))return 'Airbases need the technology Military aviation.';if(kind==='air'&&G.abase[p]>=3)return 'The airbase is already at its highest level.';if(n.gold<c)return `Not enough gold: you need ${c}, you have ${Math.floor(n.gold)}.`;return null}
-function build(id,p,kind){if(buildErr(id,p,kind))return false;const n=nations[id];n.gold-=buildCost(p,kind,id);G.builds.push({nat:id,p,kind,days:BDAYS[kind]});return true}
+function build(id,p,kind){if(buildErr(id,p,kind))return false;const n=nations[id],c=buildCost(p,kind,id);addGold(n,-c,'build');G.builds.push({nat:id,p,kind,days:BDAYS[kind],cost:c});return true}
 function settleCost(p){return {gold:Math.round(4+G.pop[p]*.05),mp:300,days:Math.round(25/TERR[M.terr[p]].mv)}}
 function seaSettle(id,p){if(!M.Z||!M.pz[p]||!M.pz[p].length)return false;const zs=M.pz[p];return G.fleets.some(f=>!f.dead&&f.nat===id&&f.ships.tr&&zs.includes(f.zone))||G.divs.some(d=>!d.dead&&d.nat===id&&d.sea&&zs.includes(d.sea.zone))}
 function settleWhy(id,p){const n=nations[id];if(!landP(p))return 'Nobody can settle wasteland.';if(owner[p]>=0)return 'This land already belongs to '+nations[owner[p]].name+'.';
@@ -1672,7 +1708,7 @@ function settleWhy(id,p){const n=nations[id];if(!landP(p))return 'Nobody can set
   const lim=2+((G.provsOf[id]||[]).length/25|0);if(n.settle.length>=lim)return `Too many settlements at once (${n.settle.length}/${lim}). Wait for one to finish.`;
   const c=settleCost(p);if(n.gold<c.gold)return `Not enough gold (needs ${c.gold}, you have ${Math.floor(n.gold)}).`;if(n.mp<c.mp)return `Not enough manpower (needs ${c.mp}).`;return null}
 function settle(id,p){const n=nations[id];if(owner[p]>=0||!landP(p)||n.settle.some(s=>s.p===p))return false;if(![...M.nb[p]].some(q=>G.ctrl[q]===id)&&!seaSettle(id,p))return false;const c=settleCost(p);if(n.gold<c.gold||n.mp<c.mp)return false;
-  if(n.settle.length>=2+((G.provsOf[id]||[]).length/25|0))return false;n.gold-=c.gold;n.mp-=c.mp;n.settle.push({p,days:c.days,sea:![...M.nb[p]].some(q=>G.ctrl[q]===id)});return true}
+  if(n.settle.length>=2+((G.provsOf[id]||[]).length/25|0))return false;addGold(n,-c.gold,'settle');n.mp-=c.mp;n.settle.push({p,days:c.days,sea:![...M.nb[p]].some(q=>G.ctrl[q]===id)});return true}
 function annex(ov,sub){for(let p=0;p<M.P;p++)if(owner[p]===sub){owner[p]=ov;G.ctrl[p]=ov;G.coreOf[p]=ov}for(const d of G.divs)if(!d.dead&&d.nat===sub)d.nat=ov;_bn=null;addLog(`${nations[ov].name} annexes its vassal ${nations[sub].name}.`,ov===player?'good':'info');dirtyOwn=true;ctrlDirty=true}
 function offerToPlayer(from,terms,text){if(G.pending)return;G.pending=true;running=false;syncSpeed();
   const sc=pairScore(player,from);modal(`Peace offer from ${nations[from].name}`,`<p>${esc(text)}</p><p class="muted small">War score from your side: ${sc>0?'+':''}${sc}.</p>`,[['Decline',()=>{G.pending=false;addRel(from,player,-5)}],['Accept',()=>{G.pending=false;if(terms.demand)makePeace(from,player,{prov:true,sub:terms.sub||null});else makePeace(player,from,{})}]])}
@@ -1684,7 +1720,7 @@ function declareIndependence(){const n=nations[player],ov=n.overlord;if(ov<0)ret
   else{addLog(`You declare independence from ${nations[ov].name}!`,'info');const w=declareWar(player,ov,false,false,'force');if(w){for(const al of nations[ov].allies)if(nations[al].alive&&!w.def.has(al)&&al!==player)w.def.add(al);recomputeEnemies()}}renderInfo()}
 function askOverlord(kind){const n=nations[player],ov=nations[n.overlord];if(!ov)return;if(G.day-(n.askDay||-999)<180)return toast('You asked recently. Wait a few months.','bad');n.askDay=G.day;
   const ok=rel(player,ov.id)>-20&&n.loy>40&&rnd()<.75;if(!ok){toast(`${ov.name} ignores your request.`,'bad');return}
-  if(kind==='gold'){const g=Math.round(Math.min(Math.max(0,ov.gold*.1),150));ov.gold-=g;n.gold+=g;addLog(`${ov.name} sends you ${g} gold.`,'good')}
+  if(kind==='gold'){const g=payGold(ov,n,Math.round(Math.min(Math.max(0,ov.gold*.1),150)),'aid');addLog(`${ov.name} sends you ${goldTxt(g)} gold.`,'good')}
   else{let sent=0;for(const d of G.divs){if(sent>=2)break;if(d.dead||d.nat!==ov.id||d.battle||d.path.length)continue;if(n.cap<0)break;const pa=findPath(ov.id,d.prov,n.cap);if(pa){d.path=pa;sent++}}addLog(sent?`${ov.name} sends ${sent} division(s) to help you.`:`${ov.name} has no troops to spare.`,sent?'good':'info')}renderInfo()}
 function gameOver(){G.over=true;running=false;syncSpeed();const y=yearNow()-1900;
   modal('Your nation has fallen',`<p>${esc(nations[player].name)} was destroyed in ${yearNow()}, after ${y} years.</p><dl class="stat"><dt>Largest size</dt><dd>${fmt(G.stats.peak)} provinces</dd><dt>Wars fought</dt><dd>${G.stats.wars}</dd><dt>Battles won</dt><dd>${G.stats.won}</dd><dt>Battles lost</dt><dd>${G.stats.lost}</dd><dt>Best score</dt><dd>${fmt(G.stats.peakScore||0)}</dd><dt>Goals reached</dt><dd>${Object.keys(G.goals||{}).length} of ${GOALS.length}</dd></dl>`,
@@ -1733,7 +1769,7 @@ function seenArmyPower(v,t){if(!G.fog||spied(v,t)||friendly(v,t))return armyPowe
   for(const d of divsOfNat(t)){if(d.dead)continue;const lv=d.sea?(V.zout[d.sea.zone]?1:0):(V.outer[d.prov]?1:0);s+=divPower(d)*(lv?1:fz)}return s}
 function perceivedSide(v,t){if(!G.fog)return sidePower(t);let s=seenArmyPower(v,t);for(const x of subjectsOf(t))if(x.subType==='vassal')s+=seenArmyPower(v,x.id);for(const a of nations[t].allies)if(nations[a].alive)s+=seenArmyPower(v,a)*.5;return s}
 function spyCost(v,t){return Math.round(Math.min(260,40+(G.provsOf[t]||[]).length*.4))}
-function sendSpies(v,t){if(!G.spies)G.spies=new Map();const c=spyCost(v,t),n=nations[v];if(n.gold<c)return 'Not enough gold: spies cost '+c+'.';n.gold-=c;G.spies.set(v*4096+t,G.day+180);visC.delete(v);
+function sendSpies(v,t){if(!G.spies)G.spies=new Map();const c=spyCost(v,t),n=nations[v];if(n.gold<c)return 'Not enough gold: spies cost '+c+'.';addGold(n,-c,'spies');G.spies.set(v*4096+t,G.day+180);visC.delete(v);
   if(rnd()<.25){addRel(t,v,-15);if(v===player)addLog(`Your spies were discovered by ${nations[t].name}. Relations worsen.`,'bad');else if(t===player)addLog(`Spies from ${nations[v].name} were caught in your country.`,'info')}return null}
 function aiSpies(n){if(!G.fog||n.gold<300||rnd()>.05)return;const id=n.id;const en=G.enemies[id];let t=-1;if(en&&en.size){let bp=-1;for(const e of en){if(!nations[e].alive||spied(id,e))continue;const p=armyPower(e);if(p>bp){bp=p;t=e}}}
   else{const nb=neighbours(id).filter(x=>!spied(id,x)&&!friendly(id,x));if(nb.length)t=nb.sort((a,b)=>rel(id,a)-rel(id,b))[0]}if(t>=0)sendSpies(id,t)}
@@ -1958,7 +1994,7 @@ function infoNation(host){
     if(!meV&&!sameBloc(P,id)){const gv=nations[P].guar&&nations[P].guar.has(id);row.append(gv?btn('Withdraw guarantee',()=>{dropGuarantee(P,id);addRel(P,id,-10);toast('Guarantee withdrawn.','info');renderInfo()}):btn('Guarantee independence',()=>{giveGuarantee(P,id);renderInfo()},'',allied(P,id)||nations[P].guar&&nations[P].guar.size>=3,'You promise to be asked to defend them if attacked. At most 3.'))}
     if(!meV&&!sameBloc(P,id)&&!allied(P,id))row.append(btn('Ultimatum…',()=>ultimatumModal(id),'danger',!!ultimatumAllowed(P,id),ultimatumAllowed(P,id)||'Demand gold or a border province, or face war'));
     {const rt=routeBetween(P,id);if(rt)row.append(btn('Close trade route',()=>{closeRoute(rt,'you closed it');addRel(P,id,-3);renderInfo()}));else row.append(btn('Open trade route',()=>{const w=routeWhy(P,id);if(w)return toast(w,'bad');const a=routeAccepts(P,id);if(a.ok&&rnd()<.9){openRoute(P,id)}else toast(`${n.name} declines: ${a.ok?'not now':a.why}.`,'bad');renderInfo()},'',!!routeWhy(P,id),routeWhy(P,id)||'Both sides earn gold every month'))}
-    row.append(btn('Send gift (50 gold)',()=>{if(nations[P].gold<50)return toast('Not enough gold.','bad');nations[P].gold-=50;n.gold+=50;addRel(P,id,15);toast(`Relations with ${n.name} improve.`,'good');renderInfo()}));
+    row.append(btn('Send gift (50 gold)',()=>{if(nations[P].gold<50)return toast('Not enough gold.','bad');payGold(P,id,50,'gift');addRel(P,id,15);toast(`Relations with ${n.name} improve.`,'good');renderInfo()}));
     const ratio=sidePower(P)/(perceivedSide(P,id)+1);
     if(n.overlord<0&&!subjectsOf(id).length){row.append(btn('Demand tribute',()=>{if(ratio>3&&rel(P,id)>-30){setSubject(id,P,'tributary');addLog(`${n.name} agrees to pay you tribute.`,'good')}else{addRel(P,id,-15);toast(`${n.name} refuses. You need to be much stronger (3×).`,'bad')}renderInfo()}));
       row.append(btn('Demand vassalage',()=>{if(ratio>6&&rel(P,id)>0){setSubject(id,P,'vassal');addLog(`${n.name} becomes your vassal.`,'good')}else{addRel(P,id,-25);toast(`${n.name} refuses. You need to be far stronger (6×) and on good terms.`,'bad')}renderInfo()}))}}
@@ -2012,7 +2048,7 @@ function armyDetail(host,d){
   kv(host,'Attack / defence',Math.round(d.st.sa)+' / '+Math.round(d.st.def));
   if(outdated(d)){const c=upgradeCost(d);host.append(el('div','hintline warn','Some units use outdated equipment. Upgrading gives them your latest technology.'));host.append(btn(`Upgrade equipment (${Math.round(c.gold)} gold, `+Object.entries(c.eq).map(([e,v])=>Math.ceil(v)+' '+EQ[e].n.toLowerCase()).join(', ')+')',()=>{const e=upgradeArmy(d);if(e)toast(e,'bad');else toast(`${d.name} upgraded.`,'good');renderInfo()}))}kv(host,'Upkeep',d.st.upkeep.toFixed(1)+' gold / month');
   host.append(el('h3','','General'));if(d.gen)host.append(el('div','',`General ${d.gen.name} · skill ${d.gen.skill} · ${d.gen.trait} (${d.gen.desc})`));
-  else host.append(btn('Appoint a general (40 gold)',()=>{const n=nations[player];if(n.gold<40)return toast('Not enough gold.','bad');n.gold-=40;d.gen=newGeneral();toast(`General ${d.gen.name} takes command (${d.gen.trait}).`,'good');renderInfo()}));
+  else host.append(btn('Appoint a general (40 gold)',()=>{const n=nations[player];if(n.gold<40)return toast('Not enough gold.','bad');addGold(n,-40,'general');d.gen=newGeneral();toast(`General ${d.gen.name} takes command (${d.gen.trait}).`,'good');renderInfo()}));
   const r4=el('div','row');r4.append(btn('Deselect',()=>{selDivs.clear();dirty=true;renderInfo()}),btn('Disband',()=>modal('Disband army?',`<p>Disband ${esc(d.name)}? Half of its manpower returns.</p>`,[['Cancel',null],['Disband',()=>{nations[player].mp+=d.st.mp*d.str*.5;killDiv(d,'was disbanded');renderInfo()}]]),'danger'));host.append(r4);
 }
 function splitModal(d){const take={};modal('Split '+d.name,'',[['Cancel',null],['Split',()=>{const nd=splitArmy(d,take);if(nd){selDivs=new Set([nd]);toast(`${nd.name} split off.`,'good');dirty=true}else toast('Both armies need at least one unit.','bad');renderInfo()}]]);
@@ -2049,7 +2085,7 @@ function infoIndustry(host){
     tr.innerHTML=`<td>${sw}${r.n}</td><td class="mono">${Math.floor(n.stock[r.k])}</td><td class="mono good">${(n.resM[r.k]||0).toFixed(1)}</td><td class="mono bad">${(n.useM[r.k]||0).toFixed(1)}</td><td class="mono ${(()=>{const q=(n.useM[r.k]||0)-(n.resM[r.k]||0);return q>.2&&n.stock[r.k]/q<6?'bad':''})()}">${(()=>{const q=(n.useM[r.k]||0)-(n.resM[r.k]||0);return q>.2?Math.min(99,Math.floor(n.stock[r.k]/q))+' mo':'ok'})()}</td><td class="mono">${G.price[r.k]}</td>`;t.append(tr)}
   host.append(t);if(n.oilShort)host.append(el('div','hintline warn','Oil shortage! Armoured and motorised units move and fight much worse.'));
   host.append(el('h3','','Market'));const sel=el('select');sel.id='mRes';RES.forEach(r=>sel.append(new Option(r.n,r.k)));if(G.mres)sel.value=G.mres;sel.onchange=()=>{G.mres=sel.value};
-  const row=el('div','row');row.append(sel,btn('Buy 10',()=>{const r=sel.value;G.mres=r;if(!trade(player,r,10))toast(`Not enough gold: 10 cost ${Math.round(G.price[r]*10)}.`,'bad');renderInfo()}),btn('Sell 10',()=>{const r=sel.value;G.mres=r;if(!trade(player,r,-10))toast('You do not have 10 to sell.','bad');renderInfo()}));host.append(row);
+  const row=el('div','row');row.append(sel,btn('Buy 10',()=>{const r=sel.value;G.mres=r;const why=tradeWhy(player,r,10);if(why)toast(why,'bad');else{const g0=nations[player].gold;trade(player,r,10);toast(`Bought 10 ${r} for ${goldTxt(g0-nations[player].gold)} gold.`,'good')}updateTop(true);renderInfo()}),btn('Sell 10',()=>{const r=sel.value;G.mres=r;const why=tradeWhy(player,r,-10);if(why)toast(why,'bad');else{const g0=nations[player].gold;trade(player,r,-10);toast(`Sold 10 ${r} for ${goldTxt(nations[player].gold-g0)} gold.`,'good')}updateTop(true);renderInfo()}));host.append(row);
   host.append(el('div','hintline','Prices rise when the world is short of a resource. You get 80% of the price when selling.'));
 }
 function infoTech(host){
@@ -2149,13 +2185,13 @@ function mergeWings(ws){ws=ws.filter(w=>!w.dead);if(ws.length<2)return null;cons
 function planeCost(k,c){return {gold:PLANES[k].cost*c,eq:PLANES[k].eq*c,days:50+c*3}}
 function planeErr(id,k,c,base){const n=nations[id],x=planeCost(k,c);if(!planeOK(k,id))return 'Needs research: '+TID[PLANES[k].tech].n+'.';if(!G.abase[base]||G.ctrl[base]!==id)return 'Choose one of your airbases.';if(baseLoad(base)+c>baseCap(base))return `The airbase in ${M.prov.n[base]} is full (${baseCap(base)} planes). Upgrade it or build another.`;
   if(n.gold<x.gold)return `Not enough gold: need ${x.gold}.`;if((n.eq.planes||0)<x.eq)return `Not enough aircraft: need ${Math.ceil(x.eq)}, have ${Math.floor(n.eq.planes||0)}. Produce aircraft in the Industry tab.`;return null}
-function buildPlanes(id,k,c,base){if(planeErr(id,k,c,base))return false;const n=nations[id],x=planeCost(k,c);n.gold-=x.gold;n.eq.planes-=x.eq;n.airq.push({type:k,count:c,days:x.days,base});return true}
+function buildPlanes(id,k,c,base){if(planeErr(id,k,c,base))return false;const n=nations[id],x=planeCost(k,c);addGold(n,-x.gold,'planes');n.eq.planes-=x.eq;n.airq.push({type:k,count:c,days:x.days,base});return true}
 
 /* ---- daily air war ---- */
 let casList=[];
 function airDay(){if(!G.wings)return;
   for(const n of nations){if(!n.alive||!n.airq||!n.airq.length)continue;for(const q of n.airq)q.days--;const done=n.airq.filter(q=>q.days<=0);n.airq=n.airq.filter(q=>q.days>0);
-    for(const q of done){if(!G.abase[q.base]||G.ctrl[q.base]!==n.id)continue;const host=G.wings.find(w=>!w.dead&&w.nat===n.id&&w.base===q.base&&!w.mission);if(host){host.planes[q.type]=(host.planes[q.type]||0)+q.count;host.E[q.type]=(host.E[q.type]||0)+q.count}else mkWing(n.id,q.base,{[q.type]:q.count});
+    for(const q of done){if(!G.abase[q.base]||G.ctrl[q.base]!==n.id){const alt=(G.provsOf[n.id]||[]).find(p=>G.abase[p]&&owner[p]===n.id);if(alt==null){lostOrder(n,planeCost(q.type,q.count).gold,`${q.count} ${PLANES[q.type].n.toLowerCase()}${q.count>1?'s':''}`,'planes');continue}q.base=alt}const host=G.wings.find(w=>!w.dead&&w.nat===n.id&&w.base===q.base&&!w.mission);if(host){host.planes[q.type]=(host.planes[q.type]||0)+q.count;host.E[q.type]=(host.E[q.type]||0)+q.count}else mkWing(n.id,q.base,{[q.type]:q.count});
       if(n.id===player)addLog(`${q.count} ${PLANES[q.type].n.toLowerCase()}${q.count>1?'s':''} ready at ${M.prov.n[q.base]}.`,'good')}}
   // lost bases
   for(const w of G.wings){if(w.dead)continue;const n=nations[w.nat];if(!n.alive){w.dead=true;continue}
@@ -2296,12 +2332,21 @@ async function saveGame(slot,quiet){if(!G||player<0)return false;try{
 async function loadGame(slot){let rec;try{rec=await sdbDo('readonly',st=>st.get(slot))}catch(e){rec=null}if(!rec)return toast('That save could not be found.','bad');return applySave(rec)}
 async function applySave(rec){
   try{$('loading').hidden=false;const txt=await ungz(rec.data);const S=unpackGraph(JSON.parse(txt));if(!M||M.key!==rec.map)await useMap(rec.map);$('sMap').value=rec.map;
-    if(control)setControl(false);nations=S.nations;owner=S.owner;waste=S.waste;player=S.player;difficulty=S.difficulty||'normal';usedNames.clear();for(const x of S.usedNames||[])usedNames.add(x);hueSeed=S.hueSeed||hueSeed;G=S.G;if(!G.cbat)G.cbat=new Uint8Array(M.P);
+    if(control)setControl(false);nations=S.nations;owner=S.owner;waste=S.waste;player=S.player;difficulty=S.difficulty||'normal';usedNames.clear();for(const x of S.usedNames||[])usedNames.add(x);hueSeed=S.hueSeed||hueSeed;G=S.G;migrateSave();
     [...$('sDiff').children].forEach(x=>x.classList.toggle('on',x.dataset.k===difficulty));
     selDivs.clear();selFleets.clear();selWings.clear();airOrder=null;orderMode=false;selBattle=null;seaCanvas=null;seaDirty=true;railPath=null;G.railDirty=true;casList=[];
     for(const n of nations)if(n.tech)recomputeTech(n);indexDivs();
     if(expandMode)setExpand(false);show('game');dirtyOwn=true;selNation=player;selProv=player>=0?nations[player].cap:-1;rebuildSel();running=false;syncSpeed();updateTop();setTab('nation');if(player>=0)focusNation(player);$('loading').hidden=true;toast(`Loaded ${rec.nation}, ${rec.date}.`,'good')}
   catch(e){console.warn(e);$('loading').hidden=true;toast('This save could not be loaded.','bad')}}
+// Saves made by older versions lack newer fields. Everything new is defaulted here, so old saves keep working.
+const SAVE_VER=2;
+function migrateSave(){const v=G.ver||1;
+  if(!G.cbat)G.cbat=new Uint8Array(M.P);
+  G.pending=false; // a modal cannot survive a reload; never let an old open question block new ones
+  for(const n of nations){if(n.led==null)n.led={};if(n.golden<0)n.golden=0;if(n.vac<0)n.vac=0}
+  for(const f of MIGRATE)try{f(v)}catch(e){console.warn('migration',e)}
+  G.ver=SAVE_VER}
+const MIGRATE=[]; // later systems register their own defaults here
 /* ---- cloud saves: tied to the player's Claude account, so they work on every device ---- */
 let cloudP=null,lastCloudAuto=0,cloudErr='';
 function cloud(){if(!cloudP)cloudP=(async()=>{try{if(!window.claude||!window.claude.use){cloudErr='this page is not open inside Claude';return null}const [db,assets,user]=await Promise.all([claude.use('db'),claude.use('assets'),claude.use('user')]);
@@ -2324,7 +2369,7 @@ async function savesModal(mode){const [local,cl]=await Promise.all([listSaves(),
   const by={};for(const s of saves)by[s.slot]=s;const slots=mode==='save'?[1,2,3]:['auto',1,2,3];const box=el('div','dlist');
   for(const sl of slots){const s=by[sl];const r=el('div','drow');r.append(el('span','t',slotName(sl)+(s?' · '+s.nation:' · empty')),el('span','small muted',s?`${s.date} · ${s.mapName}`:''));
     if(s)r.append(el('span','m','Saved '+new Date(s.savedAt).toLocaleString()));
-    if(mode==='save'||s){r.onclick=async()=>{$('modal').hidden=true;if(mode==='save')await saveGame(sl);else await loadGame(sl)}}else{r.style.opacity=.55;r.style.cursor='default'}
+    if(mode==='save'||s){r.onclick=async()=>{closeModal();if(mode==='save')await saveGame(sl);else await loadGame(sl)}}else{r.style.opacity=.55;r.style.cursor='default'}
     box.append(r)}
   modal(mode==='save'?'Save game':'Load game','',[['Close',null]]);const b=$('modalBody');const h=b.querySelector('h2');
   const note=el('p',cl===null?'hintline warn':'small muted',cl===null?'Cloud saves are off: '+(cloudErr||'not available')+'. Saves stay on this device only.':mode==='save'?'Cloud: connected. Each save is kept on this device and in your cloud saves, so you can load it on your phone, tablet or laptop.':'Cloud: connected.');
@@ -2332,13 +2377,13 @@ async function savesModal(mode){const [local,cl]=await Promise.all([listSaves(),
     if(cl){const cb=el('div','dlist');const ch=el('h3','','Cloud saves (all your devices)');box.after(ch);ch.after(cb);
       if(!cl.length)cb.append(el('div','hintline','No cloud saves yet. Save a game while signed in to Claude.'));
       for(const s of cl){const r=el('div','drow');r.append(el('span','t','☁ '+slotName(s.slot)+' · '+s.nation),el('span','small muted',`${s.date} · ${s.mapName}`),el('span','m','Saved '+new Date(s.savedAt).toLocaleString()));
-        r.onclick=async()=>{$('modal').hidden=true;await cloudLoad(s)};cb.append(r)}
-      if(cl.length){const dr=el('div','row');dr.style.marginTop='8px';for(const s of cl)dr.append(btn('Delete ☁ '+slotName(s.slot),async()=>{await cloudDelete(s);$('modal').hidden=true;savesModal('load')}));cb.after(dr)}}
+        r.onclick=async()=>{closeModal();await cloudLoad(s)};cb.append(r)}
+      if(cl.length){const dr=el('div','row');dr.style.marginTop='8px';for(const s of cl)dr.append(btn('Delete ☁ '+slotName(s.slot),async()=>{await cloudDelete(s);closeModal();savesModal('load')}));cb.after(dr)}}
     if(note.textContent)b.querySelector('.acts').before(note)}
   else{h.after(box);if(note.textContent)box.after(note)}
-  if(mode==='load'&&saves.length){const del=el('div','row');del.style.marginTop='8px';for(const s of saves){del.append(btn('Delete '+slotName(s.slot),async()=>{await deleteSave(s.slot);$('modal').hidden=true;savesModal('load')}))}box.after(del);
+  if(mode==='load'&&saves.length){const del=el('div','row');del.style.marginTop='8px';for(const s of saves){del.append(btn('Delete '+slotName(s.slot),async()=>{await deleteSave(s.slot);closeModal();savesModal('load')}))}box.after(del);
     if(cl!==null){const up=el('div','row');up.style.marginTop='6px';up.append(btn('☁ Upload these saves to the cloud',async e=>{const b=e.currentTarget;b.disabled=true;b.textContent='Uploading…';let ok=0;for(const s of saves)if(await uploadLocal(s.slot))ok++;
-      toast(ok===saves.length?`Uploaded ${ok} save${ok>1?'s':''}. Your other devices can load ${ok>1?'them':'it'} now.`:`Uploaded ${ok} of ${saves.length}. ${cloudErr}`,ok===saves.length?'good':'bad');$('modal').hidden=true;savesModal('load')},'primary'));del.after(up)}}}
+      toast(ok===saves.length?`Uploaded ${ok} save${ok>1?'s':''}. Your other devices can load ${ok>1?'them':'it'} now.`:`Uploaded ${ok} of ${saves.length}. ${cloudErr}`,ok===saves.length?'good':'bad');closeModal();savesModal('load')},'primary'));del.after(up)}}}
 async function latestSave(){const [l,c]=await Promise.all([listSaves(),cloudList()]);const a=(l||[]).map(x=>({...x,src:'local'})).concat((c||[]).map(x=>({...x,src:'cloud'})));a.sort((x,y)=>y.savedAt-x.savedAt);return a}
 async function refreshMenuSaves(){const s=await latestSave();const has=s&&s.length;const c=$('mCont'),l=$('mLoad');if(c){c.disabled=!has;c.title=has?`Continue ${s[0].nation}, ${s[0].date}`:'No saved game yet'}if(l)l.disabled=!has}
 
@@ -2512,16 +2557,16 @@ function bigCity(n){return myProvs(n).sort((a,b)=>G.pop[b]-G.pop[a])[0]}
 function morAll(n,v){for(const p of myProvs(n))G.mor[p]=clamp(G.mor[p]+v,0,1)}
 const EVENTS=[
  {t:'Economic boom',w:1,txt:n=>'Trade is flourishing and the treasury is filling up.',o:[['Wonderful',n=>{addEv(n,'inc',.2,12)},'+20% income for 12 months']]},
- {t:'Bad harvest',w:1,txt:n=>'Storms and drought have ruined much of the harvest.',o:[['Buy grain abroad',n=>{n.gold-=Math.round(60+n.inc*.6);n.food+=60},'Costs gold, saves food'],['Ration food',n=>{n.food=Math.max(0,n.food-80);morAll(n,-.05)},'Lose food, morale −5%']]},
- {t:'Bumper harvest',w:1,txt:n=>'Perfect weather brings the best harvest in years.',o:[['Fill the granaries',n=>{n.food+=120},'+120 food'],['Sell the surplus',n=>{n.gold+=Math.round(80+n.inc*.5)},'Gain gold']]},
- {t:'Epidemic',w:.8,txt:n=>`A dangerous illness is spreading in ${M.prov.n[bigCity(n)]}.`,o:[['Pay for quarantine',n=>{n.gold-=Math.round(70+n.inc*.5)},'Costs gold'],['Let it run its course',n=>{n.mp=Math.round(n.mp*.85);morAll(n,-.04)},'Manpower −15%, morale −4%']]},
- {t:'Brilliant inventor',w:.8,req:n=>n.research&&n.research.length,txt:n=>`A young engineer has a breakthrough that could speed up our research of ${TID[n.research[0].id].n}.`,o:[['Fund the work',n=>{n.gold-=60;const r=n.research[0];if(r)r.prog+=TID[r.id].d*.4},'Costs 60 gold, research jumps ahead'],['Sell the patent',n=>{n.gold+=120},'+120 gold']]},
- {t:'Gold discovered',w:.6,txt:n=>`Prospectors have found gold near ${M.prov.n[myProvs(n)[(rnd()*myProvs(n).length)|0]]}.`,o:[['Excellent',n=>{n.gold+=Math.round(150+n.inc*1.5)},'Gain a lot of gold']]},
- {t:'Military reformer',w:.8,txt:n=>'A talented officer proposes modern training for the army.',o:[['Adopt the reforms',n=>{n.gold-=80;addEv(n,'atk',.1,24)},'Costs 80 gold, +10% attack for 2 years'],['Keep the old ways',n=>{},'Nothing happens']]},
+ {t:'Bad harvest',w:1,txt:n=>'Storms and drought have ruined much of the harvest.',o:[['Buy grain abroad',n=>{addGold(n,-Math.round(60+n.inc*.6),'event');n.food+=60},'Costs gold, saves food'],['Ration food',n=>{n.food=Math.max(0,n.food-80);morAll(n,-.05)},'Lose food, morale −5%']]},
+ {t:'Bumper harvest',w:1,txt:n=>'Perfect weather brings the best harvest in years.',o:[['Fill the granaries',n=>{n.food+=120},'+120 food'],['Sell the surplus',n=>{addGold(n,Math.round(80+n.inc*.5),'event')},'Gain gold']]},
+ {t:'Epidemic',w:.8,txt:n=>`A dangerous illness is spreading in ${M.prov.n[bigCity(n)]}.`,o:[['Pay for quarantine',n=>{addGold(n,-Math.round(70+n.inc*.5),'event')},'Costs gold'],['Let it run its course',n=>{n.mp=Math.round(n.mp*.85);morAll(n,-.04)},'Manpower −15%, morale −4%']]},
+ {t:'Brilliant inventor',w:.8,req:n=>n.research&&n.research.length,txt:n=>`A young engineer has a breakthrough that could speed up our research of ${TID[n.research[0].id].n}.`,o:[['Fund the work',n=>{addGold(n,-60,'event');const r=n.research[0];if(r)r.prog+=TID[r.id].d*.4},'Costs 60 gold, research jumps ahead'],['Sell the patent',n=>{addGold(n,120,'event')},'+120 gold']]},
+ {t:'Gold discovered',w:.6,txt:n=>`Prospectors have found gold near ${M.prov.n[myProvs(n)[(rnd()*myProvs(n).length)|0]]}.`,o:[['Excellent',n=>{addGold(n,Math.round(150+n.inc*1.5),'event')},'Gain a lot of gold']]},
+ {t:'Military reformer',w:.8,txt:n=>'A talented officer proposes modern training for the army.',o:[['Adopt the reforms',n=>{addGold(n,-80,'event');addEv(n,'atk',.1,24)},'Costs 80 gold, +10% attack for 2 years'],['Keep the old ways',n=>{},'Nothing happens']]},
  {t:'Refugees arrive',w:.7,txt:n=>'Thousands of refugees from a neighbouring war cross our border.',o:[['Welcome them',n=>{n.mp+=Math.round(4000+n.mp*.05);morAll(n,-.02)},'More manpower, morale −2%'],['Close the border',n=>{morAll(n,.01)},'Nothing much changes']]},
- {t:'Foreign investors',w:.6,txt:n=>`Foreign bankers offer to build a factory in ${M.prov.n[bigCity(n)]}.`,o:[['Accept',n=>{const p=bigCity(n);if(G.civ[p]+G.mil[p]<slotsOf(p))G.civ[p]++;else n.gold+=150;addEv(n,'inc',-.05,24)},'A free civilian factory, but they take 5% of income for 2 years'],['Refuse',n=>{},'Nothing happens']]},
- {t:'Earthquake',w:.5,txt:n=>`A strong earthquake has hit ${M.prov.n[bigCity(n)]}.`,o:[['Rebuild quickly',n=>{n.gold-=Math.round(90+n.inc*.6)},'Costs gold'],['Rebuild slowly',n=>{const p=bigCity(n);if(G.civ[p])G.civ[p]--;else if(G.fort[p])G.fort[p]--;G.mor[p]=Math.max(0,G.mor[p]-.1)},'A building is lost, local morale drops']]},
- {t:'Stock market crash',w:.7,req:n=>yearNow()>=1920,txt:n=>'Panic on the stock exchange! Banks are failing.',o:[['Bail out the banks',n=>{n.gold-=Math.round(120+n.inc);addEv(n,'inc',-.08,12)},'Costs gold, income −8% for a year'],['Let them fail',n=>{addEv(n,'inc',-.22,12);morAll(n,-.05)},'Income −22% for a year, morale −5%']]},
+ {t:'Foreign investors',w:.6,txt:n=>`Foreign bankers offer to build a factory in ${M.prov.n[bigCity(n)]}.`,o:[['Accept',n=>{const p=bigCity(n);if(G.civ[p]+G.mil[p]<slotsOf(p))G.civ[p]++;else addGold(n,150,'event');addEv(n,'inc',-.05,24)},'A free civilian factory, but they take 5% of income for 2 years'],['Refuse',n=>{},'Nothing happens']]},
+ {t:'Earthquake',w:.5,txt:n=>`A strong earthquake has hit ${M.prov.n[bigCity(n)]}.`,o:[['Rebuild quickly',n=>{addGold(n,-Math.round(90+n.inc*.6),'event')},'Costs gold'],['Rebuild slowly',n=>{const p=bigCity(n);if(G.civ[p])G.civ[p]--;else if(G.fort[p])G.fort[p]--;G.mor[p]=Math.max(0,G.mor[p]-.1)},'A building is lost, local morale drops']]},
+ {t:'Stock market crash',w:.7,req:n=>yearNow()>=1920,txt:n=>'Panic on the stock exchange! Banks are failing.',o:[['Bail out the banks',n=>{addGold(n,-Math.round(120+n.inc),'event');addEv(n,'inc',-.08,12)},'Costs gold, income −8% for a year'],['Let them fail',n=>{addEv(n,'inc',-.22,12);morAll(n,-.05)},'Income −22% for a year, morale −5%']]},
  {t:'Spy affair',w:.7,req:n=>(G.provsOf[n.id]||[]).length>0,txt:n=>'Our police have caught a foreign spy.',o:[['Expose them publicly',n=>{const c=[...new Set((G.provsOf[n.id]||[]).flatMap(p=>[...M.nb[p]].map(q=>G.ctrl[q])))].filter(c=>c>=0&&c!==n.id);if(c.length)addRel(n.id,c[0],-20);morAll(n,.02)},'A neighbour is angered, morale +2%'],['Quietly swap prisoners',n=>{},'Nothing happens']]}];
 function eventsMonth(){if(!G||G.over)return;for(const n of nations){if(!n.alive)continue;if(n.ev)n.ev=n.ev.filter(e=>e.until>G.day);const isP=n.id===player;const ch=isP?.11:.05;if(rnd()>ch)continue;
     const pool=EVENTS.filter(e=>{try{return !e.req||e.req(n)}catch(_){return false}});const tw=pool.reduce((s,e)=>s+e.w,0);let r=rnd()*tw,ev=pool[0];for(const e of pool){r-=e.w;if(r<=0){ev=e;break}}if(!ev)continue;
@@ -2596,10 +2641,21 @@ function conferenceModal(){const P=player;const en=[...G.enemies[P]].filter(e=>n
   modal('Peace conference',`<p>Offer peace to every enemy at once. Each decides for itself.</p><ul class="muted small">${rows}</ul>`,
     [['Cancel',null],['White peace with all',()=>run(false)],['Keep what I hold',()=>run(true)]])}
 function peaceWait(e){G.peaceNo=G.peaceNo||{};const d=G.peaceNo[e];return d==null?0:Math.max(0,Math.ceil(d+30-G.day))}
-function updateTop(){if(player<0||!nations[player]){$('gName').textContent='Spectating';$('gRes').textContent='';return}const n=nations[player];$('gSw').style.background=n.hex;$('gName').textContent=n.name+(n.overlord>=0&&nations[n.overlord]?` · ${n.subType==='vassal'?'Vassal':'Tributary'} of ${nations[n.overlord].name}`:'');const r=$('gRes');r.textContent='';
-  if(!G){return}const net=Math.round(n.inc-n.exp);const st=nationStats(player);
-  [['Gold',fmt(Math.round(n.gold))+` (${net>=0?'+':''}${net})`,n.gold<0||net<0],['Food',fmt(Math.round(n.food))+` (${n.fbal>=0?'+':''}${Math.round(n.fbal)})`,n.fbal<0],['Manpower',fmt(Math.round(n.mp/1000))+'k'],['Units',fmt(G.divs.reduce((s,d)=>s+(!d.dead&&d.nat===player?d.st.n:0),0))],['Provinces',fmt(st.prov)],['Morale',Math.round((n.avgMor||.72)*100)+'%',(n.avgMor||1)<.4],['Research',(n.research?n.research.length:0)+'/'+(2+(n.mods?n.mods.slot:0)),n.research&&n.research.length<2+(n.mods?n.mods.slot:0)],['Oil',fmt(Math.floor(n.stock?n.stock.oil:0)),!!n.oilShort]]
-    .forEach(([k,v,bad])=>{const s=el('span','',k);const b=el('b',bad?'bad':'',v);s.append(b);r.append(s)});$('gDate').textContent=fmtDate(G.day)}
+// The top bar is cheap to refresh: per-day figures (units, provinces) are cached, and the DOM is only rewritten when a value changes.
+let topCache={day:-1,units:0,prov:0},topSig='';
+function ledgerTip(n){const L=n.ledL||{},T=n.led||{},rows=[];const keys=new Set([...Object.keys(L),...Object.keys(T)]);
+  for(const k of keys){const a=L[k]||0,b=T[k]||0;if(Math.abs(a)<.5&&Math.abs(b)<.5)continue;rows.push(`${LEDGER[k]||k}: ${a>=0?'+':''}${Math.round(a)} last month${Math.abs(b)>=.5?`, ${b>=0?'+':''}${Math.round(b)} so far this month`:''}`)}
+  return 'Gold changes\n'+(rows.join('\n')||'Nothing yet.')}
+function updateTop(force){if(player<0||!nations[player]){if(topSig!=='spec'){topSig='spec';$('gName').textContent='Spectating';$('gRes').textContent=''}return}const n=nations[player];
+  if(G&&(topCache.day!==G.day||force)){let u=0;for(const d of divsOfNat(player))if(!d.dead)u+=d.st.n;let pc=0;for(const p of (G.provsOf[player]||[]))if(owner[p]===player)pc++;
+    for(let p=0;p<M.P;p++)if(owner[p]===player&&G.ctrl[p]!==player)pc++;topCache={day:G.day,units:u,prov:pc}}
+  const ov=n.overlord>=0&&nations[n.overlord]?` · ${SUBJECT_NAME[n.subType]||'Subject'} of ${nations[n.overlord].name}`:'';
+  const net=Math.round(n.inc-n.exp);
+  const items=G?[['Gold',fmt(Math.round(n.gold))+` (${net>=0?'+':''}${net})`,n.gold<0||net<0,ledgerTip(n)],['Food',fmt(Math.round(n.food))+` (${n.fbal>=0?'+':''}${Math.round(n.fbal)})`,n.fbal<0],['Manpower',fmt(Math.round(n.mp/1000))+'k'],['Units',fmt(topCache.units)],['Provinces',fmt(topCache.prov)],['Morale',Math.round((n.avgMor||.72)*100)+'%',(n.avgMor||1)<.4],['Research',(n.research?n.research.length:0)+'/'+(2+(n.mods?n.mods.slot:0)),n.research&&n.research.length<2+(n.mods?n.mods.slot:0)],['Oil',fmt(Math.floor(n.stock?n.stock.oil:0)),!!n.oilShort]]:[];
+  const sig=n.id+'|'+n.hex+'|'+n.name+ov+'|'+items.map(x=>x[1]+(x[2]?'!':'')).join('|')+'|'+(G?G.day:-1);
+  if(sig===topSig&&!force)return;topSig=sig;
+  $('gSw').style.background=n.hex;$('gName').textContent=n.name+ov;const r=$('gRes');r.textContent='';if(!G)return;
+  items.forEach(([k,v,bad,tip])=>{const s=el('span','',k);const b=el('b',bad?'bad':'',v);s.append(b);if(tip)s.title=tip;r.append(s)});$('gDate').textContent=fmtDate(G.day)}
 function layoutGame(){const tb=document.querySelector('#game .topbar');if(!tb||screen!=='game')return;const y=tb.getBoundingClientRect().bottom+8;const inf=document.querySelector('#game .info');
   const mc=$('mapctl');let bot=window.innerHeight-12;if(!mc.hidden){let top=1e9;for(const c of mc.children){const r=c.getBoundingClientRect();if(r.right>inf.getBoundingClientRect().left-4)top=Math.min(top,r.top)}if(top<1e9)bot=top-8}
   if(window.innerWidth>760){inf.style.top=y+'px';inf.style.bottom='';inf.style.maxHeight=Math.max(160,bot-y)+'px'}else{inf.style.top='';inf.style.maxHeight='';inf.style.bottom=(window.innerHeight-bot)+'px'}
@@ -2649,9 +2705,17 @@ $('sBack').onclick=()=>{show('menu');home()};
 $('sWaste').onchange=()=>applyStart();
 $('sStartBtn').onclick=()=>{if(player<0)return;setControl(false);show('game');initGame();dirtyOwn=true;selNation=player;selProv=nations[player].cap;rebuildSel();updateTop();setTab('army');focusNation(player);running=false;syncSpeed();startHints()};
 $('gMenu').onclick=()=>{running=false;syncSpeed();modal('Menu','<p>The game is paused. It only saves when you press Save game.</p>',[['Save game',()=>savesModal('save')],['Load game',()=>savesModal('load')],['Display options',()=>openSettings()],['Leave to menu',()=>modal('Leave this game?','<p>Anything since your last save will be lost.</p>',[['Stay',null],['Save first',async()=>{await saveGame(1);G=null;running=false;selDivs.clear();dirtyOwn=true;show('menu');home()}],['Leave',()=>{G=null;running=false;selDivs.clear();dirtyOwn=true;show('menu');home()}]])],['Resume',null]])};
-function modal(title,html,buttons){const b=$('modalBody');b.innerHTML='';const h=el('h2','',title);const c=el('div');c.innerHTML=html;const a=el('div','acts');
-  (buttons||[['Close',null]]).forEach(([l,f],i,arr)=>{const x=el('button','btn'+(i===arr.length-1?' primary':''),l);x.type='button';x.onclick=()=>{$('modal').hidden=true;f&&f()};a.append(x)});b.append(h,c,a);$('modal').hidden=false;a.lastChild.focus()}
-$('modal').addEventListener('click',e=>{if(e.target===$('modal'))$('modal').hidden=true});
+// Modals: one at a time. A modal opened while another is showing waits in a queue, so no decision is ever lost.
+// Closing by clicking outside (or Escape) counts as choosing the first button (normally Cancel/Refuse/Decline).
+let modalQ=[],modalCur=null;
+function modal(title,html,buttons){if(!$('modal').hidden&&modalCur){modalQ.push([title,html,buttons]);return}
+  const b=$('modalBody');b.innerHTML='';const h=el('h2','',title);const c=el('div');c.innerHTML=html;const a=el('div','acts');const bs=buttons||[['Close',null]];
+  modalCur={dismiss:bs[0][1]};
+  bs.forEach(([l,f],i,arr)=>{const x=el('button','btn'+(i===arr.length-1?' primary':''),l);x.type='button';x.onclick=()=>{closeModal();f&&f()};a.append(x)});b.append(h,c,a);$('modal').hidden=false;a.lastChild.focus()}
+function closeModal(){$('modal').hidden=true;modalCur=null;if(modalQ.length){const m=modalQ.shift();setTimeout(()=>{if($('modal').hidden)modal(...m);else modalQ.unshift(m)},0)}}
+function dismissModal(){if($('modal').hidden)return;const f=modalCur&&modalCur.dismiss;closeModal();f&&f()}
+$('modal').addEventListener('click',e=>{if(e.target===$('modal'))dismissModal()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modal').hidden)dismissModal()});
 $('mHow').onclick=()=>openGuide(0);
 function openSettings(){const rows=[['rivers','Show rivers'],['provNames','Show province names when zoomed in'],['cities','Show cities'],['units','Show armies, fleets and air wings on the map'],['allUnits','Show every nation’s units at any zoom (no hidden units)'],['buildings','Show building icons'],['unitDetail','Show what each army, fleet and air wing is made of (on its icon)'],['compact','Simplify unit icons when zoomed out (one small marker per province)'],['motion','Smooth camera motion']];
   const html=rows.map(([k,l])=>`<label class="toggle"><span>${l}</span><input type="checkbox" data-k="${k}" ${settings[k]?'checked':''}></label>`).join('');modal('Settings',html);
