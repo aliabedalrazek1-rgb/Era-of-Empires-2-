@@ -1,7 +1,7 @@
 # Era of Empires: 13-pitch overhaul, development progress
 
 - **Branch:** `overhaul/13-pitches`. `main` is untouched.
-- **Plan:** see the "Plan" section below. The detailed working plan lives with the session; this file is the hand-over record.
+- **Plan:** The detailed original plan is external. This file records the implementation and verification against the 13 pitches.
 
 ## How to run
 - **Play:** `node tools/serve.mjs`, then open http://localhost:8080. Any static file server works, because the game is plain static files.
@@ -15,36 +15,39 @@
     - new states (count, size, survival, growth);
     - subjects, coherence of borders;
     - the **treasury invariant**: total gold must equal the starting gold plus every ledger entry; `treasuryDrift` must be 0.
-  - `--html tools/baseline/index.main.html` runs the original game for comparison. Generate that file with `git show main:index.html > tools/baseline/index.main.html`.
+  - `--html /tmp/eoe-main.html` runs the original game for comparison. Generate that file with `git show 0c3395e:index.html > /tmp/eoe-main.html`.
 - **Baseline results** of the original game: `tools/baseline/*.json`.
 
-## Status per pitch
-| # | Pitch | Status | Where in index.html |
-|---|---|---|---|
-| 2 | Gold transactions | Done: ledger (`addGold`/`payGold`, `LEDGER`), top bar always current with a tooltip, refunds, modal-dismiss fix, reparations (`G.debts`) | TREASURY section, `monthTick`, `updateTop` |
-| 10 | Performance | Done (first pass): dead-army compaction (`compactDivs`), control-versioned `provsOf` (`markCtrl`/`G.ctrlV`), cached neighbours/reach/navy/security, cached sea routes (`zoneTree`), supply buffers, staggered diplomacy (`diploTurn`). Still to do: `rebuildOwnership` throttling, `findPath` buffers, frame budget | various |
-| 1 | Premature peace | Done: no timer peace, per-pair separate peace (`w.sep`), leader re-election (`pruneWar`), judgement-based `warAssess`/`peaceVerdict`, capitulation per occupier | WAR & PEACE section |
-| 11 | Naval transport | Done: sealift (`liftTick`, `startLift`, `d.lift`, `f.job`), short-crossing exception (`HOP_KM`/`HOP_GAP`, `hopPlan`), AI transports (`aiNavy`, `aiAmph`), animation sync (`FREE_SEA_KM`, overshoot carry, beach position) | army sea movement section |
-| 3 | Ultimatums | Done: `ultBalance` (projected threat, defenders, stake, pride, memory), coercion reputation, credible-threat casus belli, AI coerces anyone (`aiCoerce`) | "ultimatums: one judgement" section |
-| 5 | Dependency | Done: `subjectScore`, `securityNeed`, `projPower`/`reachParts` (landmass-aware), voluntary protectorates, overlord switching, loyalty from protection (`subjectMonth`), player actions | "dependency" section |
-| 6 | Revolutions | Done: `G.sep`, movements (`G.moves`), demands (autonomy/reform/suppress), revolts (`breakaway`), civil wars, foreign support (`G.sepAid`) | SEPARATISM section |
-| 9 | Organisations | Done: `G.orgs` confederations/federations, `affinity`, `orgMonth`, `aiOrgs`, `confCall`, map mode | POLITICAL ORGANISATIONS section |
-| 12 | Player–AI equality | Mostly done: difficulty = judgement only (`aiIQ` shift), unified alliance acceptance, AI gifts/alliance offers to the player. Audit table still to write (`tools/EQUALITY.md`) | |
-| 4 | Strategic AI | Partly done: personality (`persona`), memory (`memo`), war judgement. Still to do: explicit strategic plans with stages and adaptation; front-based operations | |
-| 7 | Territorial objectives | Partly done: `provValue`, `pickProvinces`. Still to do: AI war goals from province value; player peace province picker | |
-| 8 | Geographic trade | Not started (routes still abstract; `tradeValueAt`/`marketAccess` are stubs) | |
-| 13 | Encyclopedia | Not started | |
+## Review after handover 23621aa
+
+The checkout began at 0c3395e. The development branch was fetched and verified against 23621aa before editing. The handover already contained the strategic planner, trade, peace picker, equality audit and encyclopedia.
+
+| Pitch | Implementation and evidence | Remaining qualification |
+|---|---|---|
+| 1. War termination | Separate peace, leader replacement, judgement and capitulation. Adjacent supplied relief can avert collapse and triggers a counterattack. | Recovery model is local. |
+| 2. Treasury | Ledger, immediate market feedback, fractional arrears and defaults. Tested a 49.75 payment on a 50 settlement. | The original has no ledger, so its drift output is meaningless. |
+| 3. Ultimatums | Cooldowns, reach, stake, allies, coercion memory, diminishing payments and credible cause. | AI selects favourable demands. Acceptance is high in that sample. |
+| 4. Strategic AI | Five levels, staged plans, partners, preparation, objectives, recovery and reconsideration after reversals. | Partial. Economic and diplomatic choices are less coordinated than conquest. |
+| 5. Subjects | Protection offers, demands, switches, aid, loyalty, annexation and exit. | Subject networks can become extensive. |
+| 6. Political evolution | Autonomy, reform, suppression, defections and civil wars. Verified growth and survival of some breakaways. | No claims about centuries of stability. |
+| 7. Territory | Ranked objectives and province-specific peace terms. Crossing value now uses the correct index. | Border coherence varies with seed. |
+| 8. Trade | Land and sea routes, detours, tolls, border closures, cuts, restoration and Trade overlay. | Maritime search considers up to three ports per side. |
+| 9. Organisations | Confederations, federations, admission and departure, league defence and optional unification. | Natural unification was not established in the runs. |
+| 10. Performance | Compaction, indexed ports, path and supply buffer reuse, frame budget and bounded trace. | A single expensive simulation day can still delay input. |
+| 11. Naval movement | Short crossings, capacity, fleet reservations, withdrawal and progress across zone boundaries. | Automated checks cover state and movement arithmetic. No frame-by-frame visual guarantee. |
+| 12. Equality | Shared controls and expanded AI capabilities. See tools/EQUALITY.md. | Partial. Some political decisions and intelligence paths remain asymmetric. |
+| 13. Encyclopedia | 45 searchable sections. Checked internal links, generated values, prices, supply, subjects, war and transport. | No exhaustive line-by-line certification. |
 
 ## Harness counters
 - `G.tally` counts events (ultimatums, subjects, movements, revolts, organisations…). `G.navStat` counts sealift steps. `sim.mjs` prints both.
 - `tools/probe.mjs map years seed "expr"` runs a campaign and evaluates an expression. Set `HTML=path` to run another build.
 
 ## Decisions log
-- **Single-file game kept.** The simulation code stays in `index.html`, inside its IIFE. The harness reaches internals with an injected `eval` hook, so the game needed no restructuring for testing.
+- **Simulation remains inline.** The simulation code stays in `index.html`, inside its IIFE. The harness reaches internals with an injected `eval` hook, so the game needed no restructuring for testing.
 - **Every gold change goes through `addGold(n,v,why)` or `payGold(from,to,amt,why)`.**
   - `n.led` is the ledger for the current month. `ledgerRoll` at the end of `monthTick` moves it to `n.ledL` and derives `n.inc` and `n.exp` from the recurring items (`LED_REC`).
   - The top bar's gold tooltip shows the ledger.
-- **Saves are versioned** with `G.ver` and `SAVE_VER`. `migrateSave()` runs on load. New systems push default-setting functions into `MIGRATE`.
+- **Saves are versioned** with `G.ver` and `SAVE_VER`. `migrateSave()` runs on load. New fields also use lazy defaults on first use. Reload resets stale modal and visibility state.
 - **Refunds.** Construction, ships or planes lost because the province was lost refund 50%. Land given away voluntarily refunds nothing, so gifting can't be used as an exploit.
 - **Modals are queued.** Clicking the backdrop or pressing Escape runs the first button's action (decline), so `G.pending` can no longer get stuck.
 
@@ -52,7 +55,7 @@
 - **Reach and projection.** Land reach needs the same landmass and is measured from the nearest owned province. Overseas projection is capped by naval strength (`projPower`). Used by ultimatums, dependency, organisations and security.
 
 ## Original problems found (with locations in the original `index.html`)
-See the "Problems found" section of the final report (kept up to date below as work proceeds).
+
 - **Top-bar gold went stale.** It refreshed only after a day tick, so Market sales or gifts made while paused looked as if they did nothing (`uiTick`/`updateTop`).
 - **Peace logs printed the demanded gold, not the paid gold** (`makePeace`).
 - **Construction, ships and planes vanished without a refund** when their province was lost.
@@ -67,8 +70,43 @@ See the "Problems found" section of the final report (kept up to date below as w
 - **Rebel states started with 0 food and manpower** and no technology (`initNation` ran before land was assigned); rebellions were capped at 20 provinces.
 - **The hard and easy difficulty levels changed AI income, combat, research and recruiting,** and set war thresholds aimed specifically at the player.
 
-## Next steps
-1. Strategic AI plans (pitch 4) and AI war goals from province value (pitch 7).
-2. Geographic trade network and map mode (pitch 8).
-3. Encyclopedia (pitch 13).
-4. Long multi-seed runs, browser test, `tools/EQUALITY.md`, final report.
+## Problems corrected during the continuation
+
+- The toolbar covered Start game on narrower screens. Map modes now scroll horizontally. Frame processing also yields after a long tick and stops for decisions.
+- Peace discarded shortfalls below five gold and rounded away fractional balances. Every positive balance is carried until paid, cancelled or defaulted.
+- Preparation could continue against a new ally or a target that no longer owned the objectives. Failed preparations now leave a memory of the balance of power. Improved odds can reopen a plan early. Regaining strength or losing an objective changes the pressure to settle.
+- The player could get two calls for the same guarantee, lose league cohesion without a choice, and could not respond to certain AI diplomatic proposals. Aid, trade, protection, league defence and federation voting now include decisions. Protectorates have their own status and exit controls.
+- Revolts used separatism after it had been cleared. The calculation now uses pre-revolt unrest. Inherited technology modifiers are applied immediately, and peaceful release now assigns land before calculating population-based resources.
+- Province pairs were being queried as single province IDs, missing strait tolls. Shipping now finds alternative routes around hostile zones without altering the ordinary navigation cache. Cut routes keep their last drawable path but earn nothing.
+- Redirecting short crossings bypassed transport requirements. Withdrawal now seeks passage instead of granting free ships. Reserved, occupied and damaged fleets receive explicit capacity checks.
+- Exact hidden army values were being multiplied by noise. Estimates now use sightings and population. Several low intelligence levels had no access to certain policies, guarantees and tactical choices.
+
+## Follow-up verification
+
+Run from the repository root with Node 24. No package install is required.
+
+```sh
+node tools/verify.mjs
+git show 0c3395e:index.html > /tmp/eoe-main.html
+node tools/sim.mjs --html /tmp/eoe-main.html --map europe --years 40 --seed 1 --out /tmp/base.json
+node --expose-gc tools/sim.mjs --memory --map europe --years 40 --seed 1 --out /tmp/europe.json
+node --expose-gc tools/sim.mjs --memory --map europe --years 20 --seed 2 --out /tmp/second.json
+node tools/sim.mjs --map world --years 2 --seed 3 --out /tmp/world.json
+node tools/compare.mjs /tmp/base.json /tmp/europe.json /tmp/second.json /tmp/world.json
+```
+
+- 16 isolated scenarios passed, plus 32 days with fog on every map. The tests use the game closure and never open player storage.
+- Chromium, fresh profiles, local static server. Used a temporary evaluation hook to inspect state, choose countries, generate saves and accelerate days. New Game at 1100×740 was blocked by the map toolbar before the fix. Afterwards Start game worked. Sold 10 iron while paused, checked the exact quote and immediate gold change, toggled Trade and Political, ran at 4× and paused. Searching “transport” returned six sections. France selected a neighbour via Diplo, declared war and demanded 800 gold immediately. The preview explained why the offer would fail. Submission left the war active and recorded a cooldown.
+- A day-65 save generated with original main loaded as version 2. Advanced 65 days, saved separately, refreshed and continued at day 130 with the same nation and no pending modal. Both slots remained. No personal saves accessed. Cloud storage requires the external host and was not tested.
+- A controlled Chromium crossing sampled the canvas renderer at four fractions per day. All 120 samples were monotonic over a 29-day fleet trip with a passenger. This checks one route, not every battle or animation.
+- The initial 60-year Europe seed 2 handover run recorded 114 revolts, two civil wars, 166 new states and 104 survivors. It is diagnostic history, not a result for the final code.
+- A paired 40-year Europe seed 1 comparison before the last trade and fog corrections averaged 17.634 → 13.033 ms/day and 213.60 → 204.58 ms/month. Final yearly snapshot had 9,492 → 226 army records, of which 259 → 220 were living. Main-land share was 0.842 → 0.840. Node processes shared CPU and campaign histories diverged. Wall times are indicative. The snapshot is taken every 365 days. End-reason counters include capitulations that also lead to a peace, so do not sum them as distinct wars.
+- After strait corrections, the 20-year Europe seed 2 run recorded 108 ended wars, six over 900 days, 79 planned wars, 16 revolts, one civil war, 35 organisations and 56 landings. Annual post-GC heap rose from 30.1 to 36.4 MB, with 3.3 to 3.4 MB of array buffers. The two-year World seed 3 run averaged 31.3 ms/day and 426 ms/month. Both had zero measured treasury drift.
+
+### Release run, Europe seed 1
+
+Forty years on the final code completed without a simulation exception or measured treasury drift. Annual retained JS heap after collection went from 30.0 MB to 37.7 MB. Array buffers went from 3.3 MB to 3.4 MB. There were 234 army records for 216 live armies in the last yearly sample. Mean day time was 8.503 ms, p95 was 15.89 ms, and the slowest day was 607.9 ms. Mean month processing took 130.47 ms. This run had less CPU contention than the paired benchmark above.
+
+- 181 wars ended, median 62 days, eight over 900 days. The trace shows Syria abandoning a plan after diplomacy changed, the UK obtaining four of six objectives against Ireland, and Azerbaijan settling without gains against Armenia. There were 134 planned declarations and 175 order cancellations. The 443 aborted preparations indicate continued churn.
+- 182 of 213 selected ultimatums succeeded. This does not measure success against arbitrary targets. The run saw 36 leagues and three federations, 145 trade reroutes between modes, 119 cuts and 130 landings.
+- 37 revolts, 63 new states overall and 43 survivors. None reached 20 controlled provinces in this seed. The seed 2 run had three. Main-land share fell to 0.801 versus 0.842 on main, with 2.09 versus 1.71 exclaves per nation. Territorial value is implemented, but this comparison does not demonstrate more coherent borders.

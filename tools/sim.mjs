@@ -16,7 +16,7 @@ export function parseArgs(argv) {
   const a = { map: 'europe', years: 30, seed: 1, start: 'today', out: null, html: path.join(root, 'index.html'), quiet: false, scenario: null, difficulty: 'normal' };
   for (let i = 2; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, ''), v = argv[i + 1];
-    if (k === 'quiet') { a.quiet = true; continue }
+    if (k === 'quiet' || k === 'memory') { a[k] = true; continue }
     if (k in a) { a[k] = typeof a[k] === 'number' ? Number(v) : v; i++ }
   }
   return a;
@@ -167,6 +167,7 @@ const METRIC_FNS = `
 `;
 
 export async function run(opts) {
+  if (opts.memory && !global.gc) throw new Error('Use node --expose-gc tools/sim.mjs --memory');
   const { E, flush } = await boot(opts);
   E(`difficulty=${JSON.stringify(opts.difficulty)};`);
   if (opts.start === 'random') E(`scenarioRandom(Math.max(12,Math.round(M.P/40)))`); else E(`scenarioToday()`);
@@ -188,9 +189,15 @@ export async function run(opts) {
     try { E('dayTick()') } catch (e) { err = { day: d, msg: String(e && e.stack || e) }; break }
     timeDay.push(performance.now() - t);
     S.trackWars();
-    if (d % 30 === 0) { S.trackBirths(); const drift = Math.abs(goldSum() - g0 - (flow() - f0)); if (drift > maxDrift) maxDrift = drift }
+    if (d % 30 === 0 || d === days - 1) { S.trackBirths(); const drift = Math.abs(goldSum() - g0 - (flow() - f0)); if (drift > maxDrift) maxDrift = drift }
     if (d % 365 === 364) {
       const snap = S.snapshot(); S.yearly.push(snap);
+      if (opts.memory) {
+        global.gc();
+        const { heapUsed, arrayBuffers } = process.memoryUsage();
+        snap.retainedMB = +(heapUsed / 1e6).toFixed(1);
+        snap.buffersMB = +(arrayBuffers / 1e6).toFixed(1);
+      }
       if (!opts.quiet) console.log(JSON.stringify({ y: snap.year, alive: snap.alive, top: snap.top, wars: snap.wars, subs: snap.subjects, divs: snap.divs, live: snap.liveDivs, coh: +snap.coherence.mainShare.toFixed(3), msDay: +(avg(timeDay.slice(-365))).toFixed(2) }));
     }
     flush();
@@ -223,5 +230,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   const res = await run(opts);
   const { yearly, ...summary } = res;
   console.log(JSON.stringify(summary, null, 1));
+  if (res.error) process.exitCode = 1;
   if (opts.out) fs.writeFileSync(opts.out, JSON.stringify(res, null, 1));
 }

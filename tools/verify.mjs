@@ -1,0 +1,134 @@
+// Deterministic scenarios in the same game closure as sim.mjs. No browser storage.
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { boot } from './sim.mjs';
+
+const { E, flush } = await boot({
+  html: fileURLToPath(new URL('../index.html', import.meta.url)), map: 'europe', seed: 42
+});
+function scenario(name, body) {
+  E('G=null;scenarioToday();rebuildOwnership();player=nations.find(n=>n.alive).id;initGame();indexDivs(true)');
+  flush();
+  const result = E(`(()=>{
+    const [A,B,C,D,F]=nations.filter(n=>n.alive&&n.overlord<0&&G.provsOf[n.id].length>5);
+    const [a,b,c,d,f]=[A,B,C,D,F].map(n=>n.id);
+    ${body}
+  })()`);
+  assert.equal(result,true,name);
+  console.log('PASS', name);
+}
+
+scenario('market sale and insufficient stock',`
+  const g=A.gold,qty=A.stock.iron,price=tradePrice(a,'iron',false);
+  return trade(a,'iron',-10)&&!trade(a,'iron',-qty)&&A.stock.iron===qty-10&&
+    Math.abs(A.gold-g-price*10)<1e-8&&A.led.market===price*10`);
+scenario('separate peace, re-election, fractional reparations exactly once',`
+  const w=declareWar(a,b,true,true);w.att.add(c);recomputeEnemies();
+  B.gold=49.75;const g=A.gold;
+  const r=makePeace(a,b,{gold:50});
+  if(r.paid!==49.75||r.owed!==.25||atWar(a,b)||!atWar(c,b)||w.lead[0]!==c)return false;
+  B.gold=1;debtMonth();debtMonth();
+  return A.gold===g+50&&B.gold===.75&&!G.debts.length`);
+scenario('capital relief depends on nearby supplied forces',`
+  const cap=B.cap,q=[...M.nb[cap]].find(p=>owner[p]===b);if(q==null)return false;
+  declareWar(a,b,true,true);G.divs=[];
+  for(const p of G.provsOf[b])G.ctrl[p]=a;
+  G.ctrl[q]=b;G.pop[q]=1;G.pop[cap]=10000;markCtrl();
+  const unit=mkArmy(b,q,{inf:20});indexDivs(true);
+  G.day=5;const pressure=warAssess(b,a).pressure;checkCapitulation();
+  if(!atWar(a,b)||unit.path[0]!==cap)return false;
+  unit.sup=0;if(warAssess(b,a).pressure<=pressure)return false;
+  checkCapitulation();return !atWar(a,b)&&owner[cap]===a`);
+scenario('alliance invalidates conquest preparation',`
+  A.plan={stage:'prepare',kind:'conquest',t:b,obj:[B.cap],since:0};
+  formAlliance(a,b);planStep(A);
+  return !A.plan&&!atWar(a,b)&&!!A.postponed[b]`);
+scenario('five judgement levels can change policy',`
+  for(let i=1;i<=5;i++){A.iq=i;A.pol='bal';A.polAt=null;A.gold=0;aiEcon(A);if(A.pol!=='grow')return false}
+  return true`);
+scenario('ultimatum cooldown and diminishing returns',`
+  B.gold=1000;B.inc=100;const first=ultGold(a,b);
+  if(!sendUltimatum(a,b,'gold')||!ultimatumAllowed(a,b)||!ultimatumAllowed(a,c))return false;
+  B.gold=1000;B.ultPaid=[G.day];
+  return first===600&&ultGold(a,b)===300`);
+scenario('protector switch, cooldown and release',`
+  becomeSubject(a,b,'tributary','demand');A.loy=10;
+  if(!switchAllowed(A)||!acceptProtection(a,c))return false;
+  A.loy=10;if(switchAllowed(A)||A.overlord!==c)return false;
+  leaveProtection(a);return A.overlord===-1&&!atWar(a,c)`);
+scenario('league admission and dissolution',`
+  const o=makeOrg('conf',a,[b]);admitMember(o,c);
+  if(o.coh!==52||orgOf(c)!==o)return false;
+  leaveOrg(a,o);leaveOrg(b,o);return !orgOf(c)`);
+scenario('trade interruption, no phantom tolls, restoration',`
+  const t=neighbours(a)[0];nations[t].inc=A.inc=100;openRoute(a,t);tradeMonth();
+  const r=routeBetween(a,t);if(!r.via||!r.y)return false;
+  const ctrl=G.ctrl.slice();for(const p of G.provsOf[a])G.ctrl[p]=t;
+  tradeMonth();if(!r.blk||r.y||!r.lastPath)return false;
+  G.ctrl.set(ctrl);tradeMonth();return !!r.via&&!r.blk&&r.y>0&&!r.lastPath`);
+scenario('player fleet reservations, passenger protection and hop diversion',`
+  player=a;const fleet=mkFleet(a,0,{tr:2,dd:1});
+  if(liftUsable(fleet,a))return false;
+  fleet.lift=true;if(!liftUsable(fleet,a))return false;
+  fleet.path=[1];if(liftUsable(fleet,a))return false;
+  fleet.path=[];const unit=mkArmy(a,A.cap,{inf:4});unit.sea={fleet:fleet.id};
+  if(liftUsable(fleet,a))return false;
+  unit.sea={hop:true,dest:A.cap,zone:0,zones:[0]};
+  return !toSeaOrder(unit,1)&&unit.sea.dest===A.cap`);
+scenario('revolt inherits working technology and local population',`
+  sepMonth();const p=G.provsOf[a].find(q=>q!==A.cap);
+  A.tech.add(TECH[0].id);recomputeTech(A);G.sep[p]=1;
+  const {R}=breakaway(a,[p],'Test Republic','revolt');
+  return R.tech.has(TECH[0].id)&&JSON.stringify(R.mods)===JSON.stringify(A.mods)&&
+    R.mp===Math.round(G.pop[p]*1000*.006)&&G.sep[p]===0&&owner[p]===R.id`);
+scenario('strait toll uses the province and counts it once',`
+  for(let p=0;p<M.P;p++)for(const [,z] of M.stNb[p]){
+    if(z<0||!M.pz[p].includes(z))continue;
+    const next=M.sea.nb[z].find(q=>M.pz[p].includes(q));
+    if(next===undefined)continue;
+    G.ctrl[p]=c;const zs=[z,next,z];
+    const tolls=routeTransit({a,b,via:'sea',zs});
+    return laneStraits(zs).has(p)&&tolls.get(c)>=3&&tolls.get(c)%3===0
+  }
+  return false`);
+scenario('blocked zone detour leaves ordinary navigation intact',`
+  for(let z=0;z<M.Z;z++)for(const next of M.sea.nb[z]){
+    const normal=zonePath(z,next);
+    const avoid=zoneTree(z,new Set([next]));
+    if(normal?.length===1)return zonePath(z,next,avoid)===null&&zonePath(z,next).length===1
+  }
+  return false`);
+scenario('fleet progress carries distance across a zone boundary',`
+  G.fleets=[];
+  const from=0,to=M.sea.nb[from][0],dest=M.sea.nb[to].find(z=>z!==from);
+  const fleet=mkFleet(a,from,{tr:2});fleet.E.tr=1.5;
+  if(fleetRoom(fleet)!==15||fstats(fleet).cap!==15||capacity(a).cap!==15)return false;
+  fleet.path=[to,dest];fleet.prog=zDist(from,to)-1;
+  const expected=fstats(fleet).spd*SHIP_DAY-1;
+  navyTick();return fleet.zone===to&&Math.abs(fleet.prog-expected)<1e-6&&fleet.path[0]===dest`);
+scenario('unseen reinforcements stay hidden until intelligence arrives',`
+  G.fog=true;
+  const target=nations.find(n=>n.alive&&n.id!==a&&!visionOf(a).outer[n.cap]);
+  const before=seenArmyPower(a,target.id);
+  mkArmy(target.id,target.cap,{inf:100});
+  if(before!==seenArmyPower(a,target.id))return false;
+  G.spies=new Map([[a*4096+target.id,G.day+90]]);
+  return seenArmyPower(a,target.id)===armyPower(target.id)`);
+scenario('manual links and generated values',`
+  manual();const ids=new Set(MSEC.map(s=>s.id));
+  return ids.size===MSEC.length&&ids.size>=45&&MSEC.every(s=>
+    !/undefined|NaN|Infinity/.test(s.html)&&
+    [...s.html.matchAll(/data-see="([^"]+)"/g)].every(m=>ids.has(m[1])))`);
+
+const maps=E('MAPS.map(m=>m[0])');
+assert.equal(maps.length,16);
+for (const map of maps) {
+  E('G=null;player=-1');
+  await E(`useMap(${JSON.stringify(map)})`);
+  E('scenarioToday();rebuildOwnership();player=nations.find(n=>n.alive).id;initGame()');
+  flush();
+  E('G.fog=true;for(let i=0;i<32;i++)dayTick()');
+  assert.equal(E('M.key'),map);
+  assert.ok(E('G.day===32&&nations.filter(n=>n.alive).every(n=>Number.isFinite(n.gold))'),map);
+  console.log('PASS fog and first month',map);
+}
