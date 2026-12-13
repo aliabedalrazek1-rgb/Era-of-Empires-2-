@@ -521,6 +521,7 @@ function drawFromCache(){if(mapCache.width!==cv.width||mapCache.height!==cv.heig
 function drawOverlay(){if(ovc.width!==cv.width||ovc.height!==cv.height){ovc.width=cv.width;ovc.height=cv.height}ctx=octx;try{octx.setTransform(1,0,0,1,0,0);octx.globalAlpha=1;octx.globalCompositeOperation='source-over';octx.clearRect(0,0,ovc.width,ovc.height);drawOverlay0()}finally{ctx=mctx}}
 function drawOverlay0(){const s=cam.s;drawFog();
   if(hoverProv>=0&&M.paths[hoverProv]){ctx.setTransform(s*dpr,0,0,s*dpr,cam.x*dpr,cam.y*dpr);ctx.fillStyle='rgba(255,250,235,.2)';ctx.fill(M.paths[hoverProv],'evenodd');if(hoverProv!==selProv){ctx.strokeStyle='rgba(255,244,215,.8)';ctx.lineWidth=1.3/s;ctx.stroke(M.paths[hoverProv])}}
+  if(mode==='trade')drawTrade();
   ctx.setTransform(dpr,0,0,dpr,0,0);drawUnits();drawNavy();drawAir()}
 function drawLabels(){
   ctx.setTransform(dpr,0,0,dpr,0,0);const s=cam.s,z=s/fitS,boxes=[];
@@ -649,7 +650,7 @@ document.addEventListener('keydown',e=>{if(e.target.matches('input,select,textar
 $('zIn').onclick=()=>zoomAt(1.5,viewRect().x+viewRect().w/2,viewRect().y+viewRect().h/2);
 $('zOut').onclick=()=>zoomAt(1/1.5,viewRect().x+viewRect().w/2,viewRect().y+viewRect().h/2);
 $('zHome').onclick=()=>{if(player>=0)focusNation(player);else home()};
-const MODES=[['political','Political'],['subjects','Subjects'],['terrain','Terrain'],['resources','Resources'],['industry','Industry'],['seactl','Sea control'],['morale','Morale'],['separatism','Separatism'],['orgs','Organisations'],['provinces','Provinces'],['physical','Physical']];
+const MODES=[['political','Political'],['subjects','Subjects'],['terrain','Terrain'],['resources','Resources'],['industry','Industry'],['seactl','Sea control'],['morale','Morale'],['separatism','Separatism'],['orgs','Organisations'],['trade','Trade'],['provinces','Provinces'],['physical','Physical']];
 const subText=o=>{const n=nations[o];return n.overlord>=0?` (${n.subType==='vassal'?'vassal':'tributary'} of ${nations[n.overlord].name})`:''};
 MODES.forEach(([k,l])=>{const b=document.createElement('button');b.className='btn small';b.type='button';b.textContent=l;b.dataset.k=k;b.onclick=()=>{mode=k;[...$('modes').children].forEach(x=>x.classList.toggle('on',x.dataset.k===k));dirty=true};$('modes').append(b)});
 $('modes').children[0].classList.add('on');
@@ -800,7 +801,6 @@ function trade(id,r,qty){const n=nations[id];const pr=tradePrice(id,r,qty>0);if(
   const q=-qty;if(n.stock[r]<q)return false;n.stock[r]-=q;addGold(n,pr*q,'market');return true}
 // market price for one nation: sellers get 80% of the world price; access to trade partners makes buying cheaper (see the trade network)
 function tradePrice(id,r,buy){const base=G.price[r];const a=marketAccess(id);return buy?base*(1.15-.15*a):base*.8*(.9+.1*a)}
-function marketAccess(id){return 1}
 function startResearch(id,tid){const n=nations[id],t=TID[tid];const slots=2+tmods(id).slot;if(n.research.length>=slots||n.tech.has(tid)||n.research.some(r=>r.id===tid))return false;
   if(t.req&&!t.req.every(r=>n.tech.has(r)))return false;if(t.grp&&TECH.some(x=>x.grp===t.grp&&(n.tech.has(x.id)||n.research.some(r=>r.id===x.id))))return false;n.research.push({id:tid,prog:0});return true}
 function researchSpeed(id,t){const n=nations[id];const f=n.fac?n.fac.civ:0;const ahead=Math.max(0,t.y-yearNow());return (1+Math.min(1.5,f*.02))*(1/(1+ahead*.5))}
@@ -1841,7 +1841,6 @@ function provValue(nat,p){if(!landP(p))return 0;let v=1+Math.sqrt(G.pop[p])*.25;
   if(G.coreOf[p]===nat)v+=6;else if(G.orig&&G.orig[p]===nat)v+=4; // core land, or land that was historically ours
   if(G.rail&&G.rail[p])v+=1;v+=tradeValueAt(p);return v}
 function hasSeaAccess(id){for(const p of (G.provsOf[id]||[]))if(owner[p]===id&&M.coastal[p])return true;return false}
-function tradeValueAt(p){return 0} // the trade network adds hub and toll value here
 
 /* ================= WAR & PEACE =================
    A war has two sides, each with a leader. Peace is made between two nations (each with the subjects bound to it):
@@ -2136,13 +2135,74 @@ function closeRoute(r,why){G.routes=G.routes.filter(x=>x!==r);if(r.a===player||r
 function routeAccepts(a,b){const A=nations[a],B=nations[b];if(rel(b,a)<-5)return {ok:false,why:'relations are too poor'};if(B.inc<A.inc*.12&&aiIQ(b)>=2)return {ok:false,why:'it sees too little to gain'};
   if(aiIQ(b)>=3){for(const e of (G.enemies[b]||[]))if(allied(a,e))return {ok:false,why:'you are friends with its enemy'}}return {ok:true}}
 function aiTrade(n){const id=n.id;if(!diploTurn(n)||rnd()>.08||routesOf(id).length>=routeCap(id))return;let best=-1,bv=-1;
-  for(const y of new Set([...neighbours(id),...n.allies])){if(!isAI(y)||!nations[y].alive||routeWhy(id,y)||rel(id,y)<5||!routeAccepts(id,y).ok||!routeAccepts(y,id).ok)continue;const v=routeYield(id,y)+rel(id,y)*.05;if(v>bv){bv=v;best=y}}
+  for(const y of new Set([...neighbours(id),...n.allies,...protectorCands(id)])){if(!isAI(y)||!nations[y].alive||routeWhy(id,y)||rel(id,y)<5||!routeAccepts(id,y).ok||!routeAccepts(y,id).ok)continue;const v=routeYield(id,y)+rel(id,y)*.05;if(v>bv){bv=v;best=y}}
   if(best>=0)openRoute(id,best)}
+/* ================= TRADE NETWORK: routes follow real land and sea paths =================
+   A trade route joins the two partners' main markets (capital, or largest city) by the cheapest path that is open:
+   overland through any land whose ruler is not at war with either partner and has not closed its borders to them
+   (railways and rivers make it cheaper, mountains and marsh dearer), or by sea between their ports through zones not
+   held by a hostile navy. Distance lowers the yield; every third country the goods pass through, and whoever holds a
+   strait on the way, takes a toll out of it. War along the way forces a detour or cuts the route; a blockaded port
+   closes the sea lane. Recomputed monthly, so trade reacts to war without any micromanagement. */
+const TRADE={landKm:1,seaKm:.45,portKm:250,maxCost:9000,decayKm:5000,minEff:.35,toll:.05,strToll:.04,railF:.45,riverF:.75};
+function tradeHub(id){const n=nations[id];if(n.cap>=0&&owner[n.cap]===id&&G.ctrl[n.cap]===id)return n.cap;let best=-1,bp=-1;for(const p of (G.provsOf[id]||[]))if(owner[p]===id&&G.ctrl[p]===id&&G.pop[p]>bp){bp=G.pop[p];best=p}return best}
+const tradeBlocked=(c,a,b)=>c>=0&&c!==a&&c!==b&&(atWar(c,a)||atWar(c,b)||(G.noTransit&&G.noTransit[c]&&(G.noTransit[c].has(a)||G.noTransit[c].has(b))));
+let trBuf=null;
+function tradeLandPath(a,b,from,to){const P=M.P;if(!trBuf||trBuf.d.length!==P)trBuf={d:new Float64Array(P),pr:new Int32Array(P),st:new Uint32Array(P),g:0};const B=trBuf;B.g++;const g=B.g;
+  const hc=[],hp=[];const push=(c,p)=>{hc.push(c);hp.push(p);let i=hc.length-1;while(i>0){const j=(i-1)>>1;if(hc[j]<=hc[i])break;[hc[i],hc[j]]=[hc[j],hc[i]];[hp[i],hp[j]]=[hp[j],hp[i]];i=j}};
+  const pop=()=>{const c=hc[0],p=hp[0],lc=hc.pop(),lp=hp.pop();if(hc.length){hc[0]=lc;hp[0]=lp;let i=0;for(;;){const l=2*i+1,r=l+1;let m=i;if(l<hc.length&&hc[l]<hc[m])m=l;if(r<hc.length&&hc[r]<hc[m])m=r;if(m===i)break;[hc[i],hc[m]]=[hc[m],hc[i]];[hp[i],hp[m]]=[hp[m],hp[i]];i=m}}return [c,p]};
+  const h=q=>edgeKm(q,to)*TRADE.railF*TRADE.landKm*.95;B.d[from]=0;B.pr[from]=-1;B.st[from]=g;push(h(from),from);
+  while(hc.length){const [f,p]=pop();const c=B.d[p];if(f>c+h(p)+1e-6)continue;if(p===to){const path=[];for(let x=to;x>=0;x=B.pr[x])path.push(x);return {cost:c,path:path.reverse()}}if(c>TRADE.maxCost)break;
+    for(const q of M.nb[p]){if(!landP(q)||waste[q])continue;const o=G.ctrl[q];if(o<0||tradeBlocked(o,a,b))continue;
+      let k=edgeKm(p,q)*TRADE.landKm/Math.max(.4,TERR[M.terr[q]].mv);if(G.rail[p]&&G.rail[q])k*=TRADE.railF;else if(M.rivPairs&&riverBetween(p,q))k*=TRADE.riverF;
+      const nc=c+k;if(B.st[q]!==g||nc<B.d[q]){B.st[q]=g;B.d[q]=nc;B.pr[q]=p;push(nc+h(q),q)}}}
+  return null}
+function tradePorts(id,hub){const out=[];for(const p of portList())if(owner[p]===id&&G.ctrl[p]===id)out.push(p);out.sort((x,y)=>edgeKm(x,hub)-edgeKm(y,hub));return out.slice(0,3)}
+function tradeSeaPath(a,b,ha,hb){if(!M.Z)return null;const pa=tradePorts(a,ha),pb=tradePorts(b,hb);let best=null;
+  for(const x of pa)for(const y of pb)for(const za of M.pz[x])for(const zb of M.pz[y]){const zs=za===zb?[za]:(()=>{const r=zonePath(za,zb);return r?[za,...r]:null})();if(!zs)continue;
+    if(zs.some(z=>hostileWar(z,a)||hostileWar(z,b)))continue;let km=0;for(let i=1;i<zs.length;i++)km+=zDist(zs[i-1],zs[i]);
+    const c=km*TRADE.seaKm+TRADE.portKm*2+edgeKm(ha,x)*.6+edgeKm(hb,y)*.6;if(!best||c<best.cost)best={cost:c,zs,ports:[x,y]}}
+  return best}
+// who holds the straits a sea lane passes: strait provinces on the coast of two consecutive zones of the lane
+function laneStraits(zs){const out=[];if(!M.stSet)return out;for(let i=1;i<zs.length;i++){const A=M.sea.coast[zs[i-1]]||[],Bs=new Set(M.sea.coast[zs[i]]||[]);for(const p of A)if(M.stSet.has(p)&&Bs.has(p))out.push(p)}return out}
+function routeOpen(r){if(!r.pv||!r.via||G.day-(r.planAt||-1e9)>180)return false;if(r.via==='land'){for(const p of r.pv){const o=G.ctrl[p];if(o<0||tradeBlocked(o,r.a,r.b))return false}return G.ctrl[r.pv[0]]===r.a&&G.ctrl[r.pv[r.pv.length-1]]===r.b}
+  const [x,y]=r.pv;if(G.ctrl[x]!==r.a||G.ctrl[y]!==r.b||!G.port[x]||!G.port[y])return false;for(const z of r.zs)if(hostileWar(z,r.a)||hostileWar(z,r.b))return false;return true}
+function routePlan(r){if(routeOpen(r))return;r.planAt=G.day;const ha=tradeHub(r.a),hb=tradeHub(r.b);r.via=null;r.pv=null;r.zs=null;r.cost=0;if(ha<0||hb<0)return;
+  const L=landMass();const land=L[ha]===L[hb]?tradeLandPath(r.a,r.b,ha,hb):null;const sea=tradeSeaPath(r.a,r.b,ha,hb);
+  let pick=land&&(!sea||land.cost<=sea.cost)?'land':sea?'sea':null;if(!pick)return;
+  if(pick==='land'){r.via='land';r.pv=land.path;r.cost=land.cost}else{r.via='sea';r.zs=sea.zs;r.pv=sea.ports;r.cost=sea.cost}}
+// transit: third parties whose land the route crosses (by province count) and strait holders on a sea lane
+function routeTransit(r){const t=new Map();if(r.via==='land')for(const p of r.pv){const o=G.ctrl[p];if(o>=0&&o!==r.a&&o!==r.b)t.set(o,(t.get(o)||0)+1)}
+  else if(r.via==='sea')for(const p of laneStraits(r.zs)){const o=G.ctrl[p];if(o>=0&&o!==r.a&&o!==r.b)t.set(o,(t.get(o)||0)+3)}return t}
+function tradeMonth(){const P=M.P;if(!G.tflow||G.tflow.length!==P)G.tflow=new Float32Array(P);G.tflow.fill(0);G.tollIn={};
+  for(const r of G.routes||[]){const A=nations[r.a],B=nations[r.b];r.y=0;r.y2=0;
+    const old=r.via;routePlan(r);if(!r.via){r.blk=1;if(old)tally('tradeCut');continue}r.blk=0;
+    const eff=clamp(1.15-r.cost/TRADE.decayKm,TRADE.minEff,1.1);r.eff=eff;const tr=routeTransit(r);let tw=0;for(const v of tr.values())tw+=v;const tollShare=tw?Math.min(.3,(r.via==='land'?TRADE.toll:TRADE.strToll)*Math.sqrt(tw)):0;
+    let tot=0;for(const [x,y] of [[A,B],[B,A]]){const g=routeYield(x.id,y.id)*eff;const keep=g*(1-tollShare);addGold(x,keep,'trade');tot+=g;if(x===A)r.y=keep;else r.y2=keep}
+    if(tw){const pool=tot*tollShare;for(const [o,w] of tr){const v=pool*w/tw;addGold(nations[o],v,'toll');G.tollIn[o]=(G.tollIn[o]||0)+v}}
+    for(const p of r.pv)G.tflow[p]+=tot;if(r.via==='sea')for(const p of laneStraits(r.zs))G.tflow[p]+=tot;
+    if(old&&old!==r.via)tally('tradeReroute')}
+  tradeAccessCache=null}
+let tradeAccessCache=null;
+// how well connected a nation is to the market: open routes, a coast with ports
+function marketAccess(id){if(!G||!G.routes)return 1;if(!tradeAccessCache){tradeAccessCache=new Map()}let v=tradeAccessCache.get(id);if(v!=null)return v;
+  let open=0;for(const r of G.routes)if((r.a===id||r.b===id)&&!r.blk)open++;v=clamp(.45+.18*open+(hasSeaAccess(id)?.2:0),0,1);tradeAccessCache.set(id,v);return v}
+// what a province is worth for the trade that passes it (feeds province value, so junctions and straits become prizes)
+function tradeValueAt(p){return G&&G.tflow?Math.min(6,Math.sqrt(G.tflow[p])*.9):0}
+function drawTrade(){if(!G||!G.routes)return;const s=cam.s;ctx.setTransform(s*dpr,0,0,s*dpr,cam.x*dpr,cam.y*dpr);ctx.lineCap='round';ctx.lineJoin='round';const S=M.sea;
+  for(const r of G.routes){if(!r.pv)continue;const tot=(r.y||0)+(r.y2||0);const w=Math.max(1.2,Math.min(7,Math.sqrt(tot)*1.1))/s;ctx.beginPath();
+    if(r.via==='land'){r.pv.forEach((p,i)=>i?ctx.lineTo(M.prov.lx[p],M.prov.ly[p]):ctx.moveTo(M.prov.lx[p],M.prov.ly[p]))}
+    else if(r.via==='sea'){const [x,y]=r.pv;ctx.moveTo(M.prov.lx[x],M.prov.ly[x]);for(const z of r.zs)ctx.lineTo(S.x[z],S.y[z]);ctx.lineTo(M.prov.lx[y],M.prov.ly[y])}
+    ctx.strokeStyle=r.blk?'rgba(190,40,30,.85)':r.via==='sea'?'rgba(30,70,130,.75)':'rgba(120,70,20,.8)';ctx.lineWidth=w;if(r.blk)ctx.setLineDash([6/s,5/s]);ctx.stroke();ctx.setLineDash([])}
+  if(G.tflow)for(let p=0;p<M.P;p++){const f=G.tflow[p];if(f<8)continue;const rad=Math.min(9,1.5+Math.sqrt(f)*.35)/s;ctx.beginPath();ctx.arc(M.prov.lx[p],M.prov.ly[p],rad,0,6.283);ctx.fillStyle=M.stSet&&M.stSet.has(p)?'rgba(200,150,20,.85)':'rgba(240,225,180,.8)';ctx.fill();ctx.strokeStyle='rgba(60,40,20,.7)';ctx.lineWidth=1/s;ctx.stroke()}}
+function toggleTransit(a,b){G.noTransit=G.noTransit||{};const s=G.noTransit[a]=G.noTransit[a]||new Set();if(s.has(b))s.delete(b);else{s.add(b);addRel(a,b,-6)}}
 function econMonth(){const P=player;statsMonth();
   for(const r of [...(G.routes||[])]){const A=nations[r.a],B=nations[r.b];if(!A.alive||!B.alive){closeRoute(r,'a partner no longer exists');continue}
     if(atWar(r.a,r.b)){closeRoute(r,'war');continue}if(rel(r.a,r.b)<-25){closeRoute(r,'relations broke down');continue}
-    r.y=0;if((A.blockade||0)>=.5||(B.blockade||0)>=.5){r.blk=1;continue}r.blk=0;
-    for(const [x,y] of [[A,B],[B,A]]){const g=routeYield(x.id,y.id);addGold(x,g,'trade');if(x===A)r.y=g;else r.y2=g;
+  }
+  tradeMonth();
+  for(const r of G.routes||[]){if(r.blk)continue;const A=nations[r.a],B=nations[r.b];
+    for(const [x,y] of [[A,B],[B,A]]){
       if(x.stock&&y.stock)for(const q of RES){const k=q.k;if((x.useM[k]||0)>(x.resM[k]||0)&&x.stock[k]<25&&y.stock[k]>70){const cost=G.price[k]*6*.75;if(x.gold>cost){payGold(x,y,cost,'market');x.stock[k]+=6;y.stock[k]-=6}}}}}
   for(const n of nations){if(!n.alive)continue;if(isAI(n.id)){aiEcon(n);aiTrade(n)}}
   if(P<0||!nations[P].alive)return;const n=nations[P];
@@ -2520,7 +2580,7 @@ function infoProv(host){
   if(ci>=0)kv(host,'City',M.cities[ci][0]+(M.cities[ci][3]>0?' ('+popTxt(M.cities[ci][3]/1000)+')':''));
   if(G){kv(host,'Population',popTxt(G.pop[p]));kv(host,'Type',['Farmland','Trade','Industry'][G.type[p]]);
     if(o>=0){const r=kv(host,'Morale',Math.round(G.mor[p]*100)+'%',G.mor[p]<.3?'bad':G.mor[p]>.6?'good':'');host.append(bar(G.mor[p],G.mor[p]<.3?'#d9573f':'#6cc070'));
-      kv(host,'Status',(G.coreOf[p]===o?'Core land':'Not core yet ('+Math.max(0,Math.ceil((3650-(G.day-G.since[p]))/365))+' years)')+(G.auto&&G.auto[p]?' · autonomous':''));if(G.sep&&(o===player||spied(player,o)||!G.fog)){const sv=G.sep[p];const mv=(G.moves||[]).find(m=>m.provs.includes(p));kv(host,'Separatism',Math.round(sv*100)+'%'+(identOf(p)>=0&&identOf(p)!==natIdent(o)&&M.countries[identOf(p)]?' · historically '+M.countries[identOf(p)]:'')+(mv?' · movement: '+mv.name+' ('+mv.stage+')':''))}kv(host,'Fort',G.fort[p]?'Level '+G.fort[p]:'None');if(G.cbat&&G.cbat[p])kv(host,'Coastal battery','Level '+G.cbat[p]);if(G.abase&&G.abase[p])kv(host,'Airbase','Level '+G.abase[p]+' · '+baseLoad(p)+' / '+baseCap(p)+' planes');kv(host,'Barracks',G.bar[p]?'Yes':'No');kv(host,'Resource',G.rsrc[p]>=0?RES[G.rsrc[p]].n+(G.mine[p]?' · mine level '+G.mine[p]:''):'None');kv(host,'Factories',`${G.civ[p]} civilian, ${G.mil[p]} military (space for ${slotsOf(p)})`);kv(host,'Railway',G.rail[p]?'Yes':'No');if(M.pz[p]&&M.pz[p].length)kv(host,'Port',G.port[p]?'Yes':'No (coastal)');
+      kv(host,'Status',(G.coreOf[p]===o?'Core land':'Not core yet ('+Math.max(0,Math.ceil((3650-(G.day-G.since[p]))/365))+' years)')+(G.auto&&G.auto[p]?' · autonomous':''));if(G.sep&&(o===player||spied(player,o)||!G.fog)){const sv=G.sep[p];const mv=(G.moves||[]).find(m=>m.provs.includes(p));kv(host,'Separatism',Math.round(sv*100)+'%'+(identOf(p)>=0&&identOf(p)!==natIdent(o)&&M.countries[identOf(p)]?' · historically '+M.countries[identOf(p)]:'')+(mv?' · movement: '+mv.name+' ('+mv.stage+')':''))}if(G.tflow&&G.tflow[p]>=1)kv(host,'Trade passing',fmt(G.tflow[p])+' gold/month'+(M.stSet&&M.stSet.has(p)?' · strait':''));kv(host,'Fort',G.fort[p]?'Level '+G.fort[p]:'None');if(G.cbat&&G.cbat[p])kv(host,'Coastal battery','Level '+G.cbat[p]);if(G.abase&&G.abase[p])kv(host,'Airbase','Level '+G.abase[p]+' · '+baseLoad(p)+' / '+baseCap(p)+' planes');kv(host,'Barracks',G.bar[p]?'Yes':'No');kv(host,'Resource',G.rsrc[p]>=0?RES[G.rsrc[p]].n+(G.mine[p]?' · mine level '+G.mine[p]:''):'None');kv(host,'Factories',`${G.civ[p]} civilian, ${G.mil[p]} military (space for ${slotsOf(p)})`);kv(host,'Railway',G.rail[p]?'Yes':'No');if(M.pz[p]&&M.pz[p].length)kv(host,'Port',G.port[p]?'Yes':'No (coastal)');
 }
     const S=G.supMap.get(player);if(S&&player>=0)kv(host,'Your supply here',S[p]>=.3?'about '+Math.round(S[p]*7)+' units':'None');
     const r=el('div','row');
@@ -2544,7 +2604,8 @@ function infoNation(host){
     host.append(el('div','hintline','Low tax raises morale; high tax raises gold but lowers morale.'));
     host.append(el('h3','','Economic policy'));const pg=el('div','seg');const pw=polWhy(n);for(const k in POLICY){const b=btn(POLICY[k].n,()=>{if((n.pol||'bal')===k)return;const w=polWhy(n);if(w)return toast(w,'bad');setPolicy(player,k);renderInfo()},(n.pol||'bal')===k?'on':'');b.title=POLICY[k].d;pg.append(b)}host.append(pg,el('div','hintline',polOf(n).d+(pw?' '+pw:' You can change it once a year.')));
     host.append(el('h3','','Trade routes'));{const rs=routesOf(id);if(!rs.length)host.append(el('div','hintline','No routes yet. Open them from another nation’s Diplomacy panel. Each route gives both sides gold and lets a short nation buy surplus resources cheaply.'));
-      for(const r of rs){const o=r.a===id?r.b:r.a;const y=r.a===id?r.y:r.y2;kv(host,nations[o].name,r.blk?'blockaded':'+'+(y||routeYield(id,o)).toFixed(1)+' gold/month',r.blk?'bad':'good')}host.append(el('div','hintline',`Routes: ${rs.length} of ${routeCap(id)} (more provinces give more slots).`))}
+      for(const r of rs){const o=r.a===id?r.b:r.a;const y=r.a===id?r.y:r.y2;kv(host,nations[o].name,r.blk?'cut: no open path (war or blockade on the way)':'+'+(y||0).toFixed(1)+' gold/month · '+(r.via==='sea'?'by sea':'overland')+(r.eff?' · '+Math.round(r.eff*100)+'% after distance':''),r.blk?'bad':'good')}host.append(el('div','hintline',`Routes: ${rs.length} of ${routeCap(id)} (more provinces give more slots). See them on the Trade map mode.`))
+      const ti=G.tollIn&&G.tollIn[id];if(ti)kv(host,'Transit tolls','+'+ti.toFixed(1)+' gold/month from trade crossing your land and straits','good')}
     return}
   const r=rel(player,id);kv(host,'Relations with you',(r>0?'+':'')+Math.round(r),r<-20?'bad':r>20?'good':'');if(G.fog&&id!==player&&!friendly(player,id)&&!spied(player,id))kv(host,'Army strength','Unknown · estimate '+fmt(Math.round(seenArmyPower(player,id)))+' (yours '+fmt(Math.round(armyPower(player)))+')');else kv(host,'Army strength',fmt(Math.round(armyPower(id)))+' (yours '+fmt(Math.round(armyPower(player)))+')');
   if(G.fog&&id!==player&&!friendly(player,id)){if(spied(player,id))host.append(el('div','hintline good','Your spies report everything about their armies, fleets and planes until '+fmtDate(G.spies.get(player*4096+id))+'.'));else{const sr=el('div','row');sr.append(btn('🕵 Send spies ('+spyCost(player,id)+' gold)',()=>{const e=sendSpies(player,id);if(e)toast(e,'bad');else toast('Spies sent: you now see all of '+nations[id].name+'’s units for about 6 months.','good');dirty=true;renderInfo()}));host.append(sr,el('div','hintline','Spies reveal all of this nation’s armies, fleets and planes, with their exact units, for about 6 months. They may be caught, which hurts relations.'))}}
@@ -2562,6 +2623,7 @@ function infoNation(host){
     if(!meV&&!sameBloc(P,id)){const gv=nations[P].guar&&nations[P].guar.has(id);row.append(gv?btn('Withdraw guarantee',()=>{dropGuarantee(P,id);addRel(P,id,-10);toast('Guarantee withdrawn.','info');renderInfo()}):btn('Guarantee independence',()=>{giveGuarantee(P,id);renderInfo()},'',allied(P,id)||nations[P].guar&&nations[P].guar.size>=3,'You promise to be asked to defend them if attacked. At most 3.'))}
     if(!meV&&!sameBloc(P,id)&&!allied(P,id))row.append(btn('Ultimatum…',()=>ultimatumModal(id),'danger',!!ultimatumAllowed(P,id),ultimatumAllowed(P,id)||'Demand gold or a border province, or face war'));
     {const rt=routeBetween(P,id);if(rt)row.append(btn('Close trade route',()=>{closeRoute(rt,'you closed it');addRel(P,id,-3);renderInfo()}));else row.append(btn('Open trade route',()=>{const w=routeWhy(P,id);if(w)return toast(w,'bad');const a=routeAccepts(P,id);if(a.ok&&rnd()<.9){openRoute(P,id)}else toast(`${n.name} declines: ${a.ok?'not now':a.why}.`,'bad');renderInfo()},'',!!routeWhy(P,id),routeWhy(P,id)||'Both sides earn gold every month'))}
+    {const on=!!(G.noTransit&&G.noTransit[P]&&G.noTransit[P].has(id));if(P!==id&&!atWar(P,id))row.append(btn(on?'Open borders to their trade':'Close borders to their trade',()=>{toggleTransit(P,id);renderInfo()},on?'on':'',false,on?'Their trade may cross your land again; you earn tolls on it.':'Their trade routes may no longer cross your land. They must detour or lose the route. Relations suffer.'))}
     {const on=(G.sepAid||[]).some(a=>a.by===P&&a.tgt===id),w=sepAidWhy(P,id);if(!friendly(P,id))row.append(btn(on?'Stop funding separatists':'Fund separatists',()=>{toggleSepAid(P,id);renderInfo()},on?'on':'',!on&&!!w,w||`Costs ${SEP.aidCost} gold a month. Raises separatism among ${n.name}'s minorities; ${Math.round(SEP.aidFind*100)}% a month it is discovered.`))}
     {const po=orgOf(P),to=orgOf(id);
       if(!po&&!to&&!atWar(P,id)&&nations[P].overlord<0&&n.overlord<0)row.append(btn('Propose league',()=>{proposeOrg('conf',P,id);renderInfo()},'',false,'A confederation: members stand by each other when attacked and trade 20% better. Everyone keeps their own diplomacy.'),btn('Propose federation',()=>{proposeOrg('fed',P,id);renderInfo()},'',false,'A federation led by the strongest member: one foreign policy, a 5% levy shared back as grants; after 10 years of very high cohesion it may unify.'));
