@@ -1590,6 +1590,78 @@ function confCall(w,a,t){const o=orgOf(t);if(!o||o.kind!=='conf'||o.members.has(
     if(m===player){addLog(`Your league partner ${nations[t].name} has been attacked by ${nations[a].name}. Declare war on ${nations[a].name} to honour the ${o.name}, or the league will weaken.`,'bad');o.coh-=6;continue}
     if(willDefend(m,t,a)+.3>rnd()){w.def.add(m);tally('confJoin')}else{o.coh-=8;memo(t,m,'abandoned',-12);tally('confShirk')}}}
 
+/* ================= STRATEGY: courses of action, plans with stages, adaptation =================
+   Every few months each AI government lists what it could do (conquer a specific neighbour for specific provinces,
+   deter a threat, consolidate, develop) and scores each by what it expects to gain, what it would cost, how third
+   parties would react (allies, guarantors, leagues, overlords of the target) and what it risks. It commits to the best
+   plan and pursues it through stages: a conquest is prepared (army built up and massed on that border, transports if
+   the target is overseas, allies sought), then declared with named objectives, then fought, then consolidated. Plans
+   are checked every month and abandoned or changed when their premises fail; a failed war against a nation makes the
+   government warier of trying again. Intelligence (hidden) changes how well all this is judged, never what is allowed. */
+const PLAN={prepMin:60,prepMax:540,consolidate:720,failMemory:1825,hyst:5};
+function planTrace(n,txt){const p=n.plan;if(!p)return;p.trace=p.trace||[];p.trace.push([G.day,txt]);if(p.trace.length>12)p.trace.shift();if(G.planLog)G.planLog.push([G.day,n.id,p.kind,txt])}
+// provinces of t that id would want, best first: value to id, adjacency to its land, claims, ports, linking its territory
+function warObjectives(id,t,limit){const c=[];for(const p of (G.provsOf[t]||[])){if(G.ctrl[p]!==t||owner[p]!==t||!landP(p))continue;let adj=0;for(const q of M.nb[p])if(G.ctrl[q]===id)adj++;
+    const v=provValue(id,p)*(adj?1+.3*adj:.5)+(G.orig&&G.orig[p]===id?4:0)+(p===nations[t].cap?3:0);c.push([v,p])}c.sort((a,b)=>b[0]-a[0]);return c.slice(0,limit).map(x=>x[1])}
+// t's side in a war with a, as a sees it: its own side plus whoever would likely come to its aid
+function warSideFor(t,a){let s=aiOutlook(a,t);for(const [g,w] of ultDefenders(t,a))s+=projPower(g,t,a)*w*.8;const T=nations[t];if(T.overlord>=0&&T.subType!=='tributary'&&T.overlord!==a)s+=projPower(T.overlord,t,a)*.8;
+  const fo=fedOf(t);if(fo&&fo.lead!==t&&fo.lead!==a)s+=projPower(fo.lead,t,a)*.8;return s}
+function coaConquest(id,t){const n=nations[id],pa=persona(id),iq=aiIQ(id);if(t===id||!nations[t].alive||truceOn(id,t)||allied(id,t)||sameBloc(id,t)||nations[t].overlord===id||!vGate(id,'war',t))return null;
+  const obj=warObjectives(id,t,iq>=3?6:4);if(!obj.length)return null;const rp=reachParts(id,t),sea=rp.land<.35;if(sea&&rp.sea<.3)return null;
+  const mine=projPower(id,t),theirs=Math.max(1,warSideFor(t,id)),r=mine/theirs*(1+(hash01(id,t,G.day>>7)-.5)*(1.1-.18*iq));const pWin=r*r/(r*r+1);
+  const val=obj.reduce((s,p)=>s+provValue(id,p),0)*(.5+pa.ambition);const risk=(1-pWin)*(8+(G.provsOf[id]||[]).length*.12)*(.5+pa.caution);
+  const infamy=Math.max(0,n.ae+coercion(id)*.5+obj.length*.6-9)*1.5*(iq>=3?1:.5);const strain=n.exh*30+n.oe*15+(G.enemies[id].size?20:0)+(n.gold<0?8:0);
+  const hist=grievance(id,t)/25*(.5+pa.vengeance)+((n.failed||{})[t]>G.day?-8:0);
+  return {kind:'conquest',t,obj,sea,r,score:pWin*val-risk-infamy-strain+hist-(sea?2:0)-6+(nations[t].vac>0?4:0)}}
+function coaDeter(id){const sec=securityNeed(id);if(sec.need<1||sec.who<0)return null;const pa=persona(id);return {kind:'deter',t:sec.who,score:(sec.need-1)*7*(.5+pa.caution)+2}}
+function coaConsolidate(id){const n=nations[id];let lowM=0,c=0;for(const p of (G.provsOf[id]||[]))if(owner[p]===id){c++;if(G.mor[p]<.4)lowM++}const s=n.oe*25+n.exh*25+(c?lowM/c*15:0)+(G.moves||[]).filter(m=>m.nat===id).length*3;return s>4?{kind:'consolidate',score:s}:null}
+function planCands(id){const n=nations[id],out=[{kind:'develop',score:3+persona(id).greed*2}];const d=coaDeter(id);if(d)out.push(d);const c=coaConsolidate(id);if(c)out.push(c);
+  if(n.overlord>=0&&n.subType!=='tributary'||isFedFollower(id))return out;const ts=new Set(neighbours(id));
+  if(persona(id).navalism>.45&&hasSeaAccess(id))for(const x of protectorCands(id))if(hasSeaAccess(x)&&reachParts(id,x).sea>.4)ts.add(x);
+  for(const t of ts){const k=coaConquest(id,t);if(k)out.push(k)}return out}
+function aiStrategy(n){const id=n.id,P=n.plan;
+  if(P)planStep(n);
+  if(!diploTurn(n))return;
+  const cur=n.plan;if(cur&&(cur.stage==='war'||cur.stage==='consolidate'))return;
+  const cs=planCands(id).sort((a,b)=>b.score-a.score),best=cs[0];if(!best)return;
+  const same=(a,b)=>a.kind===b.kind&&(a.t??-1)===(b.t??-1);
+  if(cur){const again=cs.find(c=>same(c,cur));const keep=again?again.score+(cur.stage==='prepare'?3:0):-1e9;if(same(best,cur)){cur.score=keep;if(again&&again.obj)cur.obj=again.obj;return}
+    if(best.score<keep+PLAN.hyst)return;planTrace(n,`drops the plan (${cur.kind}${cur.t>=0?' vs '+nations[cur.t].name:''}): a better course appeared`);tally('planDrop')}
+  if(best.kind==='develop'&&!cur){n.plan=null;return}
+  n.plan={kind:best.kind,t:best.t??-1,obj:best.obj||[],sea:!!best.sea,stage:best.kind==='conquest'?'prepare':'active',since:G.day,score:best.score,trace:[]};tally('plan_'+best.kind);
+  planTrace(n,best.kind==='conquest'?`plans to take ${best.obj.slice(0,3).map(p=>M.prov.n[p]).join(', ')} from ${nations[best.t].name} (odds ${best.r.toFixed(2)})`:best.kind==='deter'?`arms against ${nations[best.t].name}`:best.kind)}
+function planEnd(n,how,txt){const p=n.plan;if(!p)return;planTrace(n,txt);tally('planEnd_'+how);if(how==='failed'&&p.t>=0){n.failed=n.failed||{};n.failed[p.t]=G.day+PLAN.failMemory}
+  if(p.kind==='conquest'&&how!=='aborted'){p.stage='consolidate';p.until=G.day+PLAN.consolidate}else n.plan=null}
+function planStep(n){const id=n.id,p=n.plan;
+  if(p.kind==='conquest'){const t=p.t,T=nations[t];
+    if(p.stage==='consolidate'){if(G.day>p.until)n.plan=null;return}
+    if(!T||!T.alive){if(p.stage==='war')planEnd(n,'done',`${T?T.name:'the target'} is gone`);else n.plan=null;return}
+    if(p.stage==='prepare'){if(G.enemies[id].size&&![...G.enemies[id]].every(e=>e===t)){planEnd(n,'aborted','another war intervened: postponed');return}
+      const mine=projPower(id,t),theirs=Math.max(1,warSideFor(t,id)),r=mine/theirs;const need=1.15+persona(id).caution*.6;
+      if(r<need*.6&&G.day-p.since>90){planEnd(n,'aborted',`${T.name} has become too strong (odds ${r.toFixed(2)}): abandoned`);return}
+      if(G.day-p.since>PLAN.prepMax){planEnd(n,'aborted','never got ready: abandoned');return}
+      n.focus=t;if(p.sea)n.amphAt=G.day;
+      // look for a partner who also has a quarrel with the target
+      if(!p.askAlly&&n.allies.size<3){p.askAlly=true;let best=-1,bv=0;for(const y of protectorCands(id)){if(y===t||allied(id,y)||atWar(id,y)||rel(y,t)>-15||!nations[y].alive)continue;const v=projPower(y,t)*(1+(-rel(y,t))/100);if(v>bv&&allyAccepts(y,id)){bv=v;best=y}}
+        if(best>=0&&best!==player&&vGate(id,'ally',best)&&vGate(best,'ally',id)){formAlliance(id,best);planTrace(n,`allies with ${nations[best].name} against ${T.name}`)}}
+      const transports=!p.sea||liftRoomMax(id)>=Math.min(20,divsOfNat(id).reduce((s,d)=>s+(d.dead?0:d.st.n),0)*.3);
+      const massed=borderShare(id,t)>=.45||p.sea;
+      if(G.day>=365&&G.day-p.since>=PLAN.prepMin&&r>=need&&transports&&(massed||G.day-p.since>180)){const w=declareWar(id,t,false,false,null,{type:'conquest',provs:p.obj.slice()});
+        if(w){p.stage='war';p.since=G.day;p.pow0=armyPower(id);p.exh0=n.exh;planTrace(n,`declares war on ${T.name} (odds ${r.toFixed(2)}${massed?', army massed on the border':''})`);tally('planWar')}}
+      return}
+    if(p.stage==='war'){if(!atWar(id,t)){const got=p.obj.filter(q=>owner[q]===id).length;planEnd(n,got?'done':'failed',got?`peace with ${T.name}: gained ${got} of ${p.obj.length} objectives`:`peace with ${T.name} without gains`);return}
+      const pw=armyPower(id);if(!p.bad&&(pw<(p.pow0||pw)*.55||n.exh>Math.max(.55,p.exh0+.4))){p.bad=true;planTrace(n,'the war is going badly: looking for a way out');tally('planBad')}
+      const held=p.obj.filter(q=>G.ctrl[q]===id).length;if(!p.held&&held>=Math.ceil(p.obj.length*.7)){p.held=true;planTrace(n,`holds ${held} of ${p.obj.length} objectives: ready to negotiate`)}
+      return}}
+  if(p.kind==='deter'){const sec=securityNeed(id);if(sec.need<.9||G.day-p.since>1460){planEnd(n,'done','the threat has receded');return}n.focus=p.t;
+    if(!p.asked){p.asked=true;let best=-1,bv=0;for(const y of protectorCands(id)){if(y===p.t||allied(id,y)||atWar(id,y)||!nations[y].alive)continue;const v=sharedThreat(id,y)+projPower(y,id)/Math.max(1,sidePower(id))*.3;if(v>bv&&allyAccepts(y,id)){bv=v;best=y}}
+      if(best>=0&&best!==player&&vGate(id,'ally',best)&&vGate(best,'ally',id)){formAlliance(id,best);planTrace(n,`allies with ${nations[best].name} against ${nations[p.t].name}`)}}return}
+  if(p.kind==='consolidate'){if(n.oe<.1&&n.exh<.15&&G.day-p.since>360)planEnd(n,'done','consolidated');return}}
+// share of id's field army standing on provinces that border t
+function borderShare(id,t){let a=0,b=0;for(const d of divsOfNat(id)){if(d.dead||d.sea)continue;b+=d.st.n;for(const q of M.nb[d.prov])if(G.ctrl[q]===t){a+=d.st.n;break}}return b?a/b:0}
+// how much the war plan wants peace now (feeds warAssess): positive = settle, negative = fight on
+function planPressure(id,e){const p=nations[id].plan;if(!p||p.kind!=='conquest'||p.stage!=='war'||p.t!==e)return 0;return (p.bad?12:0)+(p.held?6:-4)}
+
 function aiGive(n){const id=n.id;if(G.enemies[id].size||(G.provsOf[id]||[]).length<8)return;
   if(n.oe>.25&&rnd()<.06){const c=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&G.coreOf[p]!==id&&G.ctrl[p]===id&&!releaseWhy(id,p));
     if(c.length){const p=c[(rnd()*c.length)|0];const kind=subjectsOf(id).length<3&&rnd()<.5?'vassal':'free';releaseProvince(id,p,kind,true);return}}
@@ -1673,7 +1745,7 @@ function revolt(mv){const from=mv.nat,F=nations[from];endMove(mv);if(mv.provs.le
     if(w&&!atWar(by,from)&&!sameBloc(by,from)&&!allied(by,from)&&(by===player?false:sidePower(by)>aiOutlook(by,from)*.8&&rnd()<.5)){w.att.add(by);recomputeEnemies();addLog(`${nations[by].name} enters the war on the side of ${R.name}.`,'info',from===player)}}}
 // civil war: a whole country loses its legitimacy and splits along its most disaffected region
 function civilWarCheck(n){const id=n.id,provs=(G.provsOf[id]||[]).filter(p=>owner[p]===id);if(provs.length<16||n.cap<0)return;let s=0,w=0;for(const p of provs){s+=G.mor[p]*G.pop[p];w+=G.pop[p]}const L=w?s/w:1;
-  if(G.day-(n.cwAt??-1e9)<3650||!(L<.3&&(n.exh>.5||n.oe>.6||n.gold<-n.inc*6)))return;if(rnd()>.25)return;n.cwAt=G.day;
+  if(G.day-(n.cwAt??-1e9)<3650||!(L<.3&&(n.exh>.5||n.gold<-n.inc*6||(n.cap>=0&&G.ctrl[n.cap]!==id))))return;if(rnd()>.25)return;n.cwAt=G.day;
   const dist=capDist();let seat=-1,bv=-1;for(const p of provs)if(G.mor[p]<L&&(dist[p]||0)>=3){const v=G.pop[p]*(1+dist[p]*.05);if(v>bv){bv=v;seat=p}}if(seat<0)return;
   const lim=Math.floor(provs.length*.45),grp=[seat],seen=new Set([seat]);for(let i=0;i<grp.length&&grp.length<lim;i++)for(const q of M.nb[grp[i]]){if(seen.has(q))continue;seen.add(q);if(owner[q]===id&&q!==n.cap&&G.mor[q]<L+.12&&(dist[q]||0)*2>=(dist[seat]||0)){grp.push(q);if(grp.length>=lim)break}}
   if(grp.length<4)return;const nm=n.name.replace(/^(Republic of |Kingdom of |Free )/,'');const {R,def}=breakaway(id,grp,'Republic of '+(M.prov.n[seat]===nm?M.units[M.prov.u[seat]]:M.prov.n[seat]),'civil');tally('civilWar');
@@ -1816,9 +1888,10 @@ function termProvs(a,b,terms){if(terms.provs)return terms.provs.filter(p=>owner[
 // the most attractive set of occupied provinces for a, cheapest for b first, connected to a's land where possible, within a cost budget
 function pickProvinces(a,b,budget){const occ=occupiedBy(a,b);if(!occ.length)return [];const s=warStats();const B=nations[b];
   const costOf=p=>G.pop[p]*(p===B.cap?1.6:1)*(G.coreOf[p]===b?1.15:.8)*(G.coreOf[p]===a||G.orig&&G.orig[p]===a?.75:1)/Math.max(1e-9,s.pop[b])*110;
+  const w0=warOf(a,b),goalP=new Set(w0&&w0.goal&&w0.goal.by===a&&w0.goal.provs||[]);
   const mine=new Set(G.provsOf[a]||[]);const chosen=[],got=new Set();let spent=0;const left=new Set(occ);
   for(let k=0;k<occ.length&&left.size;k++){let best=-1,bv=-1e9;
-    for(const p of left){let adj=0;for(const q of M.nb[p])if((owner[q]===a&&mine.has(q))||got.has(q))adj++;const v=provValue(a,p)*(adj?1+.25*adj:.55)/(costOf(p)+1);if(v>bv){bv=v;best=p}}
+    for(const p of left){let adj=0;for(const q of M.nb[p])if((owner[q]===a&&mine.has(q))||got.has(q))adj++;const v=provValue(a,p)*(adj?1+.25*adj:.55)*(goalP.has(p)?1.8:1)/(costOf(p)+1);if(v>bv){bv=v;best=p}}
     const c=costOf(best);left.delete(best);if(spent+c>budget)continue;spent+=c;chosen.push(best);got.add(best)}
   return chosen}
 
@@ -1886,7 +1959,7 @@ function warAssess(me,e){const n=nations[me],w=warOf(me,e);const iq=aiIQ(me),P=p
   const mpMax=Math.max(1,natPopCached(me)*1000*.05);if(n.mp<mpMax*.08)pressure+=12;
   if(n.cap>=0&&G.ctrl[n.cap]!==me)pressure+=14;
   const lost=1-armyPower(me)/Math.max(1,n.powPk||0);if(lost>.3)pressure+=30*clamp((lost-.3)/.6,0,1); // its army has been destroyed
-  pressure+=(P.caution-.5)*10;
+  pressure+=(P.caution-.5)*10+planPressure(me,e);
   // early resolve: nations do not give in during the first months unless they are being crushed
   const resolve=12*Math.max(0,1-days/120);
   return {sc,proj,pressure,will:pressure-proj-resolve,ratio,tr}}
@@ -2148,12 +2221,10 @@ function aiMonth(n){
   if(n.gold>220&&rnd()<(n.gold>2000?.6:.25)){const border=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&[...M.nb[p]].some(q=>G.ctrl[q]>=0&&G.ctrl[q]!==id&&!friendly(id,G.ctrl[q])));if(border.length){const p=border[(rnd()*border.length)|0];if(G.fort[p]<2)build(id,p,'fort')}}
   // settle
   if(n.gold>30&&n.settle.length<2+((G.provsOf[id]||[]).length/25|0)){const c=new Set();for(const p of (G.provsOf[id]||[]))for(const q of M.nb[p])if(owner[q]<0&&landP(q))c.add(q);const arr=[...c];for(let i=0;i<2&&arr.length;i++){const q=arr.splice((rnd()*arr.length)|0,1)[0];settle(id,q)}}
-  // diplomacy
+  // strategy, then diplomacy
+  n.focus=-1;aiStrategy(n);
   if(war)aiPeaceTalks(n);
   if(G.day<365)return;
-  if(!war&&n.exh<.3&&(n.overlord<0||n.subType==='tributary')&&!isFedFollower(id)){const nb=neighbours(id).filter(x=>!sameBloc(x,id)&&!allied(x,id)&&!truceOn(x,id));
-    for(const tg of nb){const r=sidePower(id)/(perceivedSide(id,tg)+1+(aiIQ(id)>=2?guarOf(tg).reduce((s,g)=>s+armyPower(g)*.6,0):0));
-      if(r>1.8&&rnd()<.035*n.agg*(nations[tg].vac>0?2:1)){if(vGate(id,'war',tg)){declareWar(id,tg);break}}}}
   aiDependency(n);
   if(n.allies.size<2&&rnd()<.05){/*max3*/const nb=neighbours(id);for(const x of nb)for(const y of neighbours(x)){if(y===id||allied(id,y)||atWar(id,y))continue;if(nb.includes(y))continue;if(allyValue(id,y)>=5&&rnd()<.4){if(!vGate(id,'ally',y))continue;if(y===player){if(!G.pending&&rnd()<.5){allianceOfferModal(id);break}continue}if(!vGate(y,'ally',id)||!allyAccepts(y,id))continue;formAlliance(id,y);break}}}
   if(n.overlord<0)for(const s of subjectsOf(id)){if(s.subType!=='vassal'||s.loyM<=360)continue;
@@ -2163,8 +2234,10 @@ function aiMonth(n){
 // AI peace diplomacy: once a month a nation weighs, for each enemy it is fighting, whether to end that part of the war.
 // It uses the same judgement (warAssess) and the same terms (bestTerms/makePeace) that apply to the player's own proposals.
 function isFollower(id){const n=nations[id];if(n.overlord>=0&&(n.subType==='vassal'||n.subType==='protectorate'))return true;return isFedFollower(id)}
-function aiPeaceTalks(n){const id=n.id;if(isFollower(id)||G.day-(n.ptAt||-99)<25)return;
-  for(const e of [...G.enemies[id]]){if(!nations[e].alive||!atWar(id,e)||isFollower(e))continue;const me=warAssess(id,e);
+// a follower leaves peace-making to its overlord or federation leader only in wars that leader is fighting too
+function followerIn(id,e){if(!isFollower(id))return false;const n=nations[id];const lord=n.overlord>=0&&(n.subType==='vassal'||n.subType==='protectorate')?n.overlord:(fedOf(id)||{}).lead;return lord>=0&&lord!=null&&atWar(lord,e)}
+function aiPeaceTalks(n){const id=n.id;if(G.day-(n.ptAt||-99)<25)return;
+  for(const e of [...G.enemies[id]]){if(!nations[e].alive||!atWar(id,e)||followerIn(id,e)||followerIn(e,id))continue;const me=warAssess(id,e);
     if(me.will<-3){ // ahead: try to turn the advantage into terms
       const t=restrainTerms(id,e,bestTerms(id,e));if(!t||termsEmpty(t))continue;const gain=peaceCost(id,e,t);
       if(gain>=-me.will*.55||me.pressure>12+gain*.5){n.ptAt=G.day;if(e===player)offerToPlayer(id,'demand',t);else makePeace(id,e,t);return}
@@ -2992,15 +3065,24 @@ function aiWar(n,free){const id=n.id,en=G.enemies[id];const ready=d=>!d.battle&&
   // 4. coordinated attacks from several provinces at once (flanking)
   const pw=arr=>arr.reduce((s,d)=>s+(d.st.sa+d.st.ha)*d.str*(.4+.6*d.org/Math.max(1,d.st.org)),0);
   const src=new Map();for(const p of front.keys()){const here=divsAt(p).filter(d=>d.nat===id&&ready(d)&&d.org>d.st.org*.55&&d.str>.45);if(here.length)src.set(p,here)}
+  const objSet=new Set(n.plan&&n.plan.stage==='war'?n.plan.obj:[]);for(const w of G.wars)if(w.goal&&w.goal.by===id&&w.goal.provs&&(w.att.has(id)||w.def.has(id)))for(const p of w.goal.provs)objSet.add(p);
   const tgs=new Set();for(const [p,f] of front)if(src.has(p))for(const q of f.tg)tgs.add(q);const cand=[];
   for(const q of tgs){const ed=divsAt(q).filter(e=>atWar(id,e.nat));const ep=ed.reduce((s,e)=>s+e.st.def*e.str*(1+e.ent*.3+G.fort[q]*.2),0)*(1-TERR[M.terr[q]].atk)*(riverAny(q)?1.15:1);
     const ps=[...src.keys()].filter(p=>M.nb[p].has(q));let mp=0;for(const p of ps)mp+=pw(src.get(p));const flank=1+.25*(ps.length-1);const ratio=ep?mp*3.2*flank/ep:9;
-    const c=G.ctrl[q];const val=ratio*(nations[c]&&q===nations[c].cap?1.7:1)*(G.pop[q]>200?1.2:1)*(owner[q]===id?1.4:1)*(G.fort[q]?.85:1);cand.push({q,ps,ratio,val})}
+    const c=G.ctrl[q];const val=ratio*(nations[c]&&q===nations[c].cap?1.7:1)*(G.pop[q]>200?1.2:1)*(owner[q]===id?1.4:1)*(G.fort[q]?.85:1)*(objSet.has(q)?1.6:1)*(1+provValue(id,q)/40);cand.push({q,ps,ratio,val})}
   cand.sort((a,b)=>b.val-a.val);const used=new Set();
   for(const c of cand){if(c.ratio<(c.ps.length>1?1.15:1.3))continue;const ps=c.ps.filter(p=>!used.has(p));if(!ps.length)continue;
     for(const p of ps){used.add(p);const here=src.get(p),f=front.get(p);let go=here;
       if(f.tg.length>1&&f.threat>2){if(here.length===1&&here[0].st.n>=10){const nd=splitArmy(here[0],halfOf(here[0]));go=nd?[nd]:[]}else if(here.length>1)go=here.slice(1);else go=[]}
       for(const d of go){d.path=[c.q];d.prog=0}}}
+  // 4c. counteroffensive: enemy armies deep in our land, short of supply or cut off from their own side, are surrounded by converging forces
+  if(aiIQ(id)>=2){const done=new Set();for(const e of G.divs){if(e.dead||e.sea||e.battle||!atWar(id,e.nat)||done.has(e.prov))continue;const q=e.prov;if(owner[q]!==id&&G.ctrl[q]!==id)continue;done.add(q);if(aiSeenDef(id,q)<0)continue;
+      const ep=divsAt(q).filter(x=>atWar(id,x.nat)).reduce((s,x)=>s+divPower(x),0);if(!ep)continue;const cut=e.sup<.5||![...M.nb[q]].some(r=>landP(r)&&G.ctrl[r]>=0&&friendly(e.nat,G.ctrl[r]));if(!cut&&aiIQ(id)<4)continue;
+      const need=ep*(cut?1.3:1.8);const near=[];const seen=new Set([q]);let lvl=[q];for(let k=0;k<3;k++){const nx=[];for(const p of lvl)for(const r of M.nb[p]){if(seen.has(r)||!landP(r))continue;seen.add(r);nx.push(r);for(const d of divsAt(r))if(d.nat===id&&ready(d)&&d.str>.5&&d.org>d.st.org*.5)near.push(d)}lvl=nx}
+      near.sort((a,b)=>divPower(b)-divPower(a));let got=0;const go=[];for(const d of near){if(got>=need)break;const f=front.get(d.prov);if(f&&f.threat>4&&!f.tg.includes(q))continue;go.push(d);got+=divPower(d)}
+      if(got<need)continue;for(const d of go){const pa=findPath(id,d.prov,q);if(pa){d.path=pa;d.prog=0}}tally('counterattack')}}
+  // 4d. orders are re-examined: a long march into a province that has since become far too strong is called off
+  if(aiIQ(id)>=3&&(G.day+id)%8<4)for(const d of divsOfNat(id)){if(d.dead||d.battle||d.sea||d.path.length<2)continue;const t=d.path[d.path.length-1];const c=G.ctrl[t];if(c<0||!atWar(id,c))continue;const ds=aiSeenDef(id,t);if(ds>divPower(d)*2.4){d.path=[];tally('orderCancel')}}
   // 4b. cavalry raiders: split out of rear stacks, then hit weakly held provinces behind the lines
   {const rd=aiSplitRaiders(id,free.filter(d=>ready(d)),front);aiRaid(id,free.filter(d=>ready(d)&&cavShare(d)>=.8&&d.str>.5&&d.org>d.st.org*.45).concat(rd.filter(d=>ready(d))))}
   // 5. send reserves to the most threatened fronts and to planned attacks
@@ -3052,12 +3134,12 @@ function aiAmph(n){const id=n.id;if(!M.Z||!G.enemies[id].size||((G.day/30|0)+id)
       for(const t of tg.slice(0,6)){const cm=com.get(t.p)||0;if(t.ds>(pw+cm)*.7)continue;if(iq>=3?(cm&&cm>=t.ds*.9):hit.some(h=>h===t.p||[...M.nb[h]].includes(t.p)))continue;if(iq>=3&&hit.some(h=>h!==t.p&&[...M.nb[h]].includes(t.p)))continue;const hp=hopPlan(a,t.p);const short=hp&&!hopWhy(a,hp.at,t.p,hp.zones);if(!short&&!byShip)continue;const pl=short?hp:embarkPlan(a,M.pz[t.p]);if(!pl)continue;
         if(pl.zones.some(z=>hostileWar(z,id)&&!ownWar(z,id)))continue;if(seaLandOrder(a,t.p)){hit.push(t.p);com.set(t.p,cm+pw);done++;if(!short)ships--;break}}}}}
 function riverAny(q){return M.rivPairs?[...M.nb[q]].some(r=>riverBetween(r,q)):false}
-function aiPeace(n,free){const id=n.id;if(rnd()<.5)return;
+function aiPeace(n,free){const id=n.id;const prep=n.plan&&n.plan.stage==='prepare'&&n.focus>=0;if(!prep&&rnd()<.5)return;
   // garrison the border that faces the most dangerous neighbour
   const nbs=new Map();for(const p of (G.provsOf[id]||[]))for(const q of M.nb[p]){const c=G.ctrl[q];if(c>=0&&c!==id&&!friendly(id,c)){const arr=nbs.get(c)||[];arr.push(p);nbs.set(c,arr)}}if(!nbs.size)return;
-  let worst=-1,wv=-1;for(const c of nbs.keys()){const v=seenArmyPower(id,c)*(rel(id,c)<-20?1.6:rel(id,c)<0?1.2:.8);if(v>wv){wv=v;worst=c}}const border=nbs.get(worst);
-  const atCap=free.filter(d=>d.prov===n.cap);const mv=atCap.length>1?atCap.slice(1):free.filter(d=>!border.includes(d.prov)&&rnd()<.2);
-  for(const d of mv.slice(0,3)){const tg=border[(rnd()*border.length)|0];const pa=findPath(id,d.prov,tg);if(pa){d.path=pa;d.prog=0}}}
+  let worst=-1,wv=-1;for(const c of nbs.keys()){const v=seenArmyPower(id,c)*(rel(id,c)<-20?1.6:rel(id,c)<0?1.2:.8);if(v>wv){wv=v;worst=c}}if(n.focus>=0&&nbs.has(n.focus))worst=n.focus;const border=nbs.get(worst);
+  const atCap=free.filter(d=>d.prov===n.cap);const mv=prep?free.filter(d=>!border.includes(d.prov)&&!(d.prov===n.cap&&atCap.length<2)):atCap.length>1?atCap.slice(1):free.filter(d=>!border.includes(d.prov)&&rnd()<.2);
+  for(const d of mv.slice(0,prep?8:3)){const tg=border[(rnd()*border.length)|0];const pa=findPath(id,d.prov,tg);if(pa){d.path=pa;d.prog=0}}}
 
 /* ================= RANDOM EVENTS ================= */
 function evm(n,k){let v=0;if(n.ev)for(const e of n.ev)if(e.k===k&&e.until>G.day)v+=e.v;return v}

@@ -169,7 +169,7 @@ export async function run(opts) {
   if (opts.start === 'random') E(`scenarioRandom(Math.max(12,Math.round(M.P/40)))`); else E(`scenarioToday()`);
   E(`rebuildOwnership(); player=0; initGame();`);
   flush();
-  E(`{const o=addNation("Observer",-1);initNation(o);o.alive=false;G.enemies[o.id]=new Set();player=o.id;running=false;indexDivs()}`);
+  E(`{const o=addNation("Observer",-1);initNation(o);o.alive=false;G.enemies[o.id]=new Set();player=o.id;running=false;indexDivs();G.planLog=[]}`);
   const S = E(METRIC_FNS);
   const timeDay = [], timeMonth = [];
   // wrap monthTick to time it
@@ -205,6 +205,7 @@ export async function run(opts) {
     births: { count: births.length, avgInit: +avg(births.map(b => b.init)).toFixed(1), maxInit: Math.max(0, ...births.map(b => b.init)), survived: births.filter(b => b.dead === null).length, grewTo20: births.filter(b => b.max >= 20).length },
     navy: E('JSON.stringify({landings:G.landN||0,stat:G.navStat||{},transports:G.fleets.filter(f=>!f.dead).reduce((s,f)=>s+(f.ships.tr||0),0)})'),
     tally: E('JSON.stringify(G.tally||{})'),
+    plans: E('JSON.stringify((G.planLog||[]).slice(0,400).map(x=>[x[0],nations[x[1]].name,x[2],x[3]]))'),
     final: S.yearly[S.yearly.length - 1] || null,
     yearly: S.yearly,
   };
