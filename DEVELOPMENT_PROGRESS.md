@@ -202,3 +202,41 @@ A sample of 30 panning redraws at 1440 × 920 and 3.3× fit with a synchronous c
 - **Search.** Top bar, or press `/`.
 - **Saves.** `SAVE_VER` 3. Plain-text logs in older saves are linked once on load where the name is unambiguous.
 - Checked with `tools/verify.mjs` (53 passes), a 20-year Europe seed 2 comparison with identical outcomes, and Chromium at 1280×800 and 375×812. Not checked on a physical phone.
+
+## Performance overhaul (in progress)
+
+Reference builds: main `0c3395e`, development `de269aa`. Test laptop: i5-1135G7, Iris Xe, 8 GB, 1920×1080 at 125%. All browser figures are single 10 s runs in real Chrome with a throwaway profile, seed 1, 2 years in, fog on.
+
+**Cause.** Every change on the map, and every pan or zoom frame, re-traced the whole map and cost 110–285 ms in Chrome's shared GPU process. `de269aa` also made month turns 3–5 times dearer than main, run as one block (up to about 0.4 s on World).
+
+| World, real Chrome | `de269aa` | Now |
+|---|---:|---:|
+| 1×: fps / p99 frame | 45 / 183 ms | 58.7 / 22.6 ms |
+| 1×: GPU process, share of one core | 84% | 16% |
+| 8×: fps / p95 frame / days per second | 4.8 / 350 ms / 8.3 | 56.7 / 16.9 ms / 24.6 |
+| 8× while dragging: fps / p95 frame / input p95 | 5 / 383 ms / 380 ms | 42.8 / 33.7 ms / 24.8 ms |
+| Dragging, paused: fps / p95 frame | not measured | 59.7 / 17 ms |
+| Zooming, paused: fps / p95 frame | not measured | 59.1 / 17 ms |
+
+Main was measured on Europe only: 8.2 fps at 8×, 6.6 fps dragging.
+
+**Changes, none intended to alter game results**
+- `mapraster.js` paints 512 px map tiles in a worker and repaints only tiles whose provinces changed (`489bd32`).
+- Labels, badges and counters are stamped from a sprite sheet. Labels sit on a layer that slides with the map and is rebuilt only when `labelSig()` changes.
+- Fog vision, land bids, subject lists and similar lookups do less work for the same answer (`7729735`, `44682ef`). Headless World month median: main 86 ms, `de269aa` 211 ms, now 106 ms.
+- A turn can pause between frames (`b8c5ec6`). Clicks, keys, orders and saves finish a pending turn first.
+- Units are redrawn only when something visible moves a pixel (`10182ad`).
+
+**Visible trade-offs.** Map and nation names are briefly stretched during a zoom and sharpen when it settles. New building badges can appear up to 0.25 s late.
+
+**Evidence**
+- `tools/trace.mjs` compares full daily state, random-number count and logged decisions with `de269aa`. All 16 maps, fog on and off, seed 2, 3 years: identical over 35,072 days and 750,310 decisions (run on `44682ef`, before resumable turns).
+- The current build, pausing at every possible point, is identical on Europe and World for 2 years (235,093 decisions).
+- `tools/verify.mjs`: 59 checks pass, including brute-force checks of the fast lookups and interrupted turns.
+
+**Remaining work**
+- Trace: 16 maps on the final build, the five intelligence levels, more seeds, long campaigns.
+- Profile: main on World, mature campaigns, CPU throttling, every map mode, long-run memory. Memory is not yet shown to be at or below main.
+- Occasional 110–180 ms frames remain at 8× on World; their cause is not found.
+- Month turns still cost more than on main in total. `uiTick`/`layoutGame` and panel blur are unoptimised.
+- Screenshot comparison after the label layer; loading saves made by main and `de269aa`; phone size; painting without a worker.

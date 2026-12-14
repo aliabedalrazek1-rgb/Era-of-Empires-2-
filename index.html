@@ -513,7 +513,7 @@ function viewRect(){ // visible area not covered by side panels
 }
 function computeFit(){const r=viewRect();fitS=Math.min(r.w/M.W,r.h/M.H)*.96}
 function home(instant){const r=viewRect();tgt.s=fitS;tgt.x=r.x+(r.w-M.W*fitS)/2;tgt.y=r.y+(r.h-M.H*fitS)/2;if(instant)Object.assign(cam,tgt);dirty=true}
-function zoomAt(f,sx,sy){const ns=clamp(tgt.s*f,fitS*.7,fitS*25);const wx=(sx-tgt.x)/tgt.s,wy=(sy-tgt.y)/tgt.s;tgt.s=ns;tgt.x=sx-wx*ns;tgt.y=sy-wy*ns;clampTgt();dirty=true}
+function zoomAt(f,sx,sy){const ns=clamp(tgt.s*f,fitS*.7,fitS*25);const wx=(sx-tgt.x)/tgt.s,wy=(sy-tgt.y)/tgt.s;tgt.s=ns;tgt.x=sx-wx*ns;tgt.y=sy-wy*ns;clampTgt();camDirty=true}
 function clampTgt(){const mw=M.W*tgt.s,mh=M.H*tgt.s,pad=120;tgt.x=clamp(tgt.x,-mw+pad,VW-pad);tgt.y=clamp(tgt.y,-mh+pad,VH-pad)}
 function focusBox(x0,y0,x1,y1,maxS){const r=viewRect();const s=clamp(Math.min(r.w/(x1-x0||1),r.h/(y1-y0||1))*.7,fitS,maxS||fitS*20);tgt.s=s;tgt.x=r.x+r.w/2-(x0+x1)/2*s;tgt.y=r.y+r.h/2-(y0+y1)/2*s;dirty=true}
 function focusNation(id){let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(let p=0;p<M.P;p++)if(owner[p]===id){x0=Math.min(x0,M.bb[4*p]);y0=Math.min(y0,M.bb[4*p+1]);x1=Math.max(x1,M.bb[4*p+2]);y1=Math.max(y1,M.bb[4*p+3])}if(x0<1e9)focusBox(x0,y0,x1,y1,fitS*14)}
@@ -529,29 +529,33 @@ function frame(){
   const live=()=>G&&screen==='game'&&running&&!G.over&&$('modal').hidden;
   if(live()||turn){
     if(live())acc=Math.min(8,acc+dt*SPEEDS[speedI]);
-    // a few milliseconds per frame are enough; when days pile up (slow device, top speed) the simulation gets more of each frame
-    let k=0;const end=now+(acc>3?12:7);
+    // a few milliseconds per frame are enough, fewer while the picture itself takes long; when days pile up (slow device, top speed) the simulation gets more of each frame
+    let k=0;const end=now+(acc>3?12:clamp(14-drawMs,4,7));
     while(turn||acc>=1&&live()){if(!stepTurn(end))break;acc=Math.max(0,acc-1);k++;if(k>=8||dirtyOwn||performance.now()>=end)break}
     if(k){uiTick();udirty=true}else if(!udirty&&moveSig()!==ovSig)udirty=true}
   if(dirtyOwn&&!turn){rebuildOwnership();dirty=true}
   else if(occupationDirty){occupationDirty=false;if(mode==='political'||mode==='subjects')dirty=true}
-  if(screen==='menu'&&settings.motion){menuDrift+=.0006;tgt.x=cam.x+Math.sin(menuDrift)*.15;dirty=true}
+  if(screen==='menu'&&settings.motion){menuDrift+=.0006;tgt.x=cam.x+Math.sin(menuDrift)*.15;camDirty=true}
   const k=settings.motion?.22:1;let moving=false;
   for(const f of ['s','x','y']){const d=tgt[f]-cam[f];if(Math.abs(d)>(f==='s'?1e-4*cam.s:.05)){cam[f]+=d*k;moving=true}else cam[f]=tgt[f]}
-  cam.moving=moving;if(moving)dirty=true;
+  cam.moving=moving;if(moving)camDirty=true;
   if(miniDirty)drawMini();
   if(spot)udirty=true;
-  if(dirty){dirty=mapDirty=udirty=false;draw();drawMiniView()}else{if(mapDirty){mapDirty=false;drawMap()}if(udirty){udirty=false;drawOverlay()}}
+  if(labWait&&now>=labWait){labWait=0;labCheck=mapDirty=true}
+  // moving the camera shows the same world from elsewhere: only a real change has to look at the world again
+  const t0=performance.now();
+  if(dirty){dirty=camDirty=mapDirty=udirty=false;draw();drawMiniView()}else if(camDirty){camDirty=mapDirty=udirty=false;drawMap();drawOverlay();drawMiniView();tileWork=true}else{if(mapDirty){mapDirty=false;drawMap()}if(udirty){udirty=false;drawOverlay()}}
+  drawMs+=(performance.now()-t0-drawMs)*.2;
   pumpTiles();
   if(G&&screen==='game'&&now-topT>150){topT=now;updateTop();if(cardId>=0)renderCard()} // keeps gold and other figures current, even while paused
 }
-let topT=0;
+let topT=0,drawMs=0;
 /* ---- map tiles ----
    mapraster.js paints the map in square tiles, normally in a background worker. A tile stays valid until something inside it
    changes, so panning only paints what comes into view and a captured province only repaints the tiles around it.
    While zooming, or until a tile arrives, the best picture already available is stretched to fit. */
 const TILE=512,TILE_CAP=56,tiles=new Map(),jobs=new Map();
-let raster=null,rasterMap=null,jobNo=0,scene=null,sceneN=0,fogSent=-1,fogPrev=null,overview=null,ovStale=true,ovJob=0,mapDirty=false,shown=null,tileWork=true,tileIdle=0;
+let raster=null,rasterMap=null,jobNo=0,scene=null,sceneN=0,fogSent=-1,fogPrev=null,overview=null,ovStale=true,ovJob=0,mapDirty=false,camDirty=false,zoomS=0,zoomT=0,shown=null,tileWork=true,tileIdle=0;
 function startRaster(){
   const local=()=>{const R=MapRaster.create((w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c}),q=[];
     const run=()=>{const m=q.shift();if(!m)return;let cv=null;try{cv=R.handle(m).cv}catch(e){console.warn(e)}rasterDone({id:m.id,bmp:cv});if(q.length)setTimeout(run,0)};
@@ -623,6 +627,8 @@ function pumpTiles(){
   if(!raster||!scene||rasterMap!==M)return;let n=0;for(const j of jobs.values())if(j.tile)n++;
   if(!overview&&!ovJob||ovStale&&!ovJob&&!n&&!cam.moving){const s=Math.min(1100/M.W,900/M.H);ovStale=false;ovJob=paintJob({kind:'map',x:0,y:0,w:Math.round(M.W*s),h:Math.round(M.H*s),s,dpr:1,z:1},b=>{ovJob=0;if(!b)return;overview?.close?.();overview=b;mapDirty=true})}
   if(n>=2||!tileWork)return;
+  // in the middle of a zoom the stretched picture is shown; painting starts when the final size is nearly reached
+  if(tgt.s!==zoomS){zoomS=tgt.s;zoomT=performance.now()}if(overview&&(Math.abs(cam.s/tgt.s-1)>.1||performance.now()-zoomT<70))return;
   const key=scaleKey(tgt.s),cx=(VW*dpr/2-tgt.x*dpr)/TILE-.5,cy=(VH*dpr/2-tgt.y*dpr)/TILE-.5,want=[],kinds=fogOn()&&fogSent>=0?['map','fog']:['map'];
   eachTile(tgt,(ix,iy)=>{for(const kind of kinds){const t=tiles.get(tileKey(kind,key,ix,iy));if(t&&(t.job||!t.stale))continue;want.push([(t?1000:0)+(kind==='fog'?.4:0)+Math.hypot(ix-cx,iy-cy),kind,ix,iy])}});
   if(!want.length){tileWork=n>0;return}
@@ -632,10 +638,10 @@ function pumpTiles(){
 }
 function trimTiles(){if(tiles.size<=TILE_CAP)return;const l=[...tiles].filter(([,t])=>!t.job&&t.last<tileIdle).sort((a,b)=>a[1].last-b[1].last);for(const [k,t] of l){if(tiles.size<=TILE_CAP)break;dropTile(t);tiles.delete(k)}}
 // Draws every available tile of one scale. Edges are rounded to whole pixels so neighbours always meet exactly. Returns true if none is missing.
-function blit(kind,s,key){
+function blit(kind,s,key,dry){
   const k=cam.s/s,same=key===scaleKey(cam.s),ox=same?Math.round(cam.x*dpr):cam.x*dpr,oy=same?Math.round(cam.y*dpr):cam.y*dpr;let full=true;ctx.imageSmoothingEnabled=!same;
   const u=TILE*k,x0=Math.floor(Math.max(0,-ox)/u),y0=Math.floor(Math.max(0,-oy)/u),W=M.W*cam.s*dpr,H=M.H*cam.s*dpr,x1=Math.floor(Math.min(W,cv.width-ox)/u),y1=Math.floor(Math.min(H,cv.height-oy)/u);
-  for(let iy=y0;iy<=y1;iy++)for(let ix=x0;ix<=x1;ix++){const t=tiles.get(tileKey(kind,key,ix,iy));if(!t||!t.bmp&&!t.empty){full=false;continue}t.last=tileIdle;if(t.empty)continue;
+  for(let iy=y0;iy<=y1;iy++)for(let ix=x0;ix<=x1;ix++){const t=tiles.get(tileKey(kind,key,ix,iy));if(!t||!t.bmp&&!t.empty){if(dry)return false;full=false;continue}if(dry)continue;t.last=tileIdle;if(t.empty)continue;
     const a=Math.round(ox+ix*u),b=Math.round(oy+iy*u);ctx.drawImage(t.bmp,a,b,Math.round(ox+(ix+1)*u)-a,Math.round(oy+(iy+1)*u)-b)}
   return full;
 }
@@ -646,21 +652,22 @@ function drawMap(){
   const want=scaleKey(tgt.s),old=shown&&shown.key!==want&&shown.key.endsWith(dpr+':'+fitS)?shown:null;let ready=false;
   const ox=cam.x*dpr,oy=cam.y*dpr;
   {let miss=false;eachTile(cam.s===tgt.s?cam:{s:tgt.s,x:cam.x*tgt.s/cam.s,y:cam.y*tgt.s/cam.s},(ix,iy)=>{const t=tiles.get(tileKey('map',want,ix,iy));if(!t||!t.bmp)miss=true});
-    if(miss&&overview){ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(overview,ox,oy,M.W*cam.s*dpr,M.H*cam.s*dpr)}
+    ctx.imageSmoothingQuality=cam.s===tgt.s?'high':'low';
+    if(miss&&overview&&!(old&&blit('map',old.s,old.key,true))){ctx.imageSmoothingEnabled=true;ctx.drawImage(overview,ox,oy,M.W*cam.s*dpr,M.H*cam.s*dpr)}
     if(miss&&old)blit('map',old.s,old.key)}
   ready=blit('map',tgt.s,want);
   const s=cam.s;if(selProv>=0){ctx.setTransform(s*dpr,0,0,s*dpr,cam.x*dpr,cam.y*dpr);ctx.lineJoin=ctx.lineCap='round';ctx.strokeStyle='#fff3d6';ctx.lineWidth=2/s;ctx.stroke(provPath(selProv))}
   ctx.imageSmoothingEnabled=true;
-  drawLabels();
+  placeLabels();
   ctx.setTransform(1,0,0,1,0,0);
   if(fogOn()){const f=hasTiles('fog',want);if(old&&!f)blit('fog',old.s,old.key);else if(f)ready=blit('fog',tgt.s,want)&&ready}
   ctx.imageSmoothingEnabled=true;
   if(ready)shown={s:tgt.s,key:want};
   trimTiles();
 }
-function draw(){syncScene();drawMap();drawOverlay();tileWork=true}
+function draw(){syncScene();labCheck=true;drawMap();drawOverlay();tileWork=true}
 let udirty=false;
-function drawOverlay(){if(ovc.width!==cv.width||ovc.height!==cv.height){ovc.width=cv.width;ovc.height=cv.height}ctx=octx;try{octx.setTransform(1,0,0,1,0,0);octx.globalAlpha=1;octx.globalCompositeOperation='source-over';octx.clearRect(0,0,ovc.width,ovc.height);drawOverlay0();ovSig=moveSig()}finally{ctx=mctx}}
+function drawOverlay(){if(ovc.width!==cv.width||ovc.height!==cv.height){ovc.width=cv.width;ovc.height=cv.height}ctx=octx;try{octx.setTransform(1,0,0,1,0,0);octx.globalAlpha=1;octx.globalCompositeOperation='source-over';octx.clearRect(0,0,ovc.width,ovc.height);drawOverlay0();ovSig=camDirty||cam.moving||drag?.moved?null:moveSig()}finally{ctx=mctx}}
 function drawOverlay0(){const s=cam.s;
   if(hoverProv>=0){ctx.setTransform(s*dpr,0,0,s*dpr,cam.x*dpr,cam.y*dpr);ctx.fillStyle='rgba(255,250,235,.2)';ctx.fill(provPath(hoverProv),'evenodd');if(hoverProv!==selProv){ctx.strokeStyle='rgba(255,244,215,.8)';ctx.lineWidth=1.3/s;ctx.stroke(provPath(hoverProv))}}
   if(mode==='trade')drawTrade();
@@ -678,13 +685,40 @@ function sprite(key,x0,y0,x1,y1,paint){
   q={x:shX,y:shY,w,h,ax,ay};shX+=w;shH=Math.max(shH,h);sprites.set(key,q);
   const o=ctx;ctx=shctx;ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.beginPath();ctx.rect(q.x,q.y,w,h);ctx.clip();ctx.setTransform(dpr,0,0,dpr,q.x+ax,q.y+ay);ctx.lineJoin=ctx.lineCap='round';ctx.textAlign='center';ctx.textBaseline='middle';if('letterSpacing' in ctx)ctx.letterSpacing='0px';
   try{paint()}finally{ctx.restore();ctx=o}return q}
-const stamp=(q,x,y)=>stamps.push(q,x,y);
+const stamp=(q,x,y,k=1)=>stamps.push(q,x,y,k);
 function flushStamps(){if(!stamps.length)return;const l=stamps;stamps=[];ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.imageSmoothingEnabled=false;
-  for(let i=0;i<l.length;i+=3){const q=l[i];ctx.drawImage(sheet,q.x,q.y,q.w,q.h,Math.round(l[i+1]*dpr)-q.ax,Math.round(l[i+2]*dpr)-q.ay,q.w,q.h)}
+  for(let i=0;i<l.length;i+=4){const q=l[i],k=l[i+3];
+    if(k!==1){ctx.imageSmoothingEnabled=true;ctx.drawImage(sheet,q.x,q.y,q.w,q.h,l[i+1]*dpr-q.ax*k,l[i+2]*dpr-q.ay*k,q.w*k,q.h*k);ctx.imageSmoothingEnabled=false;continue}
+    ctx.drawImage(sheet,q.x,q.y,q.w,q.h,Math.round(l[i+1]*dpr)-q.ax,Math.round(l[i+2]*dpr)-q.ay,q.w,q.h)}
   ctx.imageSmoothingEnabled=true;ctx.setTransform(dpr,0,0,dpr,0,0)}
 // width of a text in the current font, remembered
-function textW(font,t,ls=''){const k=font+ls+'|'+t;let w=widths.get(k);if(w===undefined){if(widths.size>6000)widths.clear();shctx||sheetReset();shctx.font=font;if('letterSpacing' in shctx)shctx.letterSpacing=ls||'0px';w=shctx.measureText(t).width;widths.set(k,w)}return w}
-if(document.fonts&&document.fonts.addEventListener)document.fonts.addEventListener('loadingdone',()=>{widths.clear();if(sheet)sheetReset();dirty=true});
+function textW(font,t,ls=''){const f=ls?font+ls:font;let m=widths.get(f);if(!m){if(widths.size>400)widths.clear();widths.set(f,m=new Map())}let w=m.get(t);if(w===undefined){shctx||sheetReset();shctx.font=font;if('letterSpacing' in shctx)shctx.letterSpacing=ls||'0px';w=shctx.measureText(t).width;m.set(t,w)}return w}
+if(document.fonts&&document.fonts.addEventListener)document.fonts.addEventListener('loadingdone',()=>{widths.clear();if(sheet)sheetReset();dirty=labOld=true});
+// Labels and badges change far less often than the map under them and only slide along when it is dragged, so they are kept in
+// a picture somewhat larger than the screen. labelSig() covers everything drawLabels() reads, within that picture, apart from the camera.
+const LABM=220,lab={cv:null,cx:null,x:0,y:0,s:0,dpr:0,w:0,h:0};let labOld=true,labCheck=true,labKey=['',0],labList=null,labT=0,labWait=0;
+function labelSig(){
+  let h=0;const add=v=>{h=Math.imul(h^v,16777619)+(h>>>13)|0};
+  if(G&&screen==='game'&&mode!=='physical'&&settings.buildings&&badgesOwn(lab.s/fitS)){const A=BICO.map(([k])=>G[k]).filter(Boolean),all=badgesAll(lab.s/fitS),b=M.bb,x0=(-LABM-lab.x)/lab.s,y0=(-LABM-lab.y)/lab.s,x1=(VW+LABM+1-lab.x)/lab.s,y1=(VH+LABM+1-lab.y)/lab.s;
+    for(let p=0;p<M.P;p++){const o=owner[p];if(o<0||o!==player&&!all||b[4*p+2]<x0||b[4*p]>x1||b[4*p+3]<y0||b[4*p+1]>y1)continue;let v=0;for(let i=0;i<A.length;i++)v=v*31+Math.min(10,A[i][p]|0)|0;if(v){add(p);add(v);add(o)}}}
+  let t=mode+'/'+screen+'/'+player+'/'+!!G+[settings.buildings,settings.allUnits,settings.provNames,settings.cities];
+  for(const n of nations)t+=n.alive?'|'+n.name+n.hex+n.cap+n.subType+n.overlord:'|';
+  if(G&&mode==='orgs')for(const o of G.orgs||[])t+='|'+o.name+o.lead+orgColour(o)+o.members;
+  return [t,h]}
+function placeLabels(){
+  const s=cam.s;if(s!==tgt.s)return drawLabels();
+  const cw=cv.width,ch=cv.height;
+  if(labCheck&&!labOld){labCheck=false;const [t,h]=labelSig();
+    // new building badges arrive many times a second in a fast game: they are added together, at most a quarter second late
+    if(nLabels!==labList||t!==labKey[0])labOld=true;else if(h!==labKey[1]){if(performance.now()-labT>=250)labOld=true;else labWait=labT+250}}
+  if(labOld||lab.s!==s||lab.dpr!==dpr||lab.w!==cw||lab.h!==ch||Math.abs(cam.x-lab.x)>LABM||Math.abs(cam.y-lab.y)>LABM){
+    const g=Math.ceil(LABM*dpr);if(!lab.cv){lab.cv=document.createElement('canvas');lab.cx=lab.cv.getContext('2d')}
+    if(lab.cv.width!==cw+2*g||lab.cv.height!==ch+2*g){lab.cv.width=cw+2*g;lab.cv.height=ch+2*g}
+    else{lab.cx.setTransform(1,0,0,1,0,0);lab.cx.clearRect(0,0,lab.cv.width,lab.cv.height)}
+    const o=ctx,x=cam.x,y=cam.y,w=VW,h=VH,m=g/dpr;ctx=lab.cx;cam.x+=m;cam.y+=m;VW+=2*m;VH+=2*m;
+    try{drawLabels()}finally{ctx=o;cam.x=x;cam.y=y;VW=w;VH=h}
+    Object.assign(lab,{x,y,s,dpr,w:cw,h:ch,g});labOld=labCheck=false;labList=nLabels;labKey=labelSig();labT=performance.now();labWait=0}
+  ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.imageSmoothingEnabled=false;ctx.drawImage(lab.cv,Math.round((cam.x-lab.x)*dpr)-lab.g,Math.round((cam.y-lab.y)*dpr)-lab.g);ctx.imageSmoothingEnabled=true}
 function drawLabels(){
   ctx.setTransform(dpr,0,0,dpr,0,0);const s=cam.s,z=s/fitS,boxes=[];
   const sx=x=>x*s+cam.x,sy=y=>y*s+cam.y;
@@ -699,10 +733,12 @@ function drawLabels(){
     for(const L of nLabels){let fs=L.fs*s*(L.n.subType==='vassal'&&L.n.overlord>=0?.8:1);const maxW=L.w*s*1.05;if(fs<9)continue;fs=Math.min(fs,46);
       const x=sx(L.x),y=sy(L.y);if(!onScreen(x,y))continue;
       const txt=L.n.name.toUpperCase(),NF=f=>f+'px "IM Fell English SC", Georgia, serif';
-      let w=textW(NF(fs),txt,fs*.12+'px');if(w>maxW&&maxW>0){fs*=maxW/w;if(fs<9)continue;w=textW(NF(fs),txt,fs*.12+'px')}
+      const still=cam.s===tgt.s,wide=f=>still?textW(NF(f),txt,f*.12+'px'):textW(NF(40),txt,'4.8px')*f/40; // sizes change every frame of a zoom: scale one measurement
+      let w=wide(fs);if(w>maxW&&maxW>0){fs*=maxW/w;if(fs<9)continue;w=wide(fs)}
       if(!free(x-w/2,y-fs*.55,x+w/2,y+fs*.55))continue;
-      const text=(x,y)=>{ctx.font=NF(fs);if('letterSpacing' in ctx)ctx.letterSpacing=(fs*.12)+'px';ctx.lineWidth=Math.max(2,fs*.14);ctx.strokeStyle='rgba(250,244,228,.55)';ctx.strokeText(txt,x,y);ctx.fillStyle='rgba(38,28,20,.88)';ctx.fillText(txt,x,y)};
-      if(cam.s!==tgt.s){flushStamps();text(x,y)}else stamp(sprite('N'+fs+txt,-w/2-fs*.3,-fs*.8,w/2+fs*.3,fs*.8,()=>text(0,0)),x,y)}
+      // drawing outlined text at a new size every frame is the dearest part of a zoom, so until it settles one of four sizes is shrunk to fit
+      const f=still?fs:fs<=13?13:fs<=20?20:fs<=30?30:46,k=fs/f,hw=w/k/2;
+      stamp(sprite('N'+f+txt,-hw-f*.3,-f*.8,hw+f*.3,f*.8,()=>{ctx.font=NF(f);if('letterSpacing' in ctx)ctx.letterSpacing=(f*.12)+'px';ctx.lineWidth=Math.max(2,f*.14);ctx.strokeStyle='rgba(250,244,228,.55)';ctx.strokeText(txt,0,0);ctx.fillStyle='rgba(38,28,20,.88)';ctx.fillText(txt,0,0)}),x,y,k)}
     if('letterSpacing' in ctx)ctx.letterSpacing='0px';
   }
   flushStamps();
@@ -791,7 +827,7 @@ function drawMini(){
 }
 function drawMiniView(){if(!miniBase||screen==='menu')return;const c=screen==='game'?minis.game:minis.setup,x=c.getContext('2d');x.setTransform(1,0,0,1,0,0);x.drawImage(miniBase,0,0,c.width,c.height);
   const [a,b]=toWorld(0,0),[e,f]=toWorld(VW,VH);x.setTransform(miniScale*dpr,0,0,miniScale*dpr,0,0);x.lineWidth=1.5/miniScale;x.strokeStyle='#ffd27a';x.strokeRect(a,b,e-a,f-b)}
-for(const c of Object.values(minis)){let dn=false;const go=e=>{const r=c.getBoundingClientRect();const wx=(e.clientX-r.left)/miniScale,wy=(e.clientY-r.top)/miniScale;const v=viewRect();tgt.x=v.x+v.w/2-wx*tgt.s;tgt.y=v.y+v.h/2-wy*tgt.s;clampTgt();dirty=true};
+for(const c of Object.values(minis)){let dn=false;const go=e=>{const r=c.getBoundingClientRect();const wx=(e.clientX-r.left)/miniScale,wy=(e.clientY-r.top)/miniScale;const v=viewRect();tgt.x=v.x+v.w/2-wx*tgt.s;tgt.y=v.y+v.h/2-wy*tgt.s;clampTgt();camDirty=true};
   c.addEventListener('pointerdown',e=>{dn=true;try{c.setPointerCapture(e.pointerId)}catch(_){}go(e)});c.addEventListener('pointermove',e=>{if(dn)go(e)});c.addEventListener('pointerup',()=>dn=false)}
 
 /* ================= input ================= */
@@ -809,10 +845,10 @@ cv.addEventListener('pointerdown',e=>{if(screen==='menu'||!M)return;try{cv.setPo
   cv.classList.add(drag.paint?'paint':'grabbing')});
 cv.addEventListener('pointermove',e=>{if(screen==='menu'||!M)return;
   if(ptrs.has(e.pointerId))ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
-  if(pinch&&ptrs.size===2){const [a,b]=[...ptrs.values()];const d=Math.hypot(a.x-b.x,a.y-b.y),cx=(a.x+b.x)/2,cy=(a.y+b.y)/2;zoomAt(d/pinch.d,cx,cy);tgt.x+=cx-pinch.cx;tgt.y+=cy-pinch.cy;Object.assign(cam,tgt);pinch={d,cx,cy};dirty=true;return}
+  if(pinch&&ptrs.size===2){const [a,b]=[...ptrs.values()];const d=Math.hypot(a.x-b.x,a.y-b.y),cx=(a.x+b.x)/2,cy=(a.y+b.y)/2;zoomAt(d/pinch.d,cx,cy);tgt.x+=cx-pinch.cx;tgt.y+=cy-pinch.cy;Object.assign(cam,tgt);pinch={d,cx,cy};camDirty=true;return}
   if(drag){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>5)drag.moved=true;
     if(drag.paint&&drag.btn===0){paintAt(e.clientX,e.clientY)}
-    else if(drag.moved){tgt.x+=dx;tgt.y+=dy;cam.x+=dx;cam.y+=dy;clampTgt();drag.x=e.clientX;drag.y=e.clientY;dirty=true}}
+    else if(drag.moved){tgt.x+=dx;tgt.y+=dy;cam.x+=dx;cam.y+=dy;clampTgt();drag.x=e.clientX;drag.y=e.clientY;camDirty=true}}
   hover(e)});
 const endPtr=e=>{ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null;if(!drag)return;
   if(peeking()||drag.btn===2&&!drag.paint){drag=null;cv.classList.remove('grabbing','paint');return}
@@ -834,7 +870,7 @@ function hover(e){if(e.pointerType==='touch'){return}const [wx,wy]=toWorld(e.cli
 function setCursor(){cv.classList.toggle('paint',isPainting());cv.classList.toggle('grab',!isPainting()&&screen!=='menu')}
 document.addEventListener('keydown',e=>{if(e.target.matches('input,select,textarea')||!M||screen==='menu')return;const step=80;
   if(e.key==='+'||e.key==='=')zoomAt(1.4,VW/2,VH/2);else if(e.key==='-')zoomAt(1/1.4,VW/2,VH/2);
-  else if(e.key==='ArrowLeft'){tgt.x+=step;dirty=true}else if(e.key==='ArrowRight'){tgt.x-=step;dirty=true}else if(e.key==='ArrowUp'){tgt.y+=step;dirty=true}else if(e.key==='ArrowDown'){tgt.y-=step;dirty=true}
+  else if(e.key==='ArrowLeft'){tgt.x+=step;camDirty=true}else if(e.key==='ArrowRight'){tgt.x-=step;camDirty=true}else if(e.key==='ArrowUp'){tgt.y+=step;camDirty=true}else if(e.key==='ArrowDown'){tgt.y-=step;camDirty=true}
   else if(e.key===' '&&G&&screen==='game'){running=!running;syncSpeed()}
   else if(e.key==='Escape'&&expandMode)setExpand(false);
   else if(e.key==='Escape'){orderMode=false;if(airOrder){airOrder=null;renderInfo();return}if(typeof selWings!=='undefined'&&selWings.size&&G){selWings.clear();dirty=true;renderInfo();return}if(typeof selFleets!=='undefined'&&selFleets.size&&G){selFleets.clear();dirty=true;renderInfo();return}if(selDivs.size&&G){selDivs.clear();dirty=true;renderInfo();return}if(pendingSub){pendingSub=null;setTool(tool);return}selProv=-1;selNation=-1;dirty=true;refreshUI()}else return;e.preventDefault()});

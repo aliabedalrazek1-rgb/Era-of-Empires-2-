@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json', '.jpg': 'image/jpeg', '.png': 'image/png' };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const MIN_FREE_MB = 350; // the run is aborted after a second below this, so a test can never push the machine into heavy paging
+const MIN_FREE_MB = 300; // the run is aborted after a second below this, so a test can never push the machine into heavy paging
 
 export function args(argv) {
   const a = { builds: [], map: 'europe', years: 2, seed: 1, fog: 1, scen: 'paused,speed1,speed4,speed8,pan,pan8,zoom8', secs: 12, out: null, throttle: 1, nation: 'France', head: 0, size: '1536,864' };
@@ -118,7 +118,7 @@ async function scenario(br, pg, probe, name, o) {
   const [core, mode = 'political'] = name.split(':'), m = /^([a-z]+)([\d.]*)$/.exec(core), act = m[1], sp = SPI[m[2]] || 0;
   await pg.E(`document.querySelector('[data-mode="${mode}"]')?document.querySelector('[data-mode="${mode}"]').click():(mode=${JSON.stringify(mode)},dirty=true);home(true)`);
   if (act !== 'paused' && act !== 'speed') await pg.E(`(()=>{const c=nations[player].cap,s=fitS*3.3;cam.s=tgt.s=s;cam.x=tgt.x=VW/2-M.prov.lx[c]*s;cam.y=tgt.y=VH/2-M.prov.ly[c]*s;dirty=true})()`);
-  await sleep(700);
+  await pg.c('HeapProfiler.collectGarbage'); await sleep(700);
   await pg.ev(`window.__auto=${sp > 0 ? 2 : 1};__eoe('running=${sp > 0};speedI=${sp || 4};syncSpeed()')`); await sleep(sp ? 800 : 200);
   const day0 = await pg.E('G.day'), p0 = await procs(br), t0 = Date.now(), heap = [];
   const gc = { minor: 0, major: 0, ms: 0, max: 0, alloc: 0 }; let last = null;
