@@ -162,3 +162,26 @@ The share counts the provinces in each country's largest connected region divide
 The long runs started once the strategic, territorial and ally-call changes were in place. Subsequent player interactions and fog refinements were checked separately with the final code. A five-year seed 1 replay matched all non-timing fields in the yearly console output. The long runs used full visibility and an inactive observer. The 15-year fog run used the final gameplay code.
 
 Both samples improved on connectivity, with fewer aborted preparations. The histories diverged, especially in seed 1, where there were markedly fewer wars and new states. Some of the border improvement could reflect less political upheaval. Narrowing a stalled offensive was observed once in seed 1 and never in seed 2. The scenario test verifies its effects, but these campaigns give little evidence for its impact on typical wars. Two seeds on one map cannot establish balance across all scenarios.
+
+## Voluntary agreements and political maps
+
+At d638580, nations could demand submission, impose subject terms at peace or request a protectorate. The request path lacked full vassalage. In Chromium, Belgium under French protection kept its ordinary colour and a subject summary misidentified the relationship. Control Mode omitted the corresponding action. Organisations recoloured members.
+
+The security review now compares keeping current terms with seeking allies, guarantees, tribute, protection or vassalage. Full voluntary vassalage includes relief in current defensive wars, subject to diplomatic constraints. The recipient can decline. A periodic review weighs deterrence, actual help, loyalty and affordability before a non-vassal leaves. Players and computer nations share the signing and intervention rules. Control Mode can edit all three relationships and both organisation types.
+
+The Organisations layer keeps national and subject fills. It stitches external arcs and clips each outline to its own territory. Ownership and membership changes invalidate boundaries. Occupation changes alone reuse them. In one Chromium Europe sample, ten occupation refreshes averaged 0.33 ms each versus 23.04 ms per full ownership rebuild. This measures individual operations, not sustained frame rate. A large annexation can still cause a slow frame.
+
+### Verification
+
+- Run `node tools/verify.mjs` for 52 scenarios including first-month fog checks on all 16 maps, decisions at five judgement levels, defensive intervention, tax transfers, peace, boundary changes and graph serialisation.
+- Run `node --expose-gc tools/sim.mjs --memory --map europe --years 20 --seed 4` or change the final options to `--years 12 --seed 7 --fog`. The pacts array tracks accepted voluntary requests including changes of terms. It excludes demands and peace settlements.
+
+| Europe run | Tribute | Protection | Vassalage | Previously independent among vassal requests | Mean ms/day | Treasury drift |
+|---|---:|---:|---:|---:|---:|---:|
+| 20 years | 6 | 5 | 5 | 2 | 7.23 | 0 |
+| 12 years with fog | 7 | 13 | 5 | 3 | 12.41 | 0 |
+
+All ten accepted vassal requests occurred during wars. Liechtenstein sought German help against Italy. With fog, Algeria sought Spanish help against Morocco. Some choices remain uncertain, particularly under fog where Azerbaijan chose Georgia despite having more raw army power. These are two histories, insufficient to estimate frequencies across maps. Runs overlapped with browser work and month-end simulation spikes remain.
+
+Chromium checks covered requesting vassalage and renegotiating, assigning a protectorate, inspecting map modes, changing membership and ownership, and restoring groups and subjects. A separate main-branch save loaded on day 65, ran to day 130 and reloaded.
+In a controlled invasion, AI Belgium requested vassalage from player-controlled France. Accepting the request entered France into the defensive war against Germany.

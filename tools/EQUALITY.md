@@ -10,13 +10,14 @@ The table records the paths found during review. It is an audit of shared mechan
 | Make peace / terms | Peace window (province picker, subject, gold), peace conference, surrender | `aiPeaceTalks`, `offerToPlayer` | `warAssess` → `peaceVerdict` → `makePeace`; terms from `bestTerms`/`pickProvinces` |
 | Separate peace | Independent belligerent | Independent belligerent | `makePeace` removes only the bound group (`boundGroup`, `endHostilities`) |
 | Alliance | Propose (180-day cooldown after refusal) | `aiAllyCheck`, plan stages; AIs propose to the player (`allianceOfferModal`) | `allyAccepts`, `formAlliance` (max 3 allies) |
-| Guarantee | Button | `aiDiplo` (`giveGuarantee`) | `giveGuarantee`/`dropGuarantee`; a player guarantor is asked to join the defence like an ally |
+| Guarantee | Give or request | `aiDiplo`, `considerSecurity` | `askGuarantee`, `giveGuarantee`/`dropGuarantee`; a player guarantor is asked to join the defence like an ally |
 | Military access | Ask / give up / answer requests | `aiAskAccess` | `accessWillAccept`, `grantAccess`, `endAccess` |
 | Gift gold | Button | `aiDiplo` gifts | `payGold` with ledger reason `gift` |
 | Gift or release land | Give-land window | `aiGive` | `giftWhy`/`giveBlock` (18-month cooldown per partner, no capital, not at war), `giveMove`, `releaseProvince` |
 | Ultimatum (gold or province) | Ultimatum window with adviser estimate | `aiCoerce` (against anyone, player included) | `ultimatumAllowed` → `sendUltimatum` → `ultimatumReply`/`ultBalance` → `ultAccepted`/`ultRefused`; same cooldowns, infamy and coercion |
 | Demand tribute / vassalage | Buttons | `aiDependency` | `subAskAllowed` (730 days), `demandSubject`, `subjectScore` |
-| Offer / ask for protection | Buttons | `aiDependency` | `offerProtection`, `seekProtection`, `becomeSubject` |
+| Offer protection | Nation panel | `aiDependency` | `offerProtection`, `becomeSubject` |
+| Offer tribute, request protection or full vassalage, renegotiate or switch | Nation panel and consent dialogue | `securityChoice` and `considerSecurity` | `pactBlock`, `seekProtection`, `acceptProtection`. Same reach, cooldown and defensive intervention rules. AI recipients use `patronWilling`. |
 | Leave an overlord | Declare independence / stop tribute | `subjectMonth` (low loyalty, odds) | Non-vassals use `leaveProtection`. Vassals fight via `declareWar(...,'force')` |
 | Switch overlord | Via protection requests | `subjectMonth` | `SWITCH_GAP` (10 years) for both |
 | Ask overlord for aid | Gold and troop requests for all three types | `aiAskOverlord` (invaded → troops, broke → gold) | `overlordAid` → player choice or `overlordGives` (loyalty, relations, treasury, honour, shared war); 180-day cooldown |

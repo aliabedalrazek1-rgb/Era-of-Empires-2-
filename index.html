@@ -110,6 +110,9 @@ input[type=range]{accent-color:var(--brass)}
 .mapctl{flex-wrap:nowrap;max-width:calc(100% - 24px)}
 .mapctl .panel{min-width:0}
 #modes{flex-wrap:nowrap;overflow-x:auto;max-width:100%;scrollbar-width:thin}
+#mapKey{font-size:13px;text-align:center;color:#eedcb8;line-height:1.35}
+#mapKey i{display:inline-block;width:28px;vertical-align:middle;border-top:4px solid #efa84a;margin:0 6px}
+#mapKey i:first-child{border-top-style:dashed}
 #modes button{flex:none;white-space:nowrap}
 #setup:not([hidden]) ~ .mapctl{left:384px}
 @media(max-width:760px){
@@ -258,7 +261,7 @@ kbd{font-family:var(--f-mono);font-size:.8rem;background:var(--panel2);border:1p
 </section>
 
 <div class="mapctl" id="mapctl" hidden>
-  <div class="panel"><div class="seg" id="modes"></div></div>
+  <div class="panel" style="flex-direction:column;align-items:stretch"><div id="mapKey" hidden></div><div class="seg" id="modes"></div></div>
   <div class="panel zoomcol"><button class="btn" id="zIn" type="button" title="Zoom in">+</button><button class="btn" id="zOut" type="button" title="Zoom out">−</button><button class="btn" id="zHome" type="button" title="Zoom to my nation">⌂</button></div>
 </div>
 
@@ -391,27 +394,125 @@ function scenarioEmpty(){resetScenario();dirtyOwn=true}
 function fixNations(){
   const cnt=new Int32Array(nations.length);for(let p=0;p<M.P;p++)if(owner[p]>=0)cnt[owner[p]]++;
   for(const n of nations){n.alive=cnt[n.id]>0;if(n.alive&&(n.cap<0||owner[n.cap]!==n.id)){let best=-1,bs=-1;for(let p=0;p<M.P;p++)if(owner[p]===n.id&&M.prov.px[p]>bs){bs=M.prov.px[p];best=p}n.cap=best}}
-  for(const n of nations)if(n.overlord>=0&&(!n.alive||!nations[n.overlord].alive)){n.overlord=-1;n.subType=null}
+  for(const n of nations)if(n.overlord>=0&&(!n.alive||!nations[n.overlord]?.alive))freeSubject(n.id);
+  if(G?.orgs)for(const o of G.orgs.slice())for(const id of [...o.members]){
+    if(!nations[id]?.alive&&G.orgs.includes(o))leaveOrg(id,o)
+  }
   if(player>=0&&!nations[player].alive&&!G)player=-1;
 }
-function setSubject(sub,ov,type){if(sub===ov)return 'A nation cannot be its own overlord.';let x=ov,g=0;while(x>=0&&g++<200){if(x===sub)return 'That would make a loop of overlords. Free one of them first.';x=nations[x].overlord}
-  nations[sub].overlord=ov;nations[sub].subType=type;dirtyOwn=true;dirty=true;return null}
-function freeSubject(id){nations[id].overlord=-1;nations[id].subType=null;dirtyOwn=true;dirty=true}
+function setSubject(sub,ov,type,peace=false){if(sub===ov)return 'A nation cannot be its own overlord.';let x=ov,g=0;while(x>=0&&g++<200){if(x===sub)return 'That would make a loop of overlords. Free one of them first.';x=nations[x].overlord}
+  const n=nations[sub];
+  if(!SUBJECT_NAME[type]||!n?.alive||!nations[ov]?.alive)return 'Choose a living nation and a subject type.';
+  if(G&&!peace&&atWar(sub,ov))return 'End the war before changing this relationship.';
+  if(G&&type!=='tributary'&&orgOf(sub))leaveOrg(sub,orgOf(sub),'foreign policy passed to an overlord');
+  if(n.overlord!==ov||n.subType!==type){
+    n.loy=50;n.loyM=0;n.lastPay=0;n.annexWarn=0;n.subSince=G?.day||0
+  }
+  if(G&&type!=='tributary'){
+    if(n.allies?.has(ov)){n.allies.delete(ov);nations[ov].allies.delete(sub)}
+    n.guar?.clear();nations[ov].guar?.delete(sub);
+    if(n.plan?.stage==='prepare')n.plan=null
+  }
+  n.overlord=ov;n.subType=type;dirtyOwn=true;politicalChange();return null}
+function freeSubject(id){
+  const n=nations[id];n.overlord=-1;n.subType=null;n.lastPay=0;n.loyM=0;n.annexWarn=0;
+  dirtyOwn=true;politicalChange()
+}
 const subjectsOf=id=>nations.filter(n=>n.alive&&n.overlord===id);
 const blocOf=id=>{if(id<0)return id;const n=nations[id];return n.overlord>=0?n.overlord:id};
 function nationStats(id){/*stats*/let prov=0,km=0,px=0;for(let p=0;p<M.P;p++)if(owner[p]===id){prov++;km+=M.prov.km[p];px+=M.prov.px[p]}const nbr=new Set();for(let p=0;p<M.P;p++)if(owner[p]===id)for(const q of M.nb[p])if(owner[q]>=0&&owner[q]!==id)nbr.add(owner[q]);return{prov,km,px,nbr:[...nbr]}}
 
 /* ================= derived layers ================= */
 let occPaths=new Map(),ownPaths=new Map(),borderPath=null,dashPaths=new Map(),coastPath=null,wastePath=null,floodPath=null,nLabels=[],selOutline=null;
+// Only legal ownership and membership affect the perimeter. Occupations, panning
+// and changes of zoom reuse the same paths. Keep canvas objects outside saves.
+let perimeterCache=null;
+function politicalChange(){
+  perimeterCache=null;dirty=true;
+  if(G){visC.clear();rpC=null;snC=null;pcC=null}
+}
+function orgColour(o){return 'hsl('+o.hue+',81%,58%)'}
+function orgSummary(o){return ORG_NAME[o.kind]+' · '+o.name+' · led by '+nations[o.lead].name}
+function orgEdges(){
+  if(perimeterCache?.game===G&&perimeterCache.map===M)return perimeterCache;
+  const byNation=new Map(),edges=new Map();
+  for(const o of G.orgs||[]){
+    edges.set(o,[]);
+    for(const id of o.members)if(nations[id]?.alive)byNation.set(id,o)
+  }
+  if(edges.size)for(let i=0;i<M.arcs.length;i++){
+    const a=byNation.get(polKey(M.A[i])),b=byNation.get(polKey(M.B[i]));
+    if(a===b)continue;
+    if(a)edges.get(a).push(i);
+    if(b)edges.get(b).push(i)
+  }
+  const paths=new Map();
+  for(const [o,list] of edges){
+    const mask=new Path2D();
+    for(const id of o.members)if(ownPaths.has(id))mask.addPath(ownPaths.get(id));
+    paths.set(o,{line:joinArcs(list),mask})
+  }
+  return perimeterCache={game:G,map:M,byNation,paths,owner,owners:owner.slice(),waste:waste.slice()}
+}
+// Join successive arcs so a dash continues across province corners.
+function joinArcs(list){
+  const ends=new Map(),used=new Set(),path=new Path2D();
+  const key=(t,j)=>t[j]+','+t[j+1];
+  for(const i of list){
+    const t=M.arcs[i];
+    for(const j of [0,t.length-2]){
+      const k=key(t,j);if(!ends.has(k))ends.set(k,[]);
+      ends.get(k).push([i,j])
+    }
+  }
+  for(const start of list){
+    if(used.has(start))continue;
+    const a=M.arcs[start];path.moveTo(a[0],a[1]);
+    let next=[start,0];
+    while(next){
+      const [i,j]=next,t=M.arcs[i],step=j===0?2:-2;used.add(i);
+      for(let k=j+step;k>=0&&k<t.length;k+=step)path.lineTo(t[k],t[k+1]);
+      next=ends.get(key(t,t.length-2-j)).find(([x])=>!used.has(x))
+    }
+  }
+  return path
+}
+function drawPerimeters(s,z){
+  const {paths}=orgEdges();
+  ctx.save();ctx.lineJoin='round';ctx.lineCap='butt';
+  const w=clamp(3.1+z*.55,3.8,6);
+  // Draw inwards so adjacent organisations both keep their own stroke.
+  for(const [o,{line:path,mask}] of paths){
+    ctx.save();ctx.clip(mask,'evenodd');
+    ctx.setLineDash(o.kind==='conf'?[w*3/s,w*1.65/s]:[]);
+    ctx.lineWidth=(2*w+2.4)/s;ctx.strokeStyle='#192532';ctx.stroke(path);
+    ctx.lineWidth=2*w/s;ctx.strokeStyle=orgColour(o);ctx.stroke(path);ctx.restore()
+  }
+  ctx.restore()
+}
 const mix=(a,b,t)=>a.map((v,i)=>Math.round(v+(b[i]-v)*t));
 const isLand=p=>p>=0&&waste[p]!==2;
 function polKey(p){if(p<0||waste[p]===2)return -9;if(waste[p]===1)return -3;return owner[p]}
+let occupationDirty=false;
+function rebuildOccupations(){
+  occupationDirty=false;occPaths=new Map();
+  if(!G)return;
+  for(let p=0;p<M.P;p++){
+    const c=G.ctrl[p];if(c<0||c===owner[p]||waste[p])continue;
+    if(!occPaths.has(c))occPaths.set(c,new Path2D());
+    occPaths.get(c).addPath(M.paths[p])
+  }
+}
 function rebuildOwnership(){
-  fixNations();ownPaths=new Map();wastePath=new Path2D();floodPath=new Path2D();
-  for(const n of nations){if(n.subType==='vassal'&&n.overlord>=0){const ov=nations[n.overlord];n.fill=toHex(mix(ov.rgb,[246,240,226],.42));n.edge=toHex(mix(ov.rgb,[0,0,0],.45))}else{n.fill=n.hex;n.edge=toHex(mix(n.rgb,[0,0,0],.45))}}
+  fixNations();
+  if(perimeterCache&&(perimeterCache.owner!==owner||perimeterCache.owners.some((x,i)=>x!==owner[i]||perimeterCache.waste[i]!==waste[i])))perimeterCache=null;
+  ownPaths=new Map();wastePath=new Path2D();floodPath=new Path2D();
+  for(const n of nations){if(n.subType==='vassal'&&n.overlord>=0){const ov=nations[n.overlord];n.fill=toHex(mix(ov.rgb,[246,240,226],.42));n.edge=toHex(mix(ov.rgb,[0,0,0],.45))}else if(n.subType==='protectorate'&&n.overlord>=0){
+    n.fill=toHex(mix(n.rgb,nations[n.overlord].rgb,.38));n.edge='#17384d'
+  }else{n.fill=n.hex;n.edge=toHex(mix(n.rgb,[0,0,0],.45))}}
   for(let p=0;p<M.P;p++){if(waste[p]===1){wastePath.addPath(M.paths[p]);continue}if(waste[p]===2){floodPath.addPath(M.paths[p]);continue}
     const o=owner[p];if(!ownPaths.has(o))ownPaths.set(o,new Path2D());ownPaths.get(o).addPath(M.paths[p])}
-  occPaths=new Map();if(G)for(let p=0;p<M.P;p++){const c=G.ctrl[p];if(c>=0&&c!==owner[p]&&waste[p]===0){if(!occPaths.has(c))occPaths.set(c,new Path2D());occPaths.get(c).addPath(M.paths[p])}}
+  rebuildOccupations();
   borderPath=new Path2D();dashPaths=new Map();coastPath=new Path2D();{let fl='';for(let p=0;p<M.P;p++)if(waste[p]===2)fl+=p+',';coastSig=M.key+'|'+fl}
   const seg=(pa,t)=>{pa.moveTo(t[0],t[1]);for(let k=2;k<t.length;k+=2)pa.lineTo(t[k],t[k+1])};
   for(let i=0;i<M.arcs.length;i++){const a=M.A[i],b=M.B[i],t=M.arcs[i];const la=isLand(a),lb=isLand(b);
@@ -469,6 +570,7 @@ function frame(){
   const now=performance.now(),dt=Math.min(.25,(now-(lastT||now))/1000);lastT=now;
   if(G&&screen==='game'&&running&&!G.over&&$('modal').hidden){acc+=dt*SPEEDS[speedI];let k=0;acc=Math.min(acc,8);while(acc>=1&&k<8&&running&&!G.over&&$('modal').hidden){dayTick();acc-=1;k++;if(performance.now()-now>=12)break}if(k){uiTick()}udirty=true}
   if(dirtyOwn){rebuildOwnership();dirty=true}
+  else if(occupationDirty){rebuildOccupations();if(mode==='political'||mode==='subjects')dirty=true}
   if(screen==='menu'&&settings.motion){menuDrift+=.0006;tgt.x=cam.x+Math.sin(menuDrift)*.15;dirty=true}
   const k=settings.motion?.22:1;let moving=false;
   for(const f of ['s','x','y']){const d=tgt[f]-cam[f];if(Math.abs(d)>(f==='s'?1e-4*cam.s:.05)){cam[f]+=d*k;moving=true}else cam[f]=tgt[f]}
@@ -498,20 +600,20 @@ function draw(){
   // land fills
   if(mode==='physical'){ctx.fillStyle='#c9bf9c';ctx.fill(M.allLand,'evenodd')}
   else if(mode==='provinces'){const pal=['#d8c79a','#b9c99a','#c5b0a0','#a9bdb8','#d4b98a','#b8b3cc','#cdbfa7','#a8c3a2'];const g=Array.from({length:8},()=>new Path2D());for(let p=0;p<M.P;p++)g[M.pcol[p]].addPath(M.paths[p]);g.forEach((pa,i)=>{ctx.fillStyle=pal[i];ctx.fill(pa,'evenodd')})}
-  else{for(const [o,pa] of ownPaths){let f=PARCH_HEX;if(o>=0){const n=nations[o];f=n.fill||n.hex;if(mode==='subjects'&&n.overlord<0&&!subjectsOf(o).length)f='#b9b2a0'}ctx.fillStyle=f;ctx.fill(pa,'evenodd')}
+  else{const lords=mode==='subjects'?new Set(nations.filter(n=>n.alive).map(n=>n.overlord)):null;
+    for(const [o,pa] of ownPaths){let f=PARCH_HEX;if(o>=0){const n=nations[o];f=n.fill||n.hex;if(mode==='subjects'&&n.overlord<0&&!lords.has(o))f='#b9b2a0'}ctx.fillStyle=f;ctx.fill(pa,'evenodd')}
     for(const [o,pa] of ownPaths){if(o<0)continue;const n=nations[o];if(n.subType==='tributary'&&n.overlord>=0){ctx.fillStyle=stripes(nations[n.overlord].hex,s);ctx.fill(pa,'evenodd')}}}
   if(mode!=='physical'){ctx.fillStyle='#a29d91';ctx.fill(wastePath,'evenodd');ctx.fillStyle=stripes('rgba(70,64,56,.55)',s,true);ctx.fill(wastePath,'evenodd')}
   else{ctx.fillStyle='#b7ad8f';ctx.fill(wastePath,'evenodd')}
   ctx.fillStyle='#2a5a70';ctx.fill(floodPath,'evenodd');
   if(mode==='political'||mode==='subjects')for(const [c,pa] of occPaths){if(!nations[c])continue;ctx.fillStyle=stripes(nations[c].hex,s);ctx.fill(pa,'evenodd')}
   if(G&&mode==='separatism'&&G.sep){for(let p=0;p<M.P;p++){if(owner[p]<0||waste[p])continue;const v=G.sep[p];ctx.fillStyle=G.auto&&G.auto[p]?`hsl(210,35%,${70-v*25}%)`:`hsl(${Math.round(50-v*50)},${30+v*45}%,${72-v*30}%)`;ctx.fill(M.paths[p],'evenodd')}}
-  if(G&&mode==='orgs'){for(const [o,pa] of ownPaths){if(o<0)continue;const g=orgOf(o);ctx.fillStyle=g?`hsl(${g.hue},${g.kind==='fed'?55:40}%,${g.lead===o?42:55}%)`:'#c4bca6';ctx.fill(pa,'evenodd')}}
   if(G&&mode==='morale'){for(let p=0;p<M.P;p++){if(owner[p]<0||waste[p])continue;const m=G.mor[p];ctx.fillStyle=`hsl(${Math.round(m*120)},45%,${48+m*10}%)`;ctx.fill(M.paths[p],'evenodd')}}
   if(G&&mode==='resources'){for(let p=0;p<M.P;p++){if(waste[p])continue;const r=G.rsrc[p];ctx.fillStyle=r>=0?RES[r].c:'#d9d0b4';ctx.fill(M.paths[p],'evenodd')}}
   if(G&&mode==='industry'){for(let p=0;p<M.P;p++){if(waste[p])continue;const f=G.civ[p]+G.mil[p];if(!f)continue;ctx.fillStyle=`rgba(${G.mil[p]>G.civ[p]?'150,50,40':'40,70,140'},${.25+Math.min(.65,f*.12)})`;ctx.fill(M.paths[p],'evenodd')}}
   if(G&&mode==='terrain'){const TC=['#c9c38f','#6f9a5d','#b49a6a','#8c7d6c','#7f9c8e','#e3cf96','#a7998a'];for(let p=0;p<M.P;p++){if(waste[p])continue;ctx.fillStyle=TC[M.terr[p]];ctx.fill(M.paths[p],'evenodd')}}
   // selected nation tint
-  if(selNation>=0&&mode==='political'&&ownPaths.has(selNation)){ctx.fillStyle='rgba(255,248,225,.18)';ctx.fill(ownPaths.get(selNation),'evenodd')}
+  if(selNation>=0&&(mode==='political'||mode==='orgs')&&ownPaths.has(selNation)){ctx.fillStyle='rgba(255,248,225,.18)';ctx.fill(ownPaths.get(selNation),'evenodd')}
   // grain (multiply, screen space)
   ctx.save();ctx.setTransform(1,0,0,1,0,0);if(!grainPat)grainPat=ctx.createPattern(grain,'repeat');ctx.globalCompositeOperation='multiply';ctx.globalAlpha=.55;ctx.fillStyle=grainPat;ctx.fillRect(0,0,cv.width,cv.height);ctx.restore();
   ctx.setTransform(s*dpr,0,0,s*dpr,cam.x*dpr,cam.y*dpr);
@@ -526,8 +628,9 @@ function draw(){
     ctx.setLineDash([4/s,3/s]);for(const [ov,pa] of dashPaths){ctx.strokeStyle=nations[ov].edge||'#2a2018';ctx.lineWidth=1.3/s;ctx.stroke(pa)}ctx.setLineDash([])}
   // coastline
   ctx.strokeStyle='rgba(22,40,52,.9)';ctx.lineWidth=.9/s;ctx.stroke(coastPath);
-  if(selOutline&&mode!=='physical'){ctx.strokeStyle='rgba(255,246,220,.95)';ctx.lineWidth=2.2/s;ctx.stroke(selOutline)}
+  if(selOutline&&mode!=='physical'&&mode!=='orgs'){ctx.strokeStyle='rgba(255,246,220,.95)';ctx.lineWidth=2.2/s;ctx.stroke(selOutline)}
   if(selProv>=0){ctx.strokeStyle='#fff3d6';ctx.lineWidth=2/s;ctx.stroke(M.paths[selProv])}
+  if(G&&mode==='orgs')drawPerimeters(s,z);
   drawLabels();
   drawOverlay();
 }
@@ -559,7 +662,27 @@ function drawLabels(){
     if('letterSpacing' in ctx)ctx.letterSpacing='0px';
   }
   // capital stars
-  for(const [x,y,n] of caps){const r=z>2.5?8:6;(n.subType==='vassal'&&n.overlord>=0?crown:n.subType==='tributary'&&n.overlord>=0?coin:star)(x,y,r);boxes.push([x-r,y-r,x+r,y+r])}
+  const membership=G&&mode==='orgs'?orgEdges().byNation:null;
+  for(const [x,y,n] of caps){
+    const r=z>2.5?8:6,o=membership?.get(n.id);
+    if(o&&o.lead===n.id){
+      ctx.beginPath();ctx.arc(x,y,r+4,0,Math.PI*2);ctx.strokeStyle='#162435';ctx.lineWidth=5;ctx.stroke();
+      ctx.strokeStyle=orgColour(o);ctx.lineWidth=2.5;ctx.stroke()
+    }
+    if(n.subType==='protectorate'&&n.overlord>=0)shield(x,y,r+2,nations[n.overlord].hex);
+    else (n.subType==='vassal'?crown:n.subType==='tributary'?coin:star)(x,y,r);
+    boxes.push([x-r,y-r,x+r,y+r])
+  }
+  if(membership)for(const [x,y,n] of caps){
+    const o=membership.get(n.id);if(!o||o.lead!==n.id)continue;
+    const label=o.name,cy=y-22;
+    ctx.font='bold 12px "Barlow Semi Condensed",sans-serif';
+    const w=ctx.measureText(label).width+16;
+    if(!free(x-w/2,cy-9,x+w/2,cy+9))continue;
+    ctx.fillStyle='#152332';ctx.fillRect(x-w/2,cy-9,w,18);
+    ctx.fillStyle=orgColour(o);ctx.fillRect(x-w/2,cy-9,4,18);
+    ctx.fillStyle='#fff4d8';ctx.fillText(label,x+2,cy)
+  }
   if(G&&screen==='game'&&mode!=='physical'&&settings.buildings)drawBuildings(sx,sy,z,boxes);
   // province names & cities
   const showProv=settings.provNames&&z>3.2,showCity=settings.cities&&z>1.6;
@@ -605,6 +728,15 @@ function stripes(col,s,dense){let c=stripeCache.get(col+dense);if(!c){c=document
   for(const o of [-10,0,10]){x.beginPath();x.moveTo(o,10);x.lineTo(o+10,0);x.stroke()}stripeCache.set(col+dense,c)}
   const pat=ctx.createPattern(c,'repeat');pat.setTransform(new DOMMatrix([1/s,0,0,1/s,0,0]));return pat}
 function crown(x,y,r){ctx.beginPath();ctx.moveTo(x-r,y+r*.6);ctx.lineTo(x-r,y-r*.4);ctx.lineTo(x-r*.5,y+r*.05);ctx.lineTo(x,y-r*.7);ctx.lineTo(x+r*.5,y+r*.05);ctx.lineTo(x+r,y-r*.4);ctx.lineTo(x+r,y+r*.6);ctx.closePath();ctx.fillStyle='#f4e3b0';ctx.fill();ctx.lineWidth=1.2;ctx.strokeStyle='#2a1d10';ctx.stroke()}
+function shield(x,y,r,colour){
+  ctx.save();ctx.translate(x,y);ctx.scale(r/7,r/7);
+  ctx.beginPath();ctx.moveTo(0,-8);ctx.lineTo(7,-5);ctx.bezierCurveTo(7,3,5,6,0,9);
+  ctx.bezierCurveTo(-5,6,-7,3,-7,-5);ctx.closePath();
+  ctx.fillStyle=colour;ctx.fill();ctx.lineWidth=3.6;ctx.strokeStyle='#102b40';ctx.stroke();
+  ctx.lineWidth=1.6;ctx.strokeStyle='#ffe9ab';ctx.stroke();
+  ctx.beginPath();ctx.moveTo(-4,1);ctx.lineTo(0,-3);ctx.lineTo(4,1);
+  ctx.strokeStyle='#102b40';ctx.lineWidth=3.5;ctx.stroke();ctx.lineWidth=1.7;ctx.strokeStyle='#fff5cd';ctx.stroke();ctx.restore()
+}
 function coin(x,y,r){ctx.beginPath();ctx.arc(x,y,r*.85,0,7);ctx.fillStyle='#e8c35a';ctx.fill();ctx.lineWidth=1.2;ctx.strokeStyle='#2a1d10';ctx.stroke();ctx.beginPath();ctx.arc(x,y,r*.42,0,7);ctx.stroke()}
 function star(x,y,r){ctx.beginPath();for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5,rr=i%2?r*.45:r;ctx.lineTo(x+Math.cos(a)*rr,y+Math.sin(a)*rr)}ctx.closePath();ctx.fillStyle='#f4e3b0';ctx.fill();ctx.lineWidth=1.2;ctx.strokeStyle='#2a1d10';ctx.stroke()}
 
@@ -653,6 +785,7 @@ function hover(e){if(e.pointerType==='touch'){return}const [wx,wy]=toWorld(e.cli
   const tip=$('tip');if(p<0||drag&&drag.moved){tip.hidden=true;return}
   const o=owner[p],ci=M.prov.city[p];tip.innerHTML='';const t=document.createElement('div');t.className='t';t.textContent=M.prov.n[p];const s1=document.createElement('div');s1.className='s';
   s1.textContent=(waste[p]===1?'Wasteland':waste[p]===2?'Flooded':o>=0?nations[o].name+subText(o):'Unclaimed land')+' · '+M.units[M.prov.u[p]];tip.append(t,s1);
+  if(G&&o>=0&&!waste[p]){const group=orgOf(o);if(group)tip.append(el('div','',orgSummary(group)))}
   if(ci>=0&&M.cities[ci][0]!==M.prov.n[p]){const s2=document.createElement('div');s2.className='s';s2.textContent='City: '+M.cities[ci][0];tip.append(s2)}
   if(G&&!waste[p]){const s3=el('div','s',TERR[M.terr[p]].n+(G.ctrl[p]!==o&&G.ctrl[p]>=0?' · occupied by '+nations[G.ctrl[p]].name:'')+(selDivs.size&&G.ctrl[p]>=0&&(friendly(player,G.ctrl[p])||atWar(player,G.ctrl[p]))?' · right-click to move here':''));tip.append(s3)}
   tip.hidden=false;const r=tip.getBoundingClientRect();tip.style.left=Math.min(VW-r.width-8,e.clientX+16)+'px';tip.style.top=Math.min(VH-r.height-8,e.clientY+14)+'px'}
@@ -667,8 +800,13 @@ $('zIn').onclick=()=>zoomAt(1.5,viewRect().x+viewRect().w/2,viewRect().y+viewRec
 $('zOut').onclick=()=>zoomAt(1/1.5,viewRect().x+viewRect().w/2,viewRect().y+viewRect().h/2);
 $('zHome').onclick=()=>{if(player>=0)focusNation(player);else home()};
 const MODES=[['political','Political'],['subjects','Subjects'],['terrain','Terrain'],['resources','Resources'],['industry','Industry'],['seactl','Sea control'],['morale','Morale'],['separatism','Separatism'],['orgs','Organisations'],['trade','Trade'],['provinces','Provinces'],['physical','Physical']];
-const subText=o=>{const n=nations[o];return n.overlord>=0?` (${n.subType==='vassal'?'vassal':'tributary'} of ${nations[n.overlord].name})`:''};
-MODES.forEach(([k,l])=>{const b=document.createElement('button');b.className='btn small';b.type='button';b.textContent=l;b.dataset.k=k;b.onclick=()=>{mode=k;[...$('modes').children].forEach(x=>x.classList.toggle('on',x.dataset.k===k));dirty=true};$('modes').append(b)});
+const subText=o=>{const n=nations[o];return n.overlord>=0?` (${n.subType} of ${nations[n.overlord].name})`:''};
+MODES.forEach(([k,l])=>{const b=document.createElement('button');b.className='btn small';b.type='button';b.textContent=l;b.dataset.k=k;b.onclick=()=>{mode=k;
+  const key=$('mapKey');key.hidden=k!=='subjects'&&k!=='orgs';
+  key.innerHTML=k==='subjects'?'★ Independent · ♛ Vassal · Coin + stripes = tributary · Shield = protectorate':
+    '<i></i>League <i></i>Federation · Ring = leader · Select a nation for members';
+  if(screen==='game')requestAnimationFrame(layoutGame);
+  [...$('modes').children].forEach(x=>x.classList.toggle('on',x.dataset.k===k));dirty=true};$('modes').append(b)});
 $('modes').children[0].classList.add('on');
 
 /* ================= GAME RULES ================= */
@@ -692,13 +830,13 @@ const compTxt=c=>BTK.filter(k=>c[k]>0).map(k=>c[k]+' '+BT[k].n.toLowerCase()).jo
 /* ================= TREASURY ================= */
 // Every change to a nation's gold goes through addGold or payGold. Each change is recorded once in the
 // nation's ledger for the current month (n.led), so income, costs and one-off payments can be shown exactly.
-const LEDGER={tax:'Taxes',civ:'Civilian factories',tribute:'Tribute',trade:'Trade agreements',toll:'Transit tolls',market:'Market',
+const LEDGER={tax:'Taxes',civ:'Civilian factories',tribute:'Tribute',protectorate:'Protectorate dues',tributary:'Tributary payments',vassal:'Vassal payments',trade:'Trade agreements',toll:'Transit tolls',market:'Market',
   army:'Army upkeep',admin:'Administration',navy:'Fleet upkeep',blockade:'Blockade and raiding',peace:'Peace terms',reparations:'Reparations',
   ultimatum:'Ultimatums',gift:'Gifts',recruit:'Recruiting',build:'Construction',ships:'Shipbuilding',planes:'Aircraft',upgrade:'Army upgrades',
   settle:'Settlers',spies:'Spies',general:'Generals',event:'Events',aid:'Aid',refund:'Refunds',levy:'Federal levy',fed:'Federal grants',
   reform:'Reforms',separatists:'Support for separatists',founding:'Founding treasury',split:'Treasury split',annex:'Annexation'};
 // recurring items: these make up the monthly income and cost figures
-const LED_REC=new Set(['tax','civ','tribute','trade','toll','army','admin','navy','blockade','reparations','levy','fed']);
+const LED_REC=new Set(['tax','civ','tribute','tributary','vassal','protectorate','trade','toll','army','admin','navy','blockade','reparations','levy','fed']);
 function addGold(n,v,why){if(typeof n==='number')n=nations[n];if(!n||!v||!isFinite(v))return 0;n.gold+=v;const L=n.led||(n.led={});L[why]=(L[why]||0)+v;if(G)G.goldFlow=(G.goldFlow||0)+v;return v}
 // moves up to amt gold from one nation to another; never more than the payer has. Returns what was actually paid.
 function payGold(from,to,amt,why){if(typeof from==='number')from=nations[from];if(typeof to==='number')to=nations[to];if(!from||!to||!(amt>0))return 0;
@@ -1294,8 +1432,8 @@ function dayTick(){if(G.vreq&&G.vreq.length)vreqTick();if(G.day%5===0)compactDiv
   checkCapitulation();PF('capit',_t1);_t1=performance.now();
   for(const n of nations){if(!n.alive||!isAI(n.id))continue;const war=G.enemies[n.id]&&G.enemies[n.id].size;if((G.day+n.id)%(war?4:30)===0)aiMil(n);if((G.day+n.id)%10===0)aiFleets(n)}
   PF('aimil',_t1);_t1=performance.now();if(monthNow()!==m0)monthTick();PF('month',_t1);
-  if(ctrlDirty){dirtyOwn=true;ctrlDirty=false}
-  if(dirtyOwn||G.railDirty||(mode!=='political'&&mode!=='subjects'&&mode!=='terrain'&&mode!=='provinces'&&mode!=='physical'))dirty=true;else udirty=true;
+  if(ctrlDirty){occupationDirty=true;ctrlDirty=false}
+  if(dirtyOwn||G.railDirty||(mode!=='political'&&mode!=='subjects'&&mode!=='orgs'&&mode!=='terrain'&&mode!=='provinces'&&mode!=='physical'))dirty=true;else udirty=true;
 }
 function moveDivs(){
   for(const d of G.divs){if(d.dead||d.battle||d.sea||!d.path.length)continue;const q=d.path[0];
@@ -1307,7 +1445,7 @@ function moveDivs(){
       if(c!==d.nat&&atWar(d.nat,c))capture(q,d.nat,c);
       G.at.get(from)&&(G.at.set(from,G.at.get(from).filter(x=>x!==d)));if(!G.at.has(q))G.at.set(q,[]);G.at.get(q).push(d)}}
 }
-function capture(q,n,from){G.ctrlV=(G.ctrlV||0)+1;
+function capture(q,n,from){
   const own=owner[q];const liberate=own>=0&&(friendly(n,own))&&own!==n;G.ctrl[q]=liberate?own:n;G.mor[q]=Math.max(.15,G.mor[q]-.15);markCtrl();
   if(own>=0&&nations[own].cap===q&&!liberate){addLog(`${nations[n].name} captures ${M.prov.n[q]}, the capital of ${nations[own].name}!`,own===player?'bad':n===player?'good':'info',own===player);for(let p=0;p<M.P;p++)if(owner[p]===own)G.mor[p]=Math.max(.1,G.mor[p]-.08)}
 }
@@ -1417,7 +1555,7 @@ function monthTick(){
     const admin=RULES.adminK*Math.pow(provs[id],RULES.adminExp)*(n.golden>0?RULES.adminGolden:1)*(1-autonomyRelief(id));
     let i=(inc[id]+RULES.baseInc)*(1+evm(n,'inc')+polOf(n).inc-(G.enemies[id].size?n.exh*RULES.exhIncome:0));
     addGold(n,i,'tax');addGold(n,-upk[id],'army');addGold(n,-admin,'admin');n.admin=admin;
-    if(n.overlord>=0&&nations[n.overlord].alive){const pay=Math.max(0,i)*subjectRate(n);n.lastPay=pay;addGold(n,-pay,'tribute');addGold(nations[n.overlord],pay,'tribute')}
+    if(n.overlord>=0&&nations[n.overlord].alive){const pay=Math.max(0,i)*subjectRate(n);n.lastPay=pay;addGold(n,-pay,n.subType);addGold(nations[n.overlord],pay,n.subType)}
     n.fbal=food[id]-units[id]*RULES.unitFood;n.food=Math.max(0,n.food+n.fbal);
     n.mp=Math.min(popS[id]*1000*RULES.mpCap,n.mp+mpg[id]);n.avgMor=popS[id]?morS[id]/popS[id]:0;
     // war exhaustion grows with the war's real burden: casualties against the manpower pool and occupied land (a quiet war wears slowly)
@@ -1448,7 +1586,7 @@ let pcC=null;function protectorCands(id){const k=G.day/30|0;if(!pcC||pcC.g!==G||
   let r=pcC.m.get(id);if(r)return r;const s=new Set(pcC.big);for(const x of neighbours(id)){s.add(x);for(const y of neighbours(x))s.add(y)}s.delete(id);r=[...s];pcC.m.set(id,r);return r}
 // the most dangerous nation t sees around it, and how much stronger than t's own side it is
 let snC=null;function securityNeed(t,except){if(!snC||snC.g!==G||snC.d!==G.day)snC={g:G,d:G.day,m:new Map()};const key=t*4096+(except??-1)+1;let r=snC.m.get(key);if(!r){r=securityCalc(t,except);snC.m.set(key,r)}return r}
-function securityCalc(t,except){const me=Math.max(1,sidePower(t));let worst=0,who=-1;const seen=new Set(neighbours(t));const mem=nations[t].mem;if(mem)for(const k in mem)if(mem[k].g>20)seen.add(+k);
+function securityCalc(t,except){const me=Math.max(1,sidePower(t));let worst=0,who=-1;const seen=new Set([...neighbours(t),...G.enemies[t]]);const mem=nations[t].mem;if(mem)for(const k in mem)if(mem[k].g>20)seen.add(+k);
   for(const x of seen){if(x===except||x===t||!nations[x].alive||allied(t,x)||sameBloc(t,x))continue;let host=.3+Math.min(1,grievance(t,x)/80)+(rel(t,x)<-20?.4:rel(t,x)<0?.15:0)+(remembers(t,x,'coerced',1825)?.6:0)+(atWar(t,x)?1.2:0)+Math.min(.6,(nations[x].ae||0)/20+coercion(x)/15)+(rel(t,x)>40?-.25:0);
     const v=Math.min(5,projPower(x,t,t)/me)*Math.max(.2,host);if(v>worst){worst=v;who=x}}return {need:worst,who}}
 function independence(t){const n=nations[t],pr=persona(t);return .3+pr.honour*.5+pr.ambition*.4+Math.log2(1+(G.provsOf[t]||[]).length)*.12+(n.overlord<0?0:-.2)}
@@ -1466,12 +1604,12 @@ function overlordWants(ov,sub,kind){if(!isAI(ov)||nations[ov].overlord>=0||atWar
   if(sec.who>=0&&(allied(ov,sec.who)||rel(ov,sec.who)>50))return false;const can=sec.who<0?2:projPower(ov,sub)/Math.max(1,projPower(sec.who,sub,ov));
   const gain=(G.provsOf[sub]||[]).length*.05+SUBJECT_RATE[kind]*3+(pa.ambition-.4)+(rel(ov,sub)>20?.2:0);return can>1.1&&gain+pa.honour*.3>.6}
 function subjectAccepts(sub,ov,kind,how){return subjectScore(sub,ov,kind,how)>0}
-function becomeSubject(sub,ov,kind,why){const err=setSubject(sub,ov,kind);if(err)return false;const S=nations[sub];S.loy=why==='offer'?65:45;S.subSince=G.day;S.loyM=0;memo(sub,ov,'subjugated',why==='offer'?0:-10);tally('sub_'+why+'_'+kind);
+function becomeSubject(sub,ov,kind,why){const err=setSubject(sub,ov,kind);if(err)return false;const S=nations[sub];S.loy=why==='demand'?45:65;S.subSince=G.day;S.loyM=0;if(why==='demand')memo(sub,ov,'subjugated',-10);else memo(sub,ov,'agreement',5);tally('sub_'+why+'_'+kind);
   for(const x of [...S.allies])if(nations[x].alive&&(kind!=='tributary')&&(atWar(ov,x)||rel(ov,x)<-30))cutAlliance(sub,x,true);
-  const txt=why==='offer'?`${S.name} places itself under the ${(SUBJECT_NAME[kind]||kind).toLowerCase()} of ${nations[ov].name}.`:why==='switch'?`${S.name} breaks with its overlord and becomes a ${(SUBJECT_NAME[kind]||kind).toLowerCase()} of ${nations[ov].name}.`:`${S.name} becomes a ${(SUBJECT_NAME[kind]||kind).toLowerCase()} of ${nations[ov].name}.`;
-  addLog(txt,ov===player?'good':sub===player?'bad':'info',ov===player||sub===player);return true}
+  const txt=why==='request'||why==='revise'?`${S.name} voluntarily becomes a ${kind} of ${nations[ov].name}.`:why==='offer'?`${S.name} accepts protection from ${nations[ov].name}.`:why==='switch'?`${S.name} breaks with its overlord and becomes a ${(SUBJECT_NAME[kind]||kind).toLowerCase()} of ${nations[ov].name}.`:`${S.name} becomes a ${(SUBJECT_NAME[kind]||kind).toLowerCase()} of ${nations[ov].name}.`;
+  addLog(txt,ov===player?'good':sub===player&&why==='demand'?'bad':'info',ov===player||sub===player);return true}
 function subAskAllowed(a,t){G.subAsk=G.subAsk||new Map();const l=G.subAsk.get(a*4096+t);return l==null||G.day-l>=SUB_GAP?null:`You asked recently. Wait ${Math.ceil((SUB_GAP-(G.day-l))/30)} more months.`}
-function demandSubject(ov,sub,kind){const bad=subAskAllowed(ov,sub);if(bad){if(ov===player)toast(bad,'bad');return false}G.subAsk.set(ov*4096+sub,G.day);
+function demandSubject(ov,sub,kind){if(nations[ov].overlord>=0||isFedFollower(ov)||nations[sub].overlord>=0||isFedFollower(sub)||atWar(ov,sub)||subjectsOf(sub).length)return false;const bad=subAskAllowed(ov,sub);if(bad){if(ov===player)toast(bad,'bad');return false}G.subAsk.set(ov*4096+sub,G.day);
   if(sub===player)return subjectDemandModal(ov,kind);
   if(subjectAccepts(sub,ov,kind,'demand'))return acceptSubjectDemand(ov,sub,kind)
   addRel(ov,sub,kind==='vassal'?-25:-15);memo(sub,ov,'coerced',-8);if(ov===player)toast(`${nations[sub].name} refuses.`,'bad');return false}
@@ -1479,7 +1617,7 @@ function acceptSubjectDemand(ov,sub,kind){
   if(!becomeSubject(sub,ov,kind,'demand'))return false;
   addRel(ov,sub,-10);nations[ov].ae+=kind==='vassal'?1.5:.6;return true
 }
-function offerProtection(ov,sub){const bad=subAskAllowed(ov,sub);if(bad){if(ov===player)toast(bad,'bad');return false}G.subAsk.set(ov*4096+sub,G.day);
+function offerProtection(ov,sub){if(nations[sub].overlord>=0||pactBlock(sub,ov,'protectorate'))return false;const bad=subAskAllowed(ov,sub);if(bad){if(ov===player)toast(bad,'bad');return false}G.subAsk.set(ov*4096+sub,G.day);
   if(sub===player){
     G.pending=true;running=false;syncSpeed();
     modal('Offer of protection',`<p>${esc(nations[ov].name)} offers to defend you. Accepting costs 5% of monthly income and independent war declarations.</p>`,[
@@ -1488,21 +1626,97 @@ function offerProtection(ov,sub){const bad=subAskAllowed(ov,sub);if(bad){if(ov==
   }
   if(subjectAccepts(sub,ov,'protectorate','offer')){becomeSubject(sub,ov,'protectorate','offer');addRel(ov,sub,10);return true}if(ov===player)toast(`${nations[sub].name} prefers to stand alone for now.`,'info');return false}
 function switchAllowed(n){return n.overlord>=0&&n.subType!=='vassal'&&n.loy<35&&G.day-(n.switchAt??-1e9)>=SWITCH_GAP}
-function acceptProtection(sub,ov){
-  const n=nations[sub],old=n.overlord;
-  if(old<0)return becomeSubject(sub,ov,'protectorate','offer');
-  if(!switchAllowed(n)||old===ov||!becomeSubject(sub,ov,'protectorate','switch'))return false;
-  n.switchAt=G.day;addRel(old,ov,-30);addRel(old,sub,-40);memo(old,sub,'betrayed',-25);memo(old,ov,'betrayed',-15);tally('subSwitch');return true
+const PACT_TEXT={
+  tributary:'Pay 8% of tax income. Keep foreign policy and secure non-aggression with the overlord, without a defence commitment.',
+  protectorate:'Pay 5% of tax income and give up independent diplomacy. Your protector defends you against future attacks.',
+  vassal:'Pay 25% of tax income and follow the overlord into future wars. They enter your current defensive wars. Independence requires war and sustained loyalty can lead to annexation.'
+};
+const REQUEST_NAME={tributary:'Offer tribute',protectorate:'Ask for protection',vassal:'Request vassalage'};
+function defensiveWars(id){return G.wars.filter(w=>w.def.has(id)&&[...w.att].some(x=>fighting(w,id,x)))}
+function pactBlock(sub,ov,kind){
+  const n=nations[sub],p=nations[ov];
+  if(!n?.alive||!p?.alive||sub===ov||!PACT_TEXT[kind]||atWar(sub,ov))return 'Choose a nation at peace with you.';
+  if(p.overlord>=0||isFedFollower(ov)||subjectsOf(sub).length||isFedFollower(sub))return 'Requires an independent patron and no subjects of your own.';
+  if(n.overlord===ov){
+    if(n.subType===kind)return 'Already agreed.';
+  }else if(n.overlord>=0&&!switchAllowed(n))return 'Cannot change overlords yet.';
+  if(!subjectFits(ov,sub,kind))return 'They cannot reach you effectively.';
+  if(kind==='vassal'){
+    for(const w of defensiveWars(sub))if(!w.def.has(ov)&&[...w.att].some(x=>x===ov||truceOn(ov,x)||friendly(ov,x)))return 'An alliance or truce prevents intervention.'
+  }
+  return null
 }
-function seekProtection(sub,ov){const bad=subAskAllowed(sub,ov);if(bad){if(sub===player)toast(bad,'bad');return false}G.subAsk.set(sub*4096+ov,G.day);
-  if(ov===player)return protectionRequestModal(sub);if(overlordWants(ov,sub,'protectorate'))return acceptProtection(sub,ov);if(sub===player)toast(`${nations[ov].name} declines to take on your defence.`,'bad');return false}
+function acceptProtection(sub,ov,kind='protectorate'){
+  const n=nations[sub],old=n.overlord;
+  if(old>=0&&old!==ov&&!switchAllowed(n)||old===ov&&n.subType===kind)return false;
+  if(!becomeSubject(sub,ov,kind,old<0?'request':old===ov?'revise':'switch'))return false;
+  if(old>=0&&old!==ov){
+    n.switchAt=G.day;addRel(old,ov,-30);addRel(old,sub,-40);
+    memo(old,sub,'betrayed',-25);memo(old,ov,'betrayed',-15);tally('subSwitch')
+  }
+  if(kind==='vassal')for(const w of defensiveWars(sub)){
+    if(w.def.has(ov)||w.att.has(ov))continue;
+    w.def.add(ov);if(ov===player)G.stats.wars++;
+    recomputeEnemies();addLog(nations[ov].name+' enters the defence of '+n.name+'.','info',player===ov||player===sub)
+  }
+  addRel(sub,ov,10);return true
+}
+function patronWilling(ov,sub,kind){
+  const p=nations[ov],trust=rel(ov,sub)/100,pa=persona(ov);
+  // A patron will not routinely release a loyal, profitable vassal on request.
+  if(nations[sub].overlord===ov&&nations[sub].subType==='vassal'&&kind!=='vassal'&&
+     nations[sub].loy>45&&p.oe<.25&&trust+pa.honour<1.4)return false;
+  if(kind==='tributary')return trust+pa.greed+pa.honour*.4>pa.ambition*.55&&p.plan?.t!==sub;
+  const danger=securityNeed(sub,ov).who;
+  const strength=projPower(ov,sub,ov);
+  const opponents=new Set(danger<0?[]:[danger]);
+  if(kind==='vassal')for(const w of defensiveWars(sub))if(!w.def.has(ov))
+    for(const x of w.att)if(fighting(w,sub,x))opponents.add(x);
+  let burden=0;
+  for(const x of opponents)burden+=projPower(x,sub,ov)/Math.max(1,strength)*(x===danger?1:.5);
+  const price=SUBJECT_RATE[kind]*Math.max(0,nations[sub].inc)/Math.max(1,p.inc);
+  const cost=kind==='vassal'?p.oe+(G.provsOf[sub]?.length||0)*G.provNorm*RULES.vassalSize/RULES.capEff:0;
+  if(danger>=0&&allied(ov,danger))return false;
+  return .65+trust*.6+pa.honour*.4+pa.ambition*.25+Math.min(.5,price)+(kind==='vassal'?.32:0)>
+    burden*(.7+pa.caution*.45)+cost+p.exh+(G.enemies[ov].size?.3:0)
+}
+function seekProtection(sub,ov,kind='protectorate'){
+  const bad=pactBlock(sub,ov,kind)||subAskAllowed(sub,ov);
+  if(bad){if(sub===player)toast(bad,'bad');return false}
+  if(ov===player&&G.pending)return false;
+  G.subAsk.set(sub*4096+ov,G.day);tally('request_'+kind);
+  const old=nations[sub].overlord,prior=nations[sub].subType;
+  const sign=()=>{
+    if(nations[sub].overlord!==old||nations[sub].subType!==prior||pactBlock(sub,ov,kind))return false;
+    return acceptProtection(sub,ov,kind)
+  };
+  if(ov===player){
+    G.pending=true;running=false;syncSpeed();
+    const wars=kind==='vassal'?defensiveWars(sub).filter(w=>!w.def.has(ov)).map(w=>nations[w.lead[0]].name):[];
+    modal(SUBJECT_NAME[kind]+' request',`<p>${esc(nations[sub].name)} asks to become your <b>${kind}</b>. They will pay ${SUBJECT_RATE[kind]*100}% of tax income.</p><p>${kind==='tributary'?'They retain their diplomacy.':kind==='vassal'?'They join your future wars. You defend them and may eventually annex them.':'You defend them against future attacks.'}</p>${wars.length?'<p>You will enter wars against '+esc(wars.join(', '))+'.</p>':''}`,
+      [['Decline',()=>{G.pending=false}],['Accept',()=>{G.pending=false;if(!sign())toast('The agreement is no longer available.','bad');refreshUI()}]]);
+    return true
+  }
+  if(patronWilling(ov,sub,kind))return sign();
+  if(sub===player)toast(nations[ov].name+' declines these terms.','bad');return false
+}
+function askGuarantee(id,x){
+  const p=nations[x];if(atWar(id,x)||sameBloc(id,x)||allied(id,x)||isFollower(x)||isFollower(id)||p.guar?.has(id)||p.guar?.size>=3||subAskAllowed(id,x))return false;
+  if(x===player&&G.pending)return false;
+  G.subAsk.set(id*4096+x,G.day);
+  if(x===player){
+    G.pending=true;running=false;syncSpeed();
+    modal('Guarantee independence?',`<p>${esc(nations[id].name)} requests your guarantee. You will be called if they are attacked. Refusal then costs 25 relations.</p>`,
+      [['Decline',()=>{G.pending=false}],['Guarantee',()=>{G.pending=false;if(!atWar(x,id)&&!sameBloc(x,id)&&!isFollower(x)&&(p.guar?.size||0)<3)giveGuarantee(x,id)}]]);
+    return true
+  }
+  if(patronWilling(x,id,'protectorate')&&rel(x,id)>=0){giveGuarantee(x,id);return true}
+  if(id===player)toast(p.name+' declines to guarantee you.','bad');return false
+}
 function subjectDemandModal(ov,kind){G.pending=true;running=false;syncSpeed();const f=nations[ov];
-  modal(`${f.name} demands ${kind==='vassal'?'vassalage':'tribute'}`,`<p>${esc(f.name)} demands that you become its ${(SUBJECT_NAME[kind]||kind).toLowerCase()}: you would pay ${Math.round(SUBJECT_RATE[kind]*100)}% of your income each month${kind==='vassal'?' and follow it into its wars':''}.</p><p class="muted small">Refusing will anger them, and they may declare war.</p>`,
-    [['Refuse',()=>{G.pending=false;addRel(ov,player,-30);memo(player,ov,'coerced',-8);const strong=sidePower(ov)*reach(ov,player)>aiOutlook(ov,player)*1.4;if(strong&&rnd()<.4+persona(ov).ambition*.3)declareWar(ov,player,false,false,null,{type:'subjugate',kind});else addLog(`You refused ${f.name}'s demand.`,'info')}],
+  modal(`${f.name} demands ${kind==='vassal'?'vassalage':'tribute'}`,`<p>${esc(f.name)} demands that you become its ${(SUBJECT_NAME[kind]||kind).toLowerCase()}: you would pay ${Math.round(SUBJECT_RATE[kind]*100)}% of your income each month${kind==='vassal'?' and follow it into its wars':''}.</p><p class="muted small">Refusing costs ${kind==='vassal'?25:15} relations.</p>`,
+    [['Refuse',()=>{G.pending=false;addRel(ov,player,kind==='vassal'?-25:-15);memo(player,ov,'coerced',-8);addLog(`You refused ${f.name}'s demand.`,'info')}],
      ['Accept',()=>{G.pending=false;acceptSubjectDemand(ov,player,kind)}]]);return true}
-function protectionRequestModal(sub){G.pending=true;running=false;syncSpeed();const S=nations[sub],sec=securityNeed(sub,player);
-  modal(`${S.name} asks for your protection`,`<p>${esc(S.name)} offers to become your <b>protectorate</b>${sec.who>=0?`, fearing ${esc(nations[sec.who].name)}`:''}. It would pay you ${Math.round(SUBJECT_RATE.protectorate*100)}% of its income and give up its own foreign policy; you would be expected to defend it in any war.</p>`,
-    [['Decline',()=>{G.pending=false;addRel(sub,player,-5)}],['Accept',()=>{G.pending=false;acceptProtection(sub,player)}]]);return true}
 // monthly: loyalty follows protection, burden, power and conduct; disloyal subjects act
 function subjectMonth(n){const ov=nations[n.overlord];if(!ov||!ov.alive)return;const id=n.id,o=ov.id;
   if(n.subType!=='tributary'&&isAI(o))for(const x of [...n.allies])if(nations[x].alive&&(atWar(o,x)||rel(o,x)<-30))cutAlliance(id,x,true);
@@ -1513,17 +1727,84 @@ function subjectMonth(n){const ov=nations[n.overlord];if(!ov||!ov.alive)return;c
   n.loy=clamp((n.loy??50)+(target-(n.loy??50))*.08+prot,0,100);n.loyM=n.loy>80?(n.loyM||0)+1:0;if(!n.loyM)n.annexWarn=0;
   if(!isAI(id))return;
   // a disloyal subject looks for a better protector first (no more than once a decade), then for the door
-  if(switchAllowed(n)&&diploTurn(n)){let best=-1,bs=0;
-    for(const ci of protectorCands(id)){const c=nations[ci];if(!c.alive||c.id===id||c.id===o||c.overlord>=0||atWar(c.id,id)||reach(c.id,id,id)<.4)continue;const s=subjectScore(id,c.id,'protectorate','offer');if(s>bs+.3){bs=s;best=c.id}}
-    if(best>=0&&!(best===player&&G.pending)&&seekProtection(id,best))return}
+  if(diploTurn(n)&&considerSecurity(n))return;
   const odds=armyPower(id)/Math.max(1,perceivedSide(id,o)*r);
   if(n.subType==='vassal'){if(n.loy<18&&odds>.45+persona(id).caution*.4){freeSubject(id);tally('subRevolt');addLog(`${n.name} rises up against ${ov.name} and declares independence!`,o===player?'bad':'info',o===player);declareWar(id,o,true,false,'force')}}
-  else if(n.loy<22||pr<1)leaveProtection(id)}
+  else if(diploTurn(n)){
+    // Even a smaller protector can deter a local rival. Tribute buys peace
+    // with the patron itself, not intervention against a third country.
+    const threat=securityNeed(id,o),cover=pr/(1+pr);
+    const security=n.subType==='tributary'
+      ?cover*(.45+clamp(-rel(id,o)/80+coercion(o)/10,0,1))
+      :cover*Math.min(2,threat.need)*(prot<0?.2:1);
+    const burden=SUBJECT_RATE[n.subType]*(1+clamp((n.exp-n.inc)/Math.max(1,n.inc),0,2));
+    const freedom=independence(id)*(n.subType==='tributary'?.2:.4)+burden;
+    if(freedom>security+n.loy/100+cover*.2)leaveProtection(id)
+  }}
 // AI: dependency as a course of action, from both sides
-function aiDependency(n){const id=n.id;if(!diploTurn(n))return;const pa=persona(id);
-  if(n.overlord<0&&!subjectsOf(id).length&&!G.enemies[id].size){const sec=securityNeed(id);
-    if(sec.need>1.8&&n.allies.size<2){let best=-1,bs=0;for(const ci of protectorCands(id)){const c=nations[ci];if(!c.alive||c.id===id||c.id===sec.who||c.overlord>=0||atWar(c.id,id)||reach(c.id,id,id)<.4)continue;const s=subjectScore(id,c.id,'protectorate','offer');if(s>bs){bs=s;best=c.id}}
-      if(best>=0&&!(best===player&&G.pending))seekProtection(id,best)}}
+// Compare the security gained from each offer with the cost of surrendering
+// autonomy. The current arrangement (or independence) wins ties.
+function securityChoice(n){
+  const id=n.id,old=n.overlord,sec=securityNeed(id,old),enemy=sec.who;
+  if(enemy<0||subjectsOf(id).length||isFedFollower(id))return null;
+  const pa=persona(id),home=Math.max(1,sidePower(id)),wars=defensiveWars(id);
+  const invaded=wars.length>0,loss=occShare(id);
+  const forecast=clamp(aiGrowth(enemy)-aiGrowth(id),-.5,.5)*aiHorizon(id)*.12;
+  const pressure=Math.log1p(sec.need)*(1+pa.caution*.5+forecast)+loss*3+n.exh*.6;
+  const pride=independence(id)+Math.log1p(home/Math.max(1,projPower(enemy,id,id)))*.5;
+  const guaranteed=guarOf(id).reduce((s,x)=>s+willDefend(x,id,enemy,id)*projPower(x,id,id),0);
+  const danger=Math.max(1,projPower(enemy,id,id));
+  const incumbent=old>=0&&n.subType!=='tributary'?projPower(old,id,id)*(invaded&&!atWar(old,enemy)?.15:1):0;
+  let high=Math.min(1,(guaranteed+incumbent)/danger)*pressure+(old>=0?n.loy/100:.45),best=null;
+  function consider(x,kind,value){
+    if(value>high){high=value;best={x,kind,value}}
+  }
+  const candidates=new Set([enemy,...protectorCands(id)]);if(old>=0)candidates.add(old);
+  for(const x of candidates){
+    const p=nations[x];if(!p?.alive||x===id||p.overlord>=0||isFedFollower(x)||atWar(id,x)||subAskAllowed(id,x)||x===player&&G.pending)continue;
+    if(old>=0&&x!==old&&!switchAllowed(n))continue;
+    const power=projPower(x,id,id),cover=Math.min(1.3,power/danger),scale=power/(home+power);
+    const trust=clamp(rel(id,x)/85+trustOf(id,x)/100-grievance(id,x)/65,-1,1);
+    const route=routeBetween(id,x),trade=route&&!route.blk?.2:0;
+    const cost=1+Math.max(0,n.exp-n.inc)/Math.max(1,n.inc);
+    if(x===enemy){
+      if(!invaded&&!truceOn(id,x)&&!pactBlock(id,x,'tributary'))consider(x,'tributary',pressure*scale+trade-.45*pride-.24*cost-.3*pa.vengeance);
+      continue
+    }
+    if(allied(x,enemy)||sameBloc(x,enemy))continue;
+    const safety=pressure*cover*scale*(1-p.exh*.5)+trust*.45+trade;
+    const diplomaticCost=orgOf(id)?.4:0;
+    const willing=rel(x,id)/150+persona(x).honour*.4+sharedThreat(id,x)*.3;
+    if(old<0&&!invaded&&!allied(id,x)&&!p.guar?.has(id)){
+      if(n.allies.size<3&&p.allies.size<3&&rel(id,x)>-10&&G.day-(n.allyAsk?.[x]??-9999)>=180)
+        consider(x,'ally',safety*.65+willing-.3-(G.enemies[x].size?.4:0));
+      if((p.guar?.size||0)<3&&rel(id,x)>=0)consider(x,'guarantee',safety*.48+willing-.25)
+    }
+    if(!invaded&&!pactBlock(id,x,'protectorate'))
+      consider(x,'protectorate',safety-.72*pride-.15*cost-diplomaticCost);
+    if(invaded&&wars.every(w=>w.def.has(x)))continue;
+    if(!pactBlock(id,x,'vassal')){
+      const relief=invaded?pressure*cover*scale*reach(x,id,id):0;
+      const mutual=sharedThreat(id,x)+Math.max(0,trust)*.5;
+      consider(x,'vassal',safety+relief+mutual*.45-pride-.75*cost-diplomaticCost-(G.enemies[x].size?.6:0))
+    }
+  }
+  return best
+}
+function considerSecurity(n){
+  const c=securityChoice(n);if(!c)return false;
+  const {x,kind}=c,id=n.id;
+  if(kind==='ally'){
+    if(x===player)return allianceOfferModal(id);
+    n.allyAsk=n.allyAsk||{};n.allyAsk[x]=G.day;
+    if(!allyAccepts(x,id))return false;
+    formAlliance(id,x);return allied(id,x)
+  }
+  if(kind==='guarantee')return askGuarantee(id,x);
+  return seekProtection(id,x,kind)
+}
+function aiDependency(n){const id=n.id;if(!diploTurn(n)||isFedFollower(id))return;const pa=persona(id);
+  if(n.overlord<0&&considerSecurity(n))return;
   if(n.overlord>=0||G.enemies[id].size||n.exh>.3||n.plan?.stage==='prepare')return;
   for(const t of neighbours(id)){if(t===id||nations[t].overlord>=0||subjectsOf(t).length||sameBloc(t,id)||allied(t,id)||truceOn(t,id)||subAskAllowed(id,t))continue;
     const kind=pa.ambition>.6&&rnd()<.4?'vassal':'tributary';const pred=subjectScore(t,id,kind,'demand');if(pred>.2+(1-pa.ambition)*.3&&rnd()<.1+pa.ambition*.25){if(!(t===player&&G.pending))demandSubject(id,t,kind);break}
@@ -1572,18 +1853,19 @@ function releaseProvince(from,p,kind,quiet){const e=releaseWhy(from,p);if(e)retu
   const reg=M.units[M.prov.u[p]];let nm='Free '+reg;if(usedNames.has(nm))nm='State of '+M.prov.n[p];if(usedNames.has(nm))nm=null;
   const R=addNation(nm,p);recolorOne(R);R.alive=true;
   giveMove(from,R.id,grp);initNation(R);for(const q of grp)G.coreOf[q]=R.id;G.bar[p]=1;indexDivs();mkArmy(R.id,p,{inf:Math.max(2,Math.round(grp.length*1.5))});
-  if(kind==='vassal'||kind==='tributary'){setSubject(R.id,from,kind);R.loy=30;G.oeHold=G.oeHold||new Map();for(const q of grp)G.oeHold.set(q,{from,until:G.day+1095})}else addRel(from,R.id,25);
+  if(SUBJECT_NAME[kind]){setSubject(R.id,from,kind);R.loy=30;G.oeHold=G.oeHold||new Map();for(const q of grp)G.oeHold.set(q,{from,until:G.day+1095})}else addRel(from,R.id,25);
   if(!quiet||from===player)addLog(`${nations[from].name} releases ${grp.length} province${grp.length>1?'s':''} as ${kind==='free'?'a free nation':'its '+kind}: ${R.name}.`,from===player?'good':'info',from===player);return null}
 function giveLandModal(p){const P=player,n=nations[P];const adj=new Set();for(const q of (G.provsOf[P]||[]))for(const r of M.nb[q]){const c=G.ctrl[r];if(c>=0&&c!==P)adj.add(c)}
   const list=nations.filter(x=>x.alive&&x.id!==P&&(G.provsOf[x.id]||[]).length).sort((a,b)=>(adj.has(b.id)-adj.has(a.id))||(rel(P,b.id)-rel(P,a.id)));
   const opts=list.map(x=>`<option value="${x.id}">${esc(x.name)}${adj.has(x.id)?' (neighbour)':''}${x.overlord===P?' (your '+x.subType+')':''}</option>`).join('');
   const grp=releaseGroup(P,p).length;
-  modal('Give up '+M.prov.n[p],`<p class="small">Choose what happens to this province. You cannot do this while at war. Land you give to your own vassals or tributaries still counts toward your overextension for 3 years.</p>
+  modal('Give up '+M.prov.n[p],`<p class="small">Choose what happens to this province. You cannot do this while at war. Land you give to your own subjects still counts toward your overextension for 3 years.</p>
     <p class="small"><label>Give it to: <select id="giveTo" style="max-width:100%">${opts||'<option value="-1">No nations</option>'}</select></label></p>
     <p class="muted small">Releasing creates a new nation from this province${grp>1?' and '+(grp-1)+' connected province'+(grp>2?'s':'')+' of the same kind':''}. Core land can be released too: up to 6 connected core provinces go together. A new vassal starts with low loyalty.</p>`,
     [['Cancel',null],['Give to nation',()=>{const to=+($('giveTo')?$('giveTo').value:-1);const e=giftProvince(P,p,to);if(e)toast(e,'bad');else toast(`${M.prov.n[p]} now belongs to ${nations[to].name}.`,'good');refreshUI()}],
      ['Free nation',()=>{const e=releaseProvince(P,p,'free');if(e)toast(e,'bad');else toast('A new free nation has been created.','good');refreshUI()}],
      ['My vassal',()=>{const e=releaseProvince(P,p,'vassal');if(e)toast(e,'bad');else toast('A new vassal has been created.','good');refreshUI()}],
+     ['My protectorate',()=>{const e=releaseProvince(P,p,'protectorate');if(e)toast(e,'bad');else toast('A new protectorate has been created.','good');refreshUI()}],
      ['My tributary',()=>{const e=releaseProvince(P,p,'tributary');if(e)toast(e,'bad');else toast('A new tributary has been created.','good');refreshUI()}]])}
 // AI: an overextended nation at peace sets conquered land free, and friends sometimes receive a border province
 /* ================= POLITICAL ORGANISATIONS =================
@@ -1595,7 +1877,7 @@ function giveLandModal(p){const P=player,n=nations[P];const adj=new Set();for(co
    leader's ambition. Cohesion rises and falls with that; low cohesion means members leave and the body dissolves. */
 const ORG={confMin:1.1,fedMin:1.7,levy:.05,grantBack:.8,unifyYears:10,unifyCoh:85,dissolve:15};
 const ORG_NAME={conf:'Confederation',fed:'Federation'};
-const orgOf=id=>(G.orgs||[]).find(o=>o.members.has(id));
+const orgOf=id=>(G?.orgs||[]).find(o=>o.members.has(id));
 const fedOf=id=>{const o=orgOf(id);return o&&o.kind==='fed'?o:null};
 function fedFollowers(x){const o=fedOf(x);return o&&o.lead===x?[...o.members].filter(m=>m!==x&&nations[m].alive):[]}
 function isFedFollower(id){const o=fedOf(id);return !!o&&o.lead!==id}
@@ -1609,16 +1891,24 @@ function affinity(a,b){if(a===b||!nations[b].alive||atWar(a,b))return -9;const p
   s-=coercion(b)/6;return s}
 function orgAffinity(id,o){let s=0,c=0;for(const m of o.members)if(m!==id){s+=affinity(id,m);c++}return c?s/c:0}
 function orgName(kind,lead,others){const L=nations[lead];const reg=L.cap>=0?M.units[M.prov.u[L.cap]]:L.name;return kind==='fed'?`${reg} Federation`:`League of ${[L.name,...others.slice(0,1).map(x=>nations[x].name)].join(' and ')}`}
-function makeOrg(kind,lead,others){G.orgs=G.orgs||[];const o={id:(G.orgNo=(G.orgNo||0)+1),kind,lead,members:new Set([lead,...others]),coh:55,since:G.day,hi:0,name:orgName(kind,lead,others),hue:(lead*47+(G.orgNo||0)*91)%360};
-  G.orgs.push(o);tally('org_'+kind);const pl=o.members.has(player);addLog(`${[...o.members].map(m=>nations[m].name).join(', ')} found the ${o.name} (${kind==='fed'?'a federation':'a confederation'}).`,pl?'good':'info',pl);return o}
-function leaveOrg(id,o,why){o.members.delete(id);if(o.lead===id)o.lead=[...o.members].sort((a,b)=>armyPower(b)-armyPower(a))[0]??-1;tally('orgLeave');
+function canOrganise(id){const n=nations[id];return n?.alive&&(n.overlord<0||n.subType==='tributary')&&!orgOf(id)}
+function makeOrg(kind,lead,others){
+  if(!canOrganise(lead))return null;
+  others=[...new Set(others)].filter(m=>m!==lead&&canOrganise(m)&&!atWar(lead,m));
+  if(!others.length)return null;
+  G.orgs=G.orgs||[];const o={id:(G.orgNo=(G.orgNo||0)+1),kind,lead,members:new Set([lead,...others]),coh:55,since:G.day,hi:0,name:orgName(kind,lead,others),hue:(lead*47+(G.orgNo||0)*91)%360};
+  G.orgs.push(o);politicalChange();tally('org_'+kind);const pl=o.members.has(player);addLog(`${[...o.members].map(m=>nations[m].name).join(', ')} found the ${o.name} (${kind==='fed'?'a federation':'a confederation'}).`,pl?'good':'info',pl);return o}
+function leaveOrg(id,o,why){o.members.delete(id);politicalChange();if(o.lead===id)o.lead=[...o.members].sort((a,b)=>armyPower(b)-armyPower(a))[0]??-1;tally('orgLeave');
   if(why)addLog(`${nations[id].name} leaves the ${o.name}${why===true?'':': '+why}.`,id===player||o.members.has(player)?'info':'info',id===player||o.members.has(player));if(o.members.size<2)dissolveOrg(o)}
-function dissolveOrg(o,why){const i=(G.orgs||[]).indexOf(o);if(i<0)return;G.orgs.splice(i,1);tally('orgEnd');addLog(`The ${o.name} is dissolved${why?': '+why:''}.`,'info',[...o.members].includes(player))}
+function dissolveOrg(o,why){const i=(G.orgs||[]).indexOf(o);if(i<0)return;G.orgs.splice(i,1);politicalChange();tally('orgEnd');addLog(`The ${o.name} is dissolved${why?': '+why:''}.`,'info',[...o.members].includes(player))}
 // would t join org o (t's view) and do the members want t (their view, averaged)?
 function joinWanted(t,o){const need=o.kind==='fed'?ORG.fedMin:ORG.confMin;return orgAffinity(t,o)>need&&[...o.members].reduce((s,m)=>s+affinity(m,t),0)/o.members.size>need-.3}
 function orgMonth(){if(!G.orgs||!G.orgs.length)return;
-  for(const o of G.orgs.slice()){for(const m of [...o.members])if(!nations[m].alive||nations[m].overlord>=0&&nations[m].subType!=='tributary')o.members.delete(m);if(o.members.size<2){dissolveOrg(o);continue}
-    if(!o.members.has(o.lead)||o.kind==='conf')o.lead=[...o.members].sort((a,b)=>armyPower(b)-armyPower(a))[0];
+  for(const o of G.orgs.slice()){for(const m of [...o.members])if(!nations[m].alive||nations[m].overlord>=0&&nations[m].subType!=='tributary'){o.members.delete(m);politicalChange()}if(o.members.size<2){dissolveOrg(o);continue}
+    if(!o.members.has(o.lead)||o.kind==='conf'){
+      const lead=[...o.members].sort((a,b)=>armyPower(b)-armyPower(a))[0];
+      if(o.lead!==lead){o.lead=lead;dirty=true}
+    }
     const ms=[...o.members];let aff=0,pairs=0,war=false;for(const a of ms)for(const b of ms)if(a<b){aff+=(affinity(a,b)+affinity(b,a))/2;pairs++;if(atWar(a,b))war=true}aff/=Math.max(1,pairs);
     const pw=ms.map(m=>armyPower(m)),tot=pw.reduce((s,x)=>s+x,0)||1,dom=Math.max(...pw)/tot;
     let tg=40+aff*14-(o.kind==='conf'&&dom>.6?(dom-.6)*60:0)-(war?40:0);if(o.kind==='fed'){const k=natIdent(o.lead);tg+=ms.filter(m=>natIdent(m)===k).length/ms.length*12}
@@ -1640,7 +1930,7 @@ function tryUnify(o){const ms=[...o.members].filter(m=>m!==o.lead);if(ms.some(m=
   }
   unifyOrg(o);return true}
 function unifyOrg(o){const ms=[...o.members].filter(m=>m!==o.lead);tally('unify');const L=nations[o.lead];
-  addLog(`The ${o.name} unifies: ${ms.map(m=>nations[m].name).join(', ')} join ${L.name} as one nation.`,'info',true);dissolveOrg(o);for(const m of ms){const ae=L.ae;annex(o.lead,m);L.ae=ae}}
+  addLog(`The ${o.name} unifies: ${ms.map(m=>nations[m].name).join(', ')} join ${L.name} as one nation.`,'info',true);dissolveOrg(o);for(const m of ms){const ae=L.ae;annex(o.lead,m,true);L.ae=ae}}
 // AI: found, join or invite, as one course of action among others
 function aiOrgs(n){const id=n.id;if(!diploTurn(n)||n.overlord>=0&&n.subType!=='tributary'||G.enemies[id].size)return;const pa=persona(id);const mine=orgOf(id);if(mine)return;
   const cands=protectorCands(id).filter(c=>nations[c].alive&&nations[c].overlord<0&&!atWar(id,c));
@@ -1668,7 +1958,8 @@ function proposeOrg(kind,P,t){const me=nations[P];me.orgAsk=me.orgAsk||{};if(G.d
   const need=kind==='fed'?ORG.fedMin:ORG.confMin;if(kind==='fed'&&seenArmyPower(P,t)>armyPower(P))return toast(`${nations[t].name} would lead such a federation, not you. Ask to join or propose a league instead.`,'bad');
   if(affinity(t,P)>need){makeOrg(kind,P,[t])}else toast(`${nations[t].name} declines: it does not share enough with you (trade, identity, threats, trust).`,'bad')}
 function admitMember(o,id){
-  o.members.add(id);o.coh=Math.max(0,o.coh-3);tally('orgJoin');
+  if(!canOrganise(id)||!G.orgs.includes(o)||[...o.members].some(m=>atWar(id,m)))return false;
+  o.members.add(id);politicalChange();o.coh=Math.max(0,o.coh-3);tally('orgJoin');
   addLog(`${nations[id].name} joins the ${o.name}.`,'info',o.members.has(player))
 }
 function askJoinOrg(P,o){const me=nations[P];me.orgAsk=me.orgAsk||{};if(G.day-(me.orgAsk['o'+o.id]??-9999)<365)return toast('You asked recently. Wait a year.','bad');me.orgAsk['o'+o.id]=G.day;
@@ -2194,7 +2485,8 @@ function makePeace(a,b,terms){ // a = the side that gains, b = the side that giv
   const provs=termProvs(a,b,terms);let taken=0,claimed=0;
   for(const p of provs){if(owner[p]!==b)continue;const cl=G.coreOf[p]===a||(G.orig&&G.orig[p]===a);owner[p]=a;G.ctrl[p]=a;G.since[p]=G.day;taken++;if(cl)claimed++}
   if(taken){A.ae+=((taken-claimed)*.6+claimed*.25)*(B.vac>0?.5:1);G.ctrlV=(G.ctrlV||0)+1}
-  if(terms.sub&&B.alive){memo(b,a,'subjugated',-15);freeSubject(b);for(const s of subjectsOf(b))freeSubject(s.id);setSubject(b,a,terms.sub);B.loy=50;B.subSince=G.day}
+  if(terms.sub&&B.alive&&owner.includes(b)){memo(b,a,'subjugated',-15);freeSubject(b);for(const s of subjectsOf(b))freeSubject(s.id);setSubject(b,a,terms.sub,true);B.loy=50;B.subSince=G.day}
+  else if(terms.sub)terms={...terms,sub:null};
   let paid=0,owed=0;if(terms.gold>0){paid=payGold(B,A,terms.gold,'peace');owed=Math.max(0,terms.gold-paid);if(owed>0)addDebt(b,a,owed)}
   endHostilities(w,boundGroup(a,sa),boundGroup(b,sb),'peace');
   peaceCleanup();
@@ -2278,7 +2570,10 @@ function warAssess(me,e){const n=nations[me],w=warOf(me,e);const iq=aiIQ(me),P=p
   return {sc,proj,pressure,will:pressure-proj-resolve,ratio,tr}}
 function alliedHelp(me,e,w){if(!w)return 0;const side=w.att.has(me)?w.att:w.def;let s=0;for(const x of side)if(x!==me&&nations[x].alive&&atWar(x,e))s+=seenArmyPower(me,x)*(sameBloc(x,me)?.9:.6);return s}
 // does b accept terms that give a the advantage? (works for the player's proposals and between AI nations alike)
-function peaceVerdict(a,b,terms){if(!warOf(a,b))return {ok:false,why:'notwar',margin:-99};if(terms.sub&&(!subjectFits(a,b,terms.sub)||nations[b].overlord>=0||terms.sub!=='tributary'&&subjectsOf(b).length))return {ok:false,why:'subject',margin:-99};
+function survivesTerms(a,b,terms){
+  const ceded=new Set(termProvs(a,b,terms));return !ceded.size||owner.some((o,p)=>o===b&&!ceded.has(p))
+}
+function peaceVerdict(a,b,terms){if(!warOf(a,b))return {ok:false,why:'notwar',margin:-99};if(terms.sub&&(!survivesTerms(a,b,terms)||!subjectFits(a,b,terms.sub)||nations[b].overlord>=0||terms.sub!=='tributary'&&subjectsOf(b).length))return {ok:false,why:'subject',margin:-99};
   const v=warAssess(b,a),c=peaceCost(a,b,terms);const margin=v.will-c+3;
   return {ok:margin>=0,margin,why:margin>=0?'':v.proj>15?'winning':v.ratio>.9&&occShare(b)>.05?'recover':(G.day-warOf(a,b).start<120)?'too_early':'',cost:c,v}}
 function aiAccepts(a,b,terms){return peaceVerdict(a,b,terms).ok}
@@ -2287,9 +2582,10 @@ function aiRefusal(a,b,terms){return peaceVerdict(a,b,terms).why}
 function bestTerms(a,b){const v=warAssess(b,a);const will=v.will+3;if(will<0)return null;const t={};
   const B=nations[b];let left=will;
   const provs=pickProvinces(a,b,left);if(provs.length){t.provs=provs;left-=peaceCost(a,b,{provs})}
-  if(left>=60&&B.overlord<0&&!subjectsOf(b).length&&subjectFits(a,b,'vassal')){t.sub='vassal';left-=60}
-  else if(left>=40&&B.overlord<0&&!subjectsOf(b).length&&subjectFits(a,b,'protectorate')){t.sub='protectorate';left-=40}
-  else if(left>=30&&B.overlord<0&&subjectFits(a,b,'tributary')){t.sub='tributary';left-=30}
+  const survives=survivesTerms(a,b,t);
+  if(survives&&left>=60&&B.overlord<0&&!subjectsOf(b).length&&subjectFits(a,b,'vassal')){t.sub='vassal';left-=60}
+  else if(survives&&left>=40&&B.overlord<0&&!subjectsOf(b).length&&subjectFits(a,b,'protectorate')){t.sub='protectorate';left-=40}
+  else if(survives&&left>=30&&B.overlord<0&&subjectFits(a,b,'tributary')){t.sub='tributary';left-=30}
   if(left>4&&B.inc>0){const g=Math.floor(Math.min(left,30)/40*Math.max(20,B.inc*12)/10)*10;const cap=Math.round(Math.max(0,B.gold)*.6+Math.max(0,B.inc)*6);if(g>=20)t.gold=Math.min(g,cap)}
   return t}
 const termsEmpty=t=>!t||(!(t.provs&&t.provs.length)&&!t.prov&&!t.sub&&!(t.gold>0));
@@ -2585,7 +2881,7 @@ function rleDec(r){const a=new Array(M.P).fill(-1);let k=0;for(let i=0;i<r.lengt
 function statsMonth(){ensureStats();const P=player;
   if(P>=0&&nations[P]&&nations[P].alive){const n=nations[P];G.hist.push({d:G.day,prov:nationStats(P).prov,pop:Math.round(natPop(P)),inc:Math.round(n.inc),exp:Math.round(n.exp),gold:Math.round(n.gold),army:Math.round(armyPower(P)),exh:Math.round(n.exh*100)});if(G.hist.length>720)G.hist.shift()}
   if(!G.snaps.length||G.day-G.snaps[G.snaps.length-1].d>=1826){G.snaps.push({d:G.day,r:rleEnc(owner)});if(G.snaps.length>24)G.snaps.splice(1,1)}}
-const TLC=[['war',/declares war|declares independence/i],['peace',/^Peace between|gives in to the ultimatum/i],['diplo',/alliance|guarantee|trade route|ultimatum|vassal|tribute|coalition/i],['battle',/^Battle of/],['land',/collapsing|annex|gives .* to |released|captur|conquer/i]];
+const TLC=[['war',/declares war|declares independence/i],['peace',/^Peace between|gives in to the ultimatum/i],['diplo',/alliance|guarantee|trade route|ultimatum|vassal|tribut|protectora|protection|coalition|league|federation|confederation|unifies/i],['battle',/^Battle of/],['land',/collapsing|annex|gives .* to |released|captur|conquer/i]];
 function tlAdd(text,kind){ensureStats();for(const [c,re] of TLC)if(re.test(text)){G.tl.push({d:G.day,c,text,k:kind});if(G.tl.length>600)G.tl.shift();return}}
 let statsTL='all',statsSnap=-1,statsBt='mine';
 function chartCanvas(series,xs,fmtY){const W=320,H=112,c=document.createElement('canvas');c.width=W*2;c.height=H*2;c.style.cssText='width:100%;height:auto;aspect-ratio:320/112;display:block';const x=c.getContext('2d');x.scale(2,2);
@@ -2603,6 +2899,7 @@ function dotMap(snap){const W=320,H=Math.max(80,Math.round(W*M.H/M.W)),c=documen
 function infoStats(host){if(!G||player<0||!nations[player]){host.append(el('div','hintline','Start a game to see statistics.'));return}ensureStats();const n=nations[player],st=G.stats;
   host.append(el('div','ptitle','Campaign statistics'));host.append(el('div','sub',`${n.name} · ${Math.max(0,yearNow()-(dOf(0).getUTCFullYear()))} years played`));
   kv(host,'Battles won / lost',`${st.won||0} / ${st.lost||0}`);kv(host,'Enemy lost / you lost',`${fmt(Math.round(st.dealt||0))} / ${fmt(Math.round(st.suffered||0))} men`);kv(host,'Wars fought',String(st.wars||0));kv(host,'Largest size',(st.peak||0)+' provinces');if(st.peakScore)kv(host,'Best score',fmt(st.peakScore));
+  politicalStats(host,player);
   const H=G.hist;
   host.append(el('h3','','Economy and growth'));
   chartBlock(host,'Gold per month',[{l:'income',c:'#6cc070',v:H.map(h=>h.inc)},{l:'costs',c:'#d9573f',v:H.map(h=>h.exp)}],H);
@@ -2706,7 +3003,7 @@ function settleWhy(id,p){const n=nations[id];if(!landP(p))return 'Nobody can set
   const c=settleCost(p);if(n.gold<c.gold)return `Not enough gold (needs ${c.gold}, you have ${Math.floor(n.gold)}).`;if(n.mp<c.mp)return `Not enough manpower (needs ${c.mp}).`;return null}
 function settle(id,p){const n=nations[id];if(owner[p]>=0||!landP(p)||n.settle.some(s=>s.p===p))return false;if(![...M.nb[p]].some(q=>G.ctrl[q]===id)&&!seaSettle(id,p))return false;const c=settleCost(p);if(n.gold<c.gold||n.mp<c.mp)return false;
   if(n.settle.length>=2+((G.provsOf[id]||[]).length/25|0))return false;addGold(n,-c.gold,'settle');n.mp-=c.mp;n.settle.push({p,days:c.days,sea:![...M.nb[p]].some(q=>G.ctrl[q]===id)});return true}
-function annex(ov,sub){{const pc=(G.provsOf[sub]||[]).length;nations[ov].ae+=Math.min(6,pc*.15)}for(let p=0;p<M.P;p++)if(owner[p]===sub){owner[p]=ov;G.ctrl[p]=ov;G.coreOf[p]=ov}for(const d of G.divs)if(!d.dead&&d.nat===sub)d.nat=ov;_bn=null;addLog(`${nations[ov].name} annexes its vassal ${nations[sub].name}.`,ov===player?'good':'info');dirtyOwn=true;markCtrl()}
+function annex(ov,sub,unifying=false){{const pc=(G.provsOf[sub]||[]).length;nations[ov].ae+=Math.min(6,pc*.15)}for(let p=0;p<M.P;p++)if(owner[p]===sub){owner[p]=ov;G.ctrl[p]=ov;G.coreOf[p]=ov}for(const d of G.divs)if(!d.dead&&d.nat===sub)d.nat=ov;_bn=null;if(!unifying)addLog(`${nations[ov].name} annexes its vassal ${nations[sub].name}.`,ov===player?'good':'info');dirtyOwn=true;markCtrl()}
 function leaveProtection(id){
   const n=nations[id],o=n.overlord,tribute=n.subType==='tributary';
   freeSubject(id);tally('subLeave');addRel(o,id,-20);
@@ -2913,23 +3210,81 @@ function clickProv(p){
 let uiT=0;function uiSoon(){clearTimeout(uiT);uiT=setTimeout(refreshUI,120)}
 function fmt(n){return n.toLocaleString('en-US')}
 function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e}
+function orgPanel(host,id,manage=false){
+  const o=orgOf(id);if(!o)return;
+  const panel=el('div','ncard');
+  panel.style.borderLeft='4px '+(o.kind==='fed'?'solid':'dashed')+' '+orgColour(o);
+  panel.append(el('strong','',o.name),el('div','subline',ORG_NAME[o.kind]+' · '+Math.round(o.coh)+'% cohesion'));
+  kv(panel,'Leader',nations[o.lead].name);
+  const links=el('div','chips');for(const m of o.members)links.append(chip(m));panel.append(links);
+  if(manage&&id===player)panel.append(btn('Leave organisation',()=>{leaveOrg(id,o,true);refreshUI()},'danger'));
+  host.append(panel)
+}
+function politicalStats(host,id,compact=false){
+  const n=nations[id],subs=subjectsOf(id);
+  if(!compact&&n.overlord>=0)kv(host,SUBJECT_NAME[n.subType]+' of',nations[n.overlord].name);
+  if(!compact&&subs.length)for(const kind in SUBJECT_NAME){
+    const matches=subs.filter(s=>s.subType===kind);
+    if(matches.length)kv(host,SUBJECT_NAME[kind]+'s',String(matches.length))
+  }
+  if(!compact&&orgOf(id))kv(host,'Organisation',orgSummary(orgOf(id)));
+  for(const key of ['vassal','protectorate','tributary','levy','fed']){
+    const value=n.ledL?.[key];if(value)kv(host,LEDGER[key]+' last month',(value>0?'+':'')+value.toFixed(1)+' gold')
+  }
+}
+function editOrganisation(id){
+  const o=orgOf(id),choices=[];
+  const eligible=x=>x.alive&&x.id!==id&&!orgOf(x.id)&&(x.overlord<0||x.subType==='tributary')&&
+    !(o?[...o.members]:[id]).some(m=>atWar(x.id,m));
+  const candidates=nations.filter(eligible).sort((a,b)=>a.name.localeCompare(b.name));
+  const groups=(G.orgs||[]).filter(g=>![...g.members].some(m=>atWar(id,m)));
+  const select=el('select');select.setAttribute('aria-label','Organisation partner');
+  for(const x of candidates)select.append(new Option(x.name,x.id));
+  const sel=el('select');sel.setAttribute('aria-label','Existing organisation');
+  for(const g of groups)sel.append(new Option(g.name,g.id));
+  function act(label,fn){choices.push([label,()=>{fn();refreshUI()}])}
+  choices.push(['Cancel',null]);
+  if(o){
+    if(candidates.length)act('Add member',()=>admitMember(o,+select.value));
+    if(o.lead!==id)act('Make leader',()=>{o.lead=id;dirty=true});
+    act(o.kind==='fed'?'Convert to league':'Convert to federation',()=>{
+      o.kind=o.kind==='fed'?'conf':'fed';o.hi=0;o.since=G.day;
+      o.name=orgName(o.kind,o.lead,[...o.members].filter(m=>m!==o.lead));politicalChange()
+    });
+    act('Remove nation',()=>leaveOrg(id,o,true));
+    act('Dissolve',()=>dissolveOrg(o,'Control Mode'))
+  }else{
+    if(candidates.length)for(const kind of ['conf','fed'])act(kind==='conf'?'Found league':'Found federation',()=>makeOrg(kind,id,[+select.value]));
+    if(groups.length)act('Join organisation',()=>admitMember(groups.find(g=>g.id===+sel.value),id))
+  }
+  modal('Organisations · '+nations[id].name,'',choices);
+  const body=$('modalBody').children[1];
+  if(o)body.append(el('p','',orgSummary(o)+' · '+o.members.size+' members'));
+  if(candidates.length)body.append(el('h3','',o?'Add a member':'Found with'),select);
+  if(!o&&groups.length)body.append(el('h3','','Join an existing organisation'),sel);
+  body.append(el('p','small muted','Control changes take effect immediately. League leadership is reviewed each month.'))
+}
 function nationCard(id,editable){
   const n=nations[id],st=nationStats(id),box=el('div','ncard');
   const row=el('div','nm');const sw=el('span','sw');sw.style.background=n.hex;
   if(editable){const inp=el('input');inp.type='text';inp.value=n.name;inp.maxLength=28;inp.setAttribute('aria-label','Nation name');inp.oninput=()=>{const v=inp.value.trim();if(v){n.name=v;computeLabels();dirty=true;miniDirty=true;$('sPlayer').textContent=player>=0?'Playing as '+nations[player].name:'No nation chosen'}};
-    const col=el('input');col.type='color';col.value=n.hex;col.setAttribute('aria-label','Nation colour');col.oninput=()=>{n.hex=col.value;n.rgb=fromHex(col.value);sw.style.background=n.hex;dirty=true;miniDirty=true};row.append(inp,col)}
+    const col=el('input');col.type='color';col.value=n.hex;col.setAttribute('aria-label','Nation colour');col.oninput=()=>{n.hex=col.value;n.rgb=fromHex(col.value);sw.style.background=n.hex;dirtyOwn=true;dirty=true;miniDirty=true};row.append(inp,col)}
   else{row.append(sw,el('strong','',n.name))}
   if(id===player)row.append(el('span','playtag','You'));
   box.append(row);
-  box.append(el('div','subline',n.overlord>=0?(SUBJECT_NAME[n.subType]+' of ')+nations[n.overlord].name:'Independent'));
+  box.append(el('div','subline',n.overlord>=0?(SUBJECT_NAME[n.subType]+' of ')+nations[n.overlord].name:
+    G&&isFedFollower(id)?'Federal member · '+nations[fedOf(id).lead].name+' leads':'Independent'));
+  if(editable&&orgOf(id))box.append(el('div','subline',orgSummary(orgOf(id))));
   const dl=el('dl','stat');const add=(k,v)=>{dl.append(el('dt','',k),el('dd','',v))};
   const subs=subjectsOf(id);
   add('Provinces',fmt(st.prov));add('Area',fmt(st.km)+' km²');add('Capital',n.cap>=0?M.prov.n[n.cap]:'—');add('Neighbours',fmt(st.nbr.length));
-  if(subs.length){add('Vassals',fmt(subs.filter(x=>x.subType==='vassal').length));add('Tributaries',fmt(subs.filter(x=>x.subType==='tributary').length))}box.append(dl);
-  if(subs.length){const c=el('div','chips');subs.forEach(x=>c.append(chip(x.id)));box.append(el('h3','','Subjects'),c)}
+  if(subs.length){add('Vassals',fmt(subs.filter(x=>x.subType==='vassal').length));add('Tributaries',fmt(subs.filter(x=>x.subType==='tributary').length));add('Protectorates',fmt(subs.filter(x=>x.subType==='protectorate').length))}box.append(dl);
+  if(subs.length){const c=el('div','chips');subs.forEach(x=>{const b=chip(x.id);b.append(document.createTextNode(' · '+SUBJECT_NAME[x.subType]));c.append(b)});box.append(el('h3','','Subjects'),c)}
   if(editable){const r=el('div','row');const mk=(l,f,cls)=>{const b=el('button','btn small'+(cls?' '+cls:''),l);b.type='button';b.onclick=f;r.append(b)};
     mk('Make vassal of…',()=>{pendingSub={sub:id,type:'vassal'};setCursor();toolMsg('Click a province of the nation that should become '+n.name+'’s overlord.')});
     mk('Make tributary of…',()=>{pendingSub={sub:id,type:'tributary'};setCursor();toolMsg('Click a province of the nation that '+n.name+' should pay tribute to.')});
+    mk('Make protectorate of…',()=>{pendingSub={sub:id,type:'protectorate'};setCursor();toolMsg('Choose the nation that will protect '+n.name+'.')});
+    if(G&&screen==='game'&&(n.overlord<0||n.subType==='tributary'))mk('Manage organisations…',()=>editOrganisation(id));
     if(n.overlord>=0)mk('Make independent',()=>{freeSubject(id);refreshUI()});
     mk('Set capital',()=>setTool('capital'));box.append(r)}
   return {box,st};
@@ -2979,6 +3334,10 @@ function infoProv(host){
   host.append(el('div','ptitle',M.prov.n[p]),el('div','sub',M.units[M.prov.u[p]]+(M.prov.c[p]>=0?', '+M.countries[M.prov.c[p]]:'')));
   if(waste[p]){host.append(el('div','hintline',waste[p]===1?'Wasteland: nobody can own, settle or cross it.':'Flooded land.'));return}
   kv(host,'Owner',o>=0?nations[o].name:'Unclaimed');
+  if(o>=0){
+    const n=nations[o];if(n.overlord>=0)kv(host,SUBJECT_NAME[n.subType]+' of',nations[n.overlord].name);
+    if(orgOf(o))kv(host,'Organisation',orgSummary(orgOf(o)))
+  }
   if(G&&G.ctrl[p]!==o&&G.ctrl[p]>=0)kv(host,'Occupied by',nations[G.ctrl[p]].name,'bad');
   kv(host,'Terrain',TERR[M.terr[p]].n+(G?' · '+weather(p):''));kv(host,'Area',fmt(M.prov.km[p])+' km²');
   if(ci>=0)kv(host,'City',M.cities[ci][0]+(M.cities[ci][3]>0?' ('+popTxt(M.cities[ci][3]/1000)+')':''));
@@ -3002,7 +3361,8 @@ function infoProv(host){
 function infoNation(host){
   const id=selNation>=0?selNation:player;if(id<0||!nations[id]){host.append(el('div','hintline','Select a nation on the map.'));return}
   const n=nations[id];const {box,st}=nationCard(id,false);host.append(box);if(!G||!n.alive)return;
-  if(id===player){kv(host,'Gold',fmt(Math.round(n.gold)));kv(host,'Income / costs per month',`+${fmt(Math.round(n.inc))} / −${fmt(Math.round(n.exp))}`);kv(host,'Running costs (admin)',fmt(Math.round(n.admin||0))+' gold');
+  orgPanel(host,id,true);
+  if(id===player){politicalStats(host,id,true);kv(host,'Gold',fmt(Math.round(n.gold)));kv(host,'Income / costs per month',`+${fmt(Math.round(n.inc))} / −${fmt(Math.round(n.exp))}`);kv(host,'Running costs (admin)',fmt(Math.round(n.admin||0))+' gold');
     kv(host,'Overextension',Math.round(n.oe*100)+'%',n.oe>.3?'bad':'');kv(host,'War exhaustion',Math.round(n.exh*100)+'%',n.exh>.5?'bad':'');if(n.exh>.05)host.append(el('div','hintline',`War exhaustion lowers morale by up to ${Math.round(n.exh*25)}% and income by up to ${Math.round(n.exh*12)}% while at war. It fades slowly in peace.`));if(n.golden>0)kv(host,'Golden age',Math.ceil(n.golden/365)+' years left','good');
     host.append(el('h3','','Tax rate'));const sg=el('div','seg');['Low','Normal','High'].forEach((l,i)=>{const b=btn(l,()=>{n.tax=i;renderInfo()},n.tax===i?'on':'');sg.append(b)});host.append(sg);
     host.append(el('div','hintline','Low tax raises morale; high tax raises gold but lowers morale.'));
@@ -3013,13 +3373,13 @@ function infoNation(host){
     return}
   const r=rel(player,id);kv(host,'Relations with you',(r>0?'+':'')+Math.round(r),r<-20?'bad':r>20?'good':'');if(G.fog&&id!==player&&!friendly(player,id)&&!spied(player,id))kv(host,'Army strength','Unknown · estimate '+fmt(Math.round(seenArmyPower(player,id)))+' (yours '+fmt(Math.round(armyPower(player)))+')');else kv(host,'Army strength',fmt(Math.round(armyPower(id)))+' (yours '+fmt(Math.round(armyPower(player)))+')');
   if(G.fog&&id!==player&&!friendly(player,id)){if(spied(player,id))host.append(el('div','hintline good','Your spies report everything about their armies, fleets and planes until '+fmtDate(G.spies.get(player*4096+id))+'.'));else{const sr=el('div','row');sr.append(btn('🕵 Send spies ('+spyCost(player,id)+' gold)',()=>{const e=sendSpies(player,id);if(e)toast(e,'bad');else toast('Spies sent: you now see all of '+nations[id].name+'’s units for about 6 months.','good');dirty=true;renderInfo()}));host.append(sr,el('div','hintline','Spies reveal all of this nation’s armies, fleets and planes, with their exact units, for about 6 months. They may be caught, which hurts relations.'))}}
-  if(n.overlord>=0)kv(host,'Loyalty',Math.round(n.loy)+'%');
+  if(n.overlord>=0){kv(host,'Loyalty',Math.round(n.loy)+'%');kv(host,'Subject dues',subjectRate(n)*100+'% · '+(n.lastPay||0).toFixed(1)+' gold last paid')}
   if(n.allies.size){const c=el('div','chips');[...n.allies].filter(a=>nations[a].alive).forEach(a=>c.append(chip(a)));host.append(el('h3','','Allies'),c)}
   if(player<0)return;host.append(el('h3','','Diplomacy'));{const gb=guarOf(id);if(gb.length)kv(host,'Guaranteed by',gb.map(g=>g===player?'You':nations[g].name).join(', '),gb.includes(player)?'good':'')}const row=el('div','row');const P=player,truce=G.truce.get(rk(P,id))>G.day;
-  const meV=nations[P].overlord>=0&&nations[P].subType!=='tributary';
-  if(meV&&!atWar(P,id))host.append(el('div','hintline warn',`As a dependent of ${nations[nations[P].overlord].name}, you cannot declare war or make alliances on your own.`));
+  const meV=isFollower(P);
+  if(isFedFollower(P))host.append(el('div','hintline warn','Your federation leader conducts foreign policy.'));else if(meV&&!atWar(P,id))host.append(el('div','hintline warn',`As a dependent of ${nations[nations[P].overlord].name}, you cannot declare war or make alliances on your own.`));
   if(atWar(P,id)){kv(host,'War score',(pairScore(P,id)>0?'+':'')+pairScore(P,id));if(G.enemies[P].size>=2)row.append(btn('Peace conference…',()=>conferenceModal(),'',false,'Talk to all your enemies at once'));row.append(btn('Negotiate peace',()=>peaceModal(id),'primary',meV&&atWar(nations[P].overlord,id)&&id!==nations[P].overlord,'Your overlord decides on peace in its wars'))}
-  else{row.append(btn('Declare war',()=>modal('Declare war?',`<p>Declare war on ${esc(n.name)}? Its allies and vassals may join against you.</p>`,[['Cancel',null],['Declare war',()=>{if(!vGate(P,'war',id)){toast('Your overlord does not allow this war.','bad');return}if(isFedFollower(P)){toast('Your federation conducts foreign policy: only its leader can declare war.','bad');return}declareWar(P,id);renderInfo()}]]),'danger',truce||sameBloc(P,id)||allied(P,id)||meV,truce?`Truce in force (${Math.ceil((G.truce.get(rk(P,id))-G.day)/30)} months left)`:meV?'Vassals cannot declare war':''));
+  else{row.append(btn('Declare war',()=>modal('Declare war?',`<p>Declare war on ${esc(n.name)}? Its allies, guarantors, subjects and political partners may join against you.</p>`,[['Cancel',null],['Declare war',()=>{if(!vGate(P,'war',id)){toast('Your overlord does not allow this war.','bad');return}if(isFedFollower(P)){toast('Your federation conducts foreign policy: only its leader can declare war.','bad');return}declareWar(P,id);renderInfo()}]]),'danger',truce||sameBloc(P,id)||allied(P,id)||meV,truce?`Truce in force (${Math.ceil((G.truce.get(rk(P,id))-G.day)/30)} months left)`:meV?'Your foreign policy is delegated':''));
     if(allied(P,id))row.append(btn('Break alliance',()=>{cutAlliance(P,id);renderInfo()}));
     else row.append(btn('Propose alliance',()=>{const me=nations[P];me.allyAsk=me.allyAsk||{};if(G.day-(me.allyAsk[id]??-9999)<180)return toast('You proposed recently. Wait a few months.','bad');me.allyAsk[id]=G.day;if(!vGate(P,'ally',id)){toast('Your overlord does not allow this alliance.','bad');return}if(allyAccepts(id,P)){formAlliance(P,id)}else toast(rel(id,P)>-10?`${n.name} refuses the alliance. It does not see enough benefit for itself right now.`:`${n.name} refuses the alliance. Improve relations first.`,'bad');renderInfo()},'',sameBloc(P,id)||meV||atWar(nations[P].overlord,id)||nations[P].allies.size>=3||n.allies.size>=3,'A nation can have at most 3 allies'));
     if(!atWar(P,id)&&!friendly(P,id)){if(hasAccess(P,id))row.append(btn('Give up our military access',()=>{endAccess(P,id,'you gave it up');renderInfo()}));else row.append(btn('Ask for military access',()=>{const me=nations[P];me.accAsk=me.accAsk||{};if(G.day-(me.accAsk[id]??-9999)<365)return toast('You asked recently. Wait a year between requests.','bad');me.accAsk[id]=G.day;const r=accessWillAccept(P,id);if(r.ok){grantAccess(P,id);addRel(P,id,5);toast(`${n.name} lets your armies pass through its land.`,'good')}else toast(`${n.name} refuses: ${r.why}.`,'bad');renderInfo()},'',meV,'Lets your armies move through their land without an alliance'));
@@ -3030,17 +3390,37 @@ function infoNation(host){
     {const on=!!(G.noTransit&&G.noTransit[P]&&G.noTransit[P].has(id));if(P!==id&&!atWar(P,id))row.append(btn(on?'Open borders to their trade':'Close borders to their trade',()=>{toggleTransit(P,id);renderInfo()},on?'on':'',false,on?'Their trade may cross your land again; you earn tolls on it.':'Their trade routes may no longer cross your land. They must detour or lose the route. Relations suffer.'))}
     {const on=(G.sepAid||[]).some(a=>a.by===P&&a.tgt===id),w=sepAidWhy(P,id);if(!friendly(P,id))row.append(btn(on?'Stop funding separatists':'Fund separatists',()=>{toggleSepAid(P,id);renderInfo()},on?'on':'',!on&&!!w,w||`Costs ${SEP.aidCost} gold a month. Raises separatism among ${n.name}'s minorities; ${Math.round(SEP.aidFind*100)}% a month it is discovered.`))}
     {const po=orgOf(P),to=orgOf(id);
-      if(!po&&!to&&!atWar(P,id)&&nations[P].overlord<0&&n.overlord<0)row.append(btn('Propose league',()=>{proposeOrg('conf',P,id);renderInfo()},'',false,'A confederation: members stand by each other when attacked and trade 20% better. Everyone keeps their own diplomacy.'),btn('Propose federation',()=>{proposeOrg('fed',P,id);renderInfo()},'',false,'A federation led by the strongest member: one foreign policy, a 5% levy shared back as grants; after 10 years of very high cohesion it may unify.'));
-      if(!po&&to&&nations[P].overlord<0)row.append(btn('Ask to join the '+to.name,()=>{askJoinOrg(P,to);renderInfo()}));
+      if(!po&&!to&&!atWar(P,id)&&!meV&&!isFollower(id))row.append(btn('Propose league',()=>{proposeOrg('conf',P,id);renderInfo()},'',false,'A confederation: members stand by each other when attacked and trade 20% better. Everyone keeps their own diplomacy.'),btn('Propose federation',()=>{proposeOrg('fed',P,id);renderInfo()},'',false,'A federation led by the strongest member: one foreign policy, a 5% levy shared back as grants; after 10 years of very high cohesion it may unify.'));
+      if(!po&&to&&!meV&&![...to.members].some(m=>atWar(P,m)))row.append(btn('Ask to join the '+to.name,()=>{askJoinOrg(P,to);renderInfo()}));
       if(po&&po.members.has(id))row.append(btn('Leave the '+po.name,()=>{leaveOrg(P,po,true);renderInfo()}))}
     row.append(btn('Send gift (50 gold)',()=>{if(nations[P].gold<50)return toast('Not enough gold.','bad');payGold(P,id,50,'gift');addRel(P,id,15);toast(`Relations with ${n.name} improve.`,'good');renderInfo()}));
-    const ratio=sidePower(P)/(perceivedSide(P,id)+1);
-    if(n.overlord<0&&!subjectsOf(id).length&&!atWar(P,id)&&nations[P].overlord<0){const wait=subAskAllowed(P,id);
+    if(!meV&&!isFedFollower(P)&&!isFollower(id)&&!sameBloc(P,id)&&!allied(P,id)&&!n.guar?.has(P)){
+      const wait=subAskAllowed(P,id);
+      row.append(btn('Request guarantee',()=>{askGuarantee(P,id);renderInfo()},'',!!wait||n.guar?.size>=3,wait||'Ask for a defensive commitment without payments or political control.'))
+    }
+    if(n.overlord<0&&!subjectsOf(id).length&&!atWar(P,id)&&nations[P].overlord<0&&!isFedFollower(P)&&!isFedFollower(id)){const wait=subAskAllowed(P,id);
       row.append(btn('Demand tribute',()=>{demandSubject(P,id,'tributary');renderInfo()},'',!!wait,wait||`They weigh your strength and reach, their own security, trust and pride.`),
         btn('Demand vassalage',()=>{demandSubject(P,id,'vassal');renderInfo()},'',!!wait,wait||'Vassals pay 25% and follow you to war: only very weak, trusting or threatened nations accept.'),
-        btn('Offer protection',()=>{offerProtection(P,id);renderInfo()},'',!!wait,wait||'A threatened nation may accept you as protector: it pays 5% and you must defend it.'))}
-    if((nations[P].overlord<0||switchAllowed(nations[P])&&nations[P].overlord!==id)&&n.overlord<0&&!subjectsOf(P).length&&!atWar(P,id)){const wait=subAskAllowed(P,id);row.append(btn('Ask for protection',()=>{seekProtection(P,id);renderInfo()},'',!!wait,wait||'Become their protectorate: you pay 5% of income and they defend you.'))}}
-  if(n.overlord===P){if(n.subType==='vassal'){for(const r of (G.vreq||[]).filter(r=>r.vas===id)){row.append(el('div','hintline',vReqText(r)));row.append(btn('Approve',()=>{vResolve(r,true);renderInfo()},'primary'),btn('Deny',()=>{vResolve(r,false);renderInfo()}))}if(n.allies.size)row.append(btn("Vassal's alliances…",()=>vCutModal(id)))}if(n.subType==='vassal')row.append(btn('Annex',()=>{annex(P,id);renderInfo()},'',n.loyM<360,`Needs 30 years of high loyalty (${Math.floor(n.loyM/12)} so far)`));row.append(btn('Release',()=>{freeSubject(id);addRel(P,id,30);renderInfo()}))}
+        btn('Offer protection',()=>{offerProtection(P,id);renderInfo()},'',!!wait||!!pactBlock(id,P,'protectorate'),wait||pactBlock(id,P,'protectorate')||'A threatened nation may accept you as protector: it pays 5% and you must defend it.'))}
+  }
+  const me=nations[P];
+  if(n.overlord<0&&!atWar(P,id)&&!subjectsOf(P).length&&!isFedFollower(P)&&!isFedFollower(id)&&
+     (me.overlord<0||me.overlord===id||switchAllowed(me))){
+    for(const kind of Object.keys(REQUEST_NAME)){
+      if(me.overlord===id&&me.subType===kind)continue;
+      const wait=subAskAllowed(P,id)||pactBlock(P,id,kind);
+      const label=me.overlord===id?'Change to '+SUBJECT_NAME[kind]:REQUEST_NAME[kind];
+      row.append(btn(label,()=>{
+        const warn=me.overlord>=0&&me.overlord!==id?' Switching costs 40 relations with your former overlord.':'';
+        const group=orgOf(P)&&kind!=='tributary'?' You will leave your organisation.':'';
+        modal(label+'?',`<p>${esc(n.name)} would be your overlord. ${PACT_TEXT[kind]}${warn}${group}</p><p class="small muted">Requests to this country share a 730-day cooldown, even if refused.</p>`,
+          [['Cancel',null],['Send request',()=>{seekProtection(P,id,kind);refreshUI()}]])
+      },'',!!wait,wait||PACT_TEXT[kind]))
+    }
+  }
+  if(n.overlord===P){
+    if(n.subType==='protectorate'&&n.allies.size)row.append(btn("Protectorate's alliances…",()=>vCutModal(id)));
+    if(n.subType==='vassal'){for(const r of (G.vreq||[]).filter(r=>r.vas===id)){row.append(el('div','hintline',vReqText(r)));row.append(btn('Approve',()=>{vResolve(r,true);renderInfo()},'primary'),btn('Deny',()=>{vResolve(r,false);renderInfo()}))}if(n.allies.size)row.append(btn("Vassal's alliances…",()=>vCutModal(id)))}if(n.subType==='vassal')row.append(btn('Annex',()=>{annex(P,id);renderInfo()},'',n.loyM<360,`Needs 30 years of high loyalty (${Math.floor(n.loyM/12)} so far)`));row.append(btn('Release',()=>{freeSubject(id);addRel(P,id,30);renderInfo()}))}
   host.append(row);
 }
 function infoArmy(host){
@@ -3388,7 +3768,9 @@ async function applySave(rec){
   catch(e){console.warn(e);$('loading').hidden=true;toast('This save could not be loaded.','bad')}}
 // Saves made by older versions lack newer fields. Everything new is defaulted here, so old saves keep working.
 const SAVE_VER=2;
-function migrateSave(){tradeAccessCache=null;visC.clear();fogSig=null;const v=G.ver||1;
+function migrateSave(){perimeterCache=null;tradeAccessCache=null;
+  for(const n of nations)if(n.overlord>=0){n.loy??=50;n.loyM??=0;n.lastPay??=0}
+  visC.clear();fogSig=null;const v=G.ver||1;
   if(!G.cbat)G.cbat=new Uint8Array(M.P);
   modalQ=[];modalCur=null;$('modal').hidden=true;G.pending=false; // a modal cannot survive a reload; never let an old open question block new ones
   for(const n of nations){if(n.led==null)n.led={};if(n.golden<0)n.golden=0;if(n.vac<0)n.vac=0}
@@ -3458,7 +3840,7 @@ const GOALS=[
  {id:'navy20',n:'Have 20 warships',pts:60,chk:()=>G.fleets.reduce((s,f)=>s+(!f.dead&&f.nat===player?fstats(f).war:0),0)>=20,prog:()=>`${G.fleets.reduce((s,f)=>s+(!f.dead&&f.nat===player?fstats(f).war:0),0)} / 20`},
  {id:'air60',n:'Have 60 planes',pts:60,chk:()=>G.wings.reduce((s,w)=>s+(!w.dead&&w.nat===player?wcount(w):0),0)>=60,prog:()=>`${G.wings.reduce((s,w)=>s+(!w.dead&&w.nat===player?wcount(w):0),0)} / 60`},
  {id:'ally',n:'Form an alliance',pts:30,chk:()=>(nations[player].allies||new Set()).size>0,prog:()=>''},
- {id:'subject',n:'Make another nation your vassal or tributary',pts:80,chk:()=>subjectsOf(player).length>0,prog:()=>''},
+ {id:'subject',n:'Gain a vassal, tributary or protectorate',pts:80,chk:()=>subjectsOf(player).length>0,prog:()=>''},
  {id:'top1',n:'Be number 1 by score',pts:250,chk:()=>rankings()[0].id===player,prog:()=>`now #${rankings().findIndex(r=>r.id===player)+1}`},
  {id:'top5',n:'Reach the top 5 by score',pts:150,chk:()=>rankings().findIndex(r=>r.id===player)<5,prog:()=>`now #${rankings().findIndex(r=>r.id===player)+1}`}];
 function goalsMonth(){if(!G||player<0||!nations[player]||!nations[player].alive)return;G.goals=G.goals||{};const n=nations[player];
@@ -3472,7 +3854,7 @@ function infoGoals(host){if(!G||player<0||!nations[player]){host.append(el('div'
   host.append(el('h3','','Score breakdown'));
   [['Economy','income and factories',p.eco],['Land','grows slowly with size; core land counts most',p.land],['Military','army, warships and planes',p.mil],['Technology','12 per technology',p.tech],['Stability','average morale',p.stab],['Goals','points from goals reached',p.goals]].forEach(([k,t,v])=>{const r=kv(host,k,fmt(Math.round(v)));r.title=t});
   host.append(el('h3','','Rankings'));const l=el('div','dlist');const show=rk.slice(0,10);if(me>=10)show.push(rk[me]);
-  show.forEach(r=>{const i=rk.indexOf(r);const row=el('div','drow');const sw=el('span','t',`#${i+1}  ${nations[r.id].name}`);if(r.id===player)row.style.outline='1px solid var(--accent, #d6a74f)';row.append(sw,el('span','small muted',fmt(r.s)));row.onclick=()=>{selNation=r.id;rebuildSel();setTab('nation');dirty=true};l.append(row)});host.append(l);
+  show.forEach(r=>{const i=rk.indexOf(r);const row=el('div','drow');const sw=el('span','t',`#${i+1}  ${nations[r.id].name}${subText(r.id)}`);if(orgOf(r.id))sw.title=orgSummary(orgOf(r.id));if(r.id===player)row.style.outline='1px solid var(--accent, #d6a74f)';row.append(sw,el('span','small muted',fmt(r.s)));row.onclick=()=>{selNation=r.id;rebuildSel();setTab('nation');dirty=true};l.append(row)});host.append(l);
   host.append(el('h3','',`Goals (${Object.keys(G.goals||{}).length} of ${GOALS.length})`));const gl=el('div','dlist');
   for(const g of GOALS){const done=G.goals&&G.goals[g.id]!=null;const row=el('div','drow');row.style.cursor='default';row.append(el('span','t',(done?'✓ ':'')+g.n),el('span','small muted',done?`+${g.pts} · ${fmtDate(G.goals[g.id])}`:`+${g.pts}`));
     if(!done){let pr='';try{pr=g.prog()}catch(e){}if(pr)row.append(el('span','m',pr))}if(done)row.style.opacity=.75;gl.append(row)}host.append(gl)}
@@ -3687,6 +4069,8 @@ function drawSeaCtl(){const S=M.sea;if(seaCanvas&&(seaCanvas.width!==S.w||seaCan
 let seaCanvas=null;
 function infoDiplo(host){
   if(!G||player<0)return;const P=player;const wars=G.wars.filter(w=>w.att.has(P)||w.def.has(P));
+  orgPanel(host,P,true);
+  const guarantees=guarOf(P);if(guarantees.length)kv(host,'Guaranteed by',guarantees.map(x=>nations[x].name).join(', '));
   host.append(el('h3','','Your wars'));if(!wars.length)host.append(el('div','hintline','You are at peace.'));
   for(const w of wars){const mySide=w.att.has(P)?w.att:w.def,other=mySide===w.att?w.def:w.att;const box=el('div','ncard');box.append(el('strong','',[...other].map(x=>nations[x].name).join(', ')));
     box.append(el('div','sub','Since '+fmtDate(w.start)+(mySide.size>1?' · with '+[...mySide].filter(x=>x!==P).map(x=>nations[x].name).join(', '):'')));
@@ -3705,8 +4089,12 @@ function infoDiplo(host){
   {host.append(el('h3','','Military access'));const mine=[],theirs=[];if(G.access)for(const k of G.access.keys()){const a=Math.floor(k/4096),b=k%4096;if(!nations[a]||!nations[b]||!nations[a].alive||!nations[b].alive||atWar(a,b))continue;if(a===P)mine.push(b);else if(b===P)theirs.push(a)}
     const lst=(t,arr,none)=>{host.append(el('div','small muted',t));if(arr.length){const c=el('div','chips');arr.forEach(x=>c.append(chip(x)));host.append(c)}else host.append(el('div','hintline',none))};
     lst('You may march through:',mine,'Nobody. Ask for access from a nation’s page.');lst('May march through your land:',theirs,'Nobody.')}
-  const subs=subjectsOf(P);host.append(el('h3','','Subjects'));if(subs.length){for(const s of subs){const r=el('div','kv');r.append(el('span','',(s.subType==='vassal'?'♛ ':'◎ ')+s.name));r.append(el('b','',s.subType==='vassal'?'loyalty '+Math.round(s.loy)+'%':'tributary'));host.append(r)}}else host.append(el('div','hintline','None. Win wars or demand tribute to gain subjects.'));
-  host.append(el('h3','','Neighbours'));const l=el('div','nlist');for(const x of neighbours(P).sort((a,b)=>rel(P,a)-rel(P,b))){const d=el('div','r');const sw=el('span','sw');sw.style.background=nations[x].hex;const rv=Math.round(rel(P,x));d.append(sw,el('span','n',nations[x].name+(atWar(P,x)?' ⚔':'')),el('span','v',(rv>0?'+':'')+rv),el('span','v',fmt(Math.round(seenArmyPower(P,x)))));d.onclick=()=>{selNation=x;rebuildSel();dirty=true;setTab('nation')};l.append(d)}host.append(l);
+  const subs=subjectsOf(P);host.append(el('h3','','Subjects'));
+  if(subs.length)for(const s of subs){
+    const r=el('div','kv');r.append(chip(s.id),el('b','',SUBJECT_NAME[s.subType]+' · '+Math.round(s.loy)+'% loyal · '+(s.lastPay||0).toFixed(1)+' gold'));
+    host.append(r)
+  }else host.append(el('div','hintline','None. You can receive voluntary requests, offer protection or negotiate terms.'));
+  host.append(el('h3','','Neighbours'));const l=el('div','nlist');for(const x of neighbours(P).sort((a,b)=>rel(P,a)-rel(P,b))){const d=el('div','r');const sw=el('span','sw');sw.style.background=nations[x].hex;const rv=Math.round(rel(P,x));d.append(sw,el('span','n',nations[x].name+subText(x)+(atWar(P,x)?' ⚔':'')),el('span','v',(rv>0?'+':'')+rv),el('span','v',fmt(Math.round(seenArmyPower(P,x)))));d.onclick=()=>{selNation=x;rebuildSel();dirty=true;setTab('nation')};l.append(d)}host.append(l);
 }
 function peaceModal(e){const P=player;
   if(followerIn(P,e)||followerIn(e,P))return toast('Negotiate with the leader of the war effort.','bad');
@@ -3737,7 +4125,7 @@ function peaceModal(e){const P=player;
   const out=el('p','');c.append(out);function upd(){
     if(!validGold()){out.className='bad';out.textContent='Use a whole amount of gold, zero or more.';return}
     const cd=peaceWait(e);if(cd>0){out.className='bad';out.textContent=`They refused recently. Wait ${cd} more days before proposing again.`;return}const v=peaceVerdict(P,e,terms);out.className=v.ok?'good':'bad';
-    out.textContent=v.ok?(v.margin>8?'They will accept.':'They will accept, though only just.'):v.why==='subject'?'They will refuse: check your reach and their existing dependencies.':v.why==='too_early'?'They will refuse: the war is young and they are not beaten.':v.why==='winning'?'They will refuse: they expect to keep winning.':v.why==='recover'?'They will refuse: they expect to win back what they lost.':'They will refuse these terms. Ask for less.'}upd()}
+    out.textContent=v.ok?(v.margin>8?'They will accept.':'They will accept, though only just.'):v.why==='subject'?'They will refuse: check reach, existing dependencies and that they retain territory.':v.why==='too_early'?'They will refuse: the war is young and they are not beaten.':v.why==='winning'?'They will refuse: they expect to keep winning.':v.why==='recover'?'They will refuse: they expect to win back what they lost.':'They will refuse these terms. Ask for less.'}upd()}
 function conferenceModal(){const P=player;const en=[...G.enemies[P]].filter(e=>nations[e].alive&&e!==P&&!followerIn(P,e)&&!followerIn(e,P));if(en.length<2)return toast('You need two independent negotiating partners.','bad');
   const occ=e=>{let c=0;for(let p=0;p<M.P;p++)if(owner[p]===e&&G.ctrl[p]===P)c++;return c};
   const rows=en.map(e=>{const cd=peaceWait(e);const t={prov:false};const ok=aiAccepts(P,e,t),t2={prov:occ(e)>0};const ok2=occ(e)>0&&aiAccepts(P,e,t2);
@@ -3796,7 +4184,7 @@ function seaOrderAt(wx,wy){const z=zoneAt(wx,wy);if(z<0)return false;let n=0;for
 function renderCtl(){const host=$('gCtlNation');host.textContent='';if(!control)return;
   if(selNation>=0&&nations[selNation]&&nations[selNation].alive){const {box}=nationCard(selNation,true);const r=el('div','row');
     const del=el('button','btn small danger','Delete nation');del.type='button';del.onclick=()=>{for(let p=0;p<M.P;p++)if(owner[p]===selNation)owner[p]=-1;selNation=-1;dirtyOwn=true;dirty=true;refreshUI()};r.append(del);box.append(r);host.append(box)}
-  else host.append(el('div','hintline','Select a nation to rename, recolour, move its capital or make it a vassal or tributary.'))}
+  else host.append(el('div','hintline','Select a nation to rename, recolour, move its capital or manage subjects and organisations.'))}
 function setControl(on){control=on;$('gCtl').hidden=!on;$('gCtlBtn').classList.toggle('on',on);if(on){$('gToolsHost').append($('toolsBox'));setTool('select')}else{$('sToolsHost').append($('toolsBox'));pendingSub=null;tool='select'}renderCtl();setCursor();dirty=true}
 $('gCtlBtn').onclick=()=>setControl(!control);$('gCtlClose').onclick=()=>setControl(false);
 /* ================= screens ================= */

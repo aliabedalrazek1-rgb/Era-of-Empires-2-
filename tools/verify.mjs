@@ -216,6 +216,90 @@ scenario('a player rejection has the same 30 day peace delay',`
 scenario('coalition membership is optional and binds both controllers',`
   player=c;G.coal=[{target:b,members:new Set([a,c,d]),until:1000}];
   const w=declareWar(a,b);return w.att.has(c)&&w.att.has(d)&&atWar(c,b)&&atWar(d,b)`);
+scenario('voluntary vassalage brings the patron into an existing defence at every judgement level',`
+  player=f;
+  const sub=nations.find(n=>n.name==='Belgium'),patron=nations.find(n=>n.name==='France'),enemy=nations.find(n=>n.name==='Germany');
+  const id=sub.id,ov=patron.id,x=enemy.id;
+  G.fog=false;G.day=400;G.divs=[];indexDivs(true);
+  mkArmy(id,sub.cap,{inf:2});mkArmy(x,enemy.cap,{inf:70});mkArmy(ov,patron.cap,{inf:200});
+  G.rel.set(rk(id,ov),90);G.rel.set(rk(id,x),-80);
+  const w=declareWar(x,id,true,true);indexDivs(true);
+  for(let iq=1;iq<=5;iq++){
+    sub.iq=iq;const choice=securityChoice(sub);
+    if(choice?.kind!=='vassal'||choice.x!==ov)return false
+  }
+  if(!considerSecurity(sub)||!w.def.has(ov)||!atWar(ov,x)||!followerIn(id,x))return false;
+  return sub.subType==='vassal'&&sub.overlord===ov&&G.tally.sub_request_vassal===1&&!!subAskAllowed(id,ov)`);
+scenario('a dominant country keeps sovereignty when a weak neighbour offers little',`
+  player=f;G.divs=[];mkArmy(a,A.cap,{inf:500});indexDivs(true);
+  for(let iq=1;iq<=5;iq++){
+    A.iq=iq;const c=securityChoice(A);if(c&&PACT_TEXT[c.kind])return false
+  }
+  return A.overlord<0`);
+scenario('requests respect truces, cooldowns and voluntary renegotiation',`
+  const x=neighbours(a)[0];player=x;
+  const w=declareWar(c===x?d:c,a,true,true),enemy=w.lead[0];
+  G.truce.set(rk(x,enemy),G.day+365);
+  if(!pactBlock(a,x,'vassal')||seekProtection(a,x,'vassal'))return false;
+  const show=modal;let buttons;
+  try{
+    modal=(title,body,b)=>buttons=b;
+    if(!seekProtection(a,x,'protectorate'))return false;
+    buttons[1][1]();
+    if(A.subType!=='protectorate'||w.def.has(x)||seekProtection(a,x,'tributary'))return false;
+    G.day+=SUB_GAP;
+    if(!seekProtection(a,x,'tributary'))return false;
+    buttons[1][1]();
+    return A.subType==='tributary'&&A.overlord===x&&!isFollower(a)&&!G.pending
+  }finally{modal=show}`);
+scenario('protectorates leave organisations and defend without joining offensives',`
+  const o=makeOrg('conf',b,[c,d]);
+  if(setSubject(c,a,'protectorate')||orgOf(c)||o.members.size!==2)return false;
+  const attack=declareWar(a,f,true,true),defence=declareWar(b,c,true,true);
+  return !attack.att.has(c)&&defence.def.has(a)&&defence.def.has(c)&&
+    subText(c).includes('protectorate')&&subjectRate(C)===.05&&admitMember(o,c)===false`);
+scenario('subject ledgers balance for all three tax shares',`
+  player=a;
+  for(const [id,k] of [[b,'vassal'],[c,'protectorate'],[d,'tributary']])setSubject(id,a,k);
+  monthTick();
+  // The subject may leave during the same monthly review, after paying.
+  for(const [n,k,rate] of [[B,'vassal',.25],[C,'protectorate',.05],[D,'tributary',.08]]){
+    const due=n.ledL.tax*rate;
+    if(!(due>0)||!(Math.abs(A.ledL[k]-due)<1e-6&&Math.abs(n.ledL[k]+due)<1e-6))return false
+  }
+  return true`);
+scenario('cession of all land cannot also create a subject',`
+  declareWar(a,b,true,true);
+  const terms={provs:[...G.provsOf[b]],sub:'protectorate'};
+  if(peaceVerdict(a,b,terms).why!=='subject')return false;
+  makePeace(a,b,terms);return B.overlord<0&&!owner.includes(b)`);
+scenario('organisation paths exclude shared edges and update after annexation or withdrawal',`
+  const id=name=>nations.find(n=>n.name===name).id;
+  const fr=id('France'),es=id('Spain'),se=id('Sweden'),de=id('Germany');
+  const o=makeOrg('conf',fr,[es,se]);rebuildOwnership();
+  const join=joinArcs;let arcs;
+  try{
+    joinArcs=list=>{arcs=new Set(list);return join(list)};
+    const first=orgEdges();if(first!==orgEdges())return false;
+    let shared=0,coast=0;
+    for(let i=0;i<M.arcs.length;i++){
+      const left=polKey(M.A[i]),right=polKey(M.B[i]);
+      if(arcs.has(i)!==(o.members.has(left)!==o.members.has(right)))return false;
+      if(left===fr&&right===es||left===es&&right===fr)shared++;
+      if(arcs.has(i)&&(left===se||right===se))coast++
+    }
+    const p=nations[es].cap;G.ctrl[p]=de;rebuildOccupations();
+    if(!shared||!coast||orgEdges()!==first)return false;
+    owner[p]=de;rebuildOwnership();const second=orgEdges();
+    if(first===second)return false;
+    leaveOrg(se,o);if(second===orgEdges()||orgEdges().byNation.has(se))return false;
+    dissolveOrg(o);return !orgEdges().paths.size
+  }finally{joinArcs=join}`);
+scenario('separate organisation and subject data survive graph serialisation',`
+  setSubject(b,a,'protectorate');makeOrg('fed',a,[c,d]);orgEdges();
+  const restored=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G}))));
+  return restored.nations[b].subType==='protectorate'&&restored.nations[b].overlord===a&&
+    restored.G.orgs[0].members.has(c)&&restored.G.orgs[0].lead===a&&!restored.G.orgs[0].paths`);
 scenario('manual links and generated values',`
   manual();const ids=new Set(MSEC.map(s=>s.id));
   return ids.size===MSEC.length&&ids.size>=45&&MSEC.every(s=>

@@ -93,7 +93,7 @@ export async function boot(opts) {
   const timers = [];
   const ctx = {
     console, Math: Object.create(Math), Date, JSON, Map, Set, WeakMap, WeakSet, Promise, Symbol, Proxy, Reflect, Error, TypeError, RangeError,
-    Array, Object, Number, String, Boolean, RegExp, Function, BigInt, Infinity, NaN, isNaN, isFinite, parseInt, parseFloat,
+    Array, Number, String, Boolean, RegExp, Function, BigInt, Infinity, NaN, isNaN, isFinite, parseInt, parseFloat,
     Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, ArrayBuffer, DataView,
     atob, btoa, TextEncoder, TextDecoder, structuredClone, queueMicrotask, Blob, Response, CompressionStream, DecompressionStream,
     performance, document: doc, Path2D, Image: function () { return anyObj('img') }, Option: function () { return anyObj('option') }, Event: function () { return {} }, ResizeObserver: function () { return { observe() { } } },
@@ -176,6 +176,21 @@ export async function run(opts) {
   E(`{const o=addNation("Observer",-1);initNation(o);o.alive=false;G.enemies[o.id]=new Set();player=o.id;running=false;indexDivs();G.planLog=[]}`);
   if(opts.fog) E('G.fog=true');
   const S = E(METRIC_FNS);
+  // Capture accepted requests without consuming any random numbers or saving a game log.
+  E(`(()=>{
+    const records=globalThis.__simState.pacts=[];
+    if(typeof acceptProtection!=='function')return;
+    const accept=acceptProtection;
+    acceptProtection=function(sub,ov,kind='protectorate'){
+      const n=nations[sub],record={day:G.day,sub:n.name,patron:nations[ov].name,kind,
+        previous:n.subType,ownLand:G.provsOf[sub].length,patronLand:G.provsOf[ov].length,
+        ownPower:Math.round(armyPower(sub)),patronPower:Math.round(armyPower(ov)),
+        enemies:[...G.enemies[sub]].map(x=>nations[x].name)};
+      const ok=accept(sub,ov,kind);
+      if(ok&&records.length<300)records.push(record);
+      return ok
+    }
+  })()`);
   const timeDay = [], timeMonth = [];
   // wrap monthTick to time it
   E(`(function(){const orig=monthTick; monthTick=function(){const t=performance.now(); orig(); globalThis.__simState.ms.month.push(performance.now()-t)}})()`);
@@ -215,6 +230,7 @@ export async function run(opts) {
     wars: { ended: durs.length, active: S.wars.size, medianDays: durs[durs.length >> 1] || 0, p90Days: durs[Math.floor(durs.length * .9)] || 0, over900: durs.filter(x => x > 900).length, endReasons: E('JSON.stringify(G.warEndStats||{})') },
     births: { count: births.length, avgInit: +avg(births.map(b => b.init)).toFixed(1), maxInit: Math.max(0, ...births.map(b => b.init)), survived: births.filter(b => b.dead === null).length, grewTo20: births.filter(b => b.max >= 20).length },
     navy: E('JSON.stringify({landings:G.landN||0,stat:G.navStat||{},transports:G.fleets.filter(f=>!f.dead).reduce((s,f)=>s+(f.ships.tr||0),0)})'),
+    pacts: S.pacts,
     tally: E('JSON.stringify(G.tally||{})'),
     plans: E('JSON.stringify((G.planLog||[]).slice(0,400).map(x=>[x[0],nations[x[1]].name,x[2],x[3]]))'),
     final: S.yearly[S.yearly.length - 1] || null,
