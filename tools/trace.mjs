@@ -1,11 +1,12 @@
 // Exact behaviour comparison between two builds of the game.
 //
-//   node tools/trace.mjs --ref ../ref-checkout --work . --maps europe,world --years 4 --seeds 1,2 --fog 1,0 [--iq 1,2,3,4,5] [--probe 30] [--play France] [--cache dir]
+//   node tools/trace.mjs --ref ../ref-checkout --work . --maps europe,world --years 4 --seeds 1,2 --fog 1,0 [--iq 1,2,3,4,5] [--probe 30] [--slice 1] [--play France] [--cache dir]
 //
 // Both builds play the same seeded campaign headless. After every day the complete game state is hashed (every nation and
 // everything in G, including the order of Maps and Sets, floats bit for bit) together with the number of random numbers drawn.
 // Scores and choices made by the AI are logged with their arguments and results. Any difference at all is a failure, and the
 // first differing day is replayed to name the fields and decisions that differ.
+// --slice 1 pauses the new build's turns at every possible point, with a screen reading the game in between.
 // --probe N additionally asks every nation's estimates and judgements directly every N days and compares the answers.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +15,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const self = fileURLToPath(import.meta.url), here = path.dirname(self);
-const a = { ref: null, work: path.resolve(here, '..'), maps: 'europe', years: '2', seeds: '1', fog: '1', iq: '0', probe: '0', play: '', cache: path.join(os.tmpdir(), 'eoe-trace'), child: '', dump: '-1', start: 'today', difficulty: 'normal', diff: '' };
+const a = { ref: null, work: path.resolve(here, '..'), maps: 'europe', years: '2', seeds: '1', fog: '1', iq: '0', probe: '0', slice: '0', play: '', cache: path.join(os.tmpdir(), 'eoe-trace'), child: '', dump: '-1', start: 'today', difficulty: 'normal', diff: '' };
 for (let i = 2; i < process.argv.length; i += 2) { const k = process.argv[i].replace(/^--/, ''); if (!(k in a)) throw new Error('unknown option ' + k); a[k] = process.argv[i + 1] }
 
 if (a.child) await child(); else parent();
@@ -32,7 +33,7 @@ async function child() {
   const t0 = performance.now();
   for (let d = 0; d < days; d++) {
     T.log.length = 0; T.on = true;
-    try { E('dayTick()') } catch (e) { err = String(e && e.stack || e).split('\n').slice(0, 3).join(' ') }
+    try { if (o.slice && !o.ref) T.slice(); else E('dayTick()') } catch (e) { err = String(e && e.stack || e).split('\n').slice(0, 3).join(' ') }
     flush(); T.on = false;
     let probe = 0; if (o.probe && d % o.probe === o.probe - 1) probe = T.probe();
     out.push([T.state(), ctx.__draws, T.hash(T.log), T.log.length, probe].join(','));
@@ -86,6 +87,18 @@ function tracer() {
     const g = function (...args) { const r = fn.apply(this, args); if (T.on) { T.counts[name] = (T.counts[name] || 0) + 1; T.log.push(name, brief(args), brief(r)) } return r };
     try { eval(name + '=g') } catch (e) { } // const functions stay unlogged; their effects are in the state
   }
+  // Pause at every place a turn can pause. Meanwhile act like a screen reading the game, and leave nonsense in the remembered
+  // estimates: if any of it reached the AI the campaigns would part ways.
+  T.slice = () => {
+    while (!stepTurn(-1)) {
+      T.counts['(pauses)'] = (T.counts['(pauses)'] || 0) + 1; const x = nations.find(n => n.alive).id;
+      visionOf(x); neighbours(x); navyPow(x); divsOfNat(x); warStats(); marketAccess(x);
+      const all = new Uint8Array(M.P).fill(1), z = new Uint8Array(M.Z || 0).fill(1);
+      for (const n of nations) visC.set(n.id, { inner: all, outer: all, zin: z, zout: z, zasw: z, day: G.day, g: G, land: null, unseen: null });
+      snC = { g: G, d: G.day, m: { get: () => ({ need: 9, who: x }), set() { } } }; rpC = { g: G, d: G.day, m: { get: () => ({ get: () => ({ land: 1, sea: 1 }) }), set() { } } };
+      pcC = { g: G, k: G.day / 30 | 0, big: [], m: { get: () => [], set() { } } }; if (wsC) wsC.pop.fill(1); navC.a.fill(1e6); for (const a of nbrC.m.values()) a.length = 0; _bn.a.fill([]); tradeAccessCache = { get: () => 0, set() { } };
+    }
+  };
   T.probe = () => {
     const r = [], al = nations.filter(n => n.alive).map(n => n.id);
     for (const x of al) {
@@ -104,7 +117,7 @@ function runOne(dir, key, o, dump = -1) {
   const isRef = key === 'ref', name = [key, o.map, o.seed, o.fog, o.iq, o.years, o.probe, o.play, o.start, o.difficulty, dump].join('_') + '.json', out = path.join(a.cache, name);
   fs.mkdirSync(a.cache, { recursive: true });
   if (isRef && fs.existsSync(out)) return JSON.parse(fs.readFileSync(out, 'utf8'));
-  const r = spawnSync(process.execPath, [self, '--child', JSON.stringify({ ...o, dir, dump, out })], { stdio: ['ignore', 'inherit', 'pipe'], encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [self, '--child', JSON.stringify({ ...o, dir, dump, out, ref: isRef })], { stdio: ['ignore', 'inherit', 'pipe'], encoding: 'utf8' });
   if (r.status !== 0) throw new Error(key + ' failed: ' + r.stderr.slice(-1500));
   return JSON.parse(fs.readFileSync(out, 'utf8'));
 }
@@ -114,14 +127,14 @@ function parent() {
   const ref = path.resolve(a.ref), work = path.resolve(a.work); let bad = 0, runs = 0, days = 0, dec = 0;
   const list = (s, n = true) => s.split(',').map(x => n ? +x : x);
   for (const map of list(a.maps, false)) for (const seed of list(a.seeds)) for (const fog of list(a.fog)) for (const iq of list(a.iq)) {
-    const o = { map, seed, fog, iq, years: +a.years, probe: +a.probe, play: a.play, start: a.start, difficulty: a.difficulty };
-    const r = runOne(ref, 'ref', o), w = runOne(work, 'work', o), n = Math.max(r.out.length, w.out.length);
+    const o = { map, seed, fog, iq, years: +a.years, probe: +a.probe, slice: 0, play: a.play, start: a.start, difficulty: a.difficulty };
+    const r = runOne(ref, 'ref', o), W0 = { ...o, slice: +a.slice }, w = runOne(work, 'work', W0), n = Math.max(r.out.length, w.out.length);
     let d = 0; while (d < n && r.out[d] === w.out[d]) d++;
     runs++; days += d; const made = Object.values(w.counts).reduce((s, x) => s + x, 0); dec += made;
     const label = `${map} seed ${seed} fog ${fog}${iq ? ' judgement ' + iq : ''}${o.play ? ' as ' + o.play : ''}`;
     if (d === n) { console.log(`SAME  ${label}: ${n} days, ${made} logged decisions, end ${JSON.stringify(w.end)}, ${r.ms}→${w.ms} ms`); continue }
     bad++; console.log(`DIFF  ${label}: first at day index ${d}: ref ${r.out[d]} work ${w.out[d]}`);
-    const R = runOne(ref, 'ref', o, d), W = runOne(work, 'work', o, d);
+    const R = runOne(ref, 'ref', o, d), W = runOne(work, 'work', W0, d);
     const keys = [...new Set([...Object.keys(R.parts), ...Object.keys(W.parts)])].filter(k => R.parts[k] !== W.parts[k]);
     console.log('  fields:', keys.slice(0, 25).map(k => `${k} (${R.parts[k]} / ${W.parts[k]})`).join('; '), keys.length > 25 ? `… ${keys.length} in all` : '', R.err, W.err);
     for (let i = 0; i < Math.max(R.log.length, W.log.length); i += 3) if (JSON.stringify(R.log.slice(i, i + 3)) !== JSON.stringify(W.log.slice(i, i + 3))) { console.log('  first differing decision:\n    ref  ' + JSON.stringify(R.log.slice(i, i + 3)).slice(0, 700) + '\n    work ' + JSON.stringify(W.log.slice(i, i + 3)).slice(0, 700)); break }

@@ -199,7 +199,7 @@ export async function run(opts) {
   })()`);
   const timeDay = [], timeMonth = [];
   // wrap monthTick to time it
-  E(`(function(){const orig=monthTick; monthTick=function(){const t=performance.now(); orig(); globalThis.__simState.ms.month.push(performance.now()-t)}})()`);
+  E(`if(typeof monthSteps==='function'){const orig=monthSteps;monthSteps=function*(){const t=performance.now();yield* orig();globalThis.__simState.ms.month.push(performance.now()-t)}}else{const orig=monthTick; monthTick=function(){const t=performance.now(); orig(); globalThis.__simState.ms.month.push(performance.now()-t)}}`);
   const days = Math.round(opts.years * 365.25);
   const t0 = performance.now();
   let err = null;

@@ -525,8 +525,15 @@ function frame(){
   requestAnimationFrame(frame);
   if(!M)return;
   const now=performance.now(),dt=Math.min(.25,(now-(lastT||now))/1000);lastT=now;
-  if(G&&screen==='game'&&running&&!G.over&&$('modal').hidden){acc+=dt*SPEEDS[speedI];let k=0;acc=Math.min(acc,8);while(acc>=1&&k<8&&running&&!G.over&&$('modal').hidden){dayTick();acc-=1;k++;if(performance.now()-now>=12)break}if(k){uiTick()}udirty=true}
-  if(dirtyOwn){rebuildOwnership();dirty=true}
+  if(turn&&(turn.g!==G||turn.n!==nations))turn=parked=null;
+  const live=()=>G&&screen==='game'&&running&&!G.over&&$('modal').hidden;
+  if(live()||turn){
+    if(live())acc=Math.min(8,acc+dt*SPEEDS[speedI]);
+    // a few milliseconds per frame are enough; when days pile up (slow device, top speed) the simulation gets more of each frame
+    let k=0;const end=now+(acc>3?12:7);
+    while(turn||acc>=1&&live()){if(!stepTurn(end))break;acc=Math.max(0,acc-1);k++;if(k>=8||dirtyOwn||performance.now()>=end)break}
+    if(k)uiTick();udirty=true}
+  if(dirtyOwn&&!turn){rebuildOwnership();dirty=true}
   else if(occupationDirty){occupationDirty=false;if(mode==='political'||mode==='subjects')dirty=true}
   if(screen==='menu'&&settings.motion){menuDrift+=.0006;tgt.x=cam.x+Math.sin(menuDrift)*.15;dirty=true}
   const k=settings.motion?.22:1;let moving=false;
@@ -785,6 +792,10 @@ for(const c of Object.values(minis)){let dn=false;const go=e=>{const r=c.getBoun
 
 /* ================= input ================= */
 const ptrs=new Map();let drag=null,pinch=null,lastTap=0;
+// Orders and choices apply to a finished day. Moving the camera and hovering change nothing and never wait.
+{const typing=e=>e.target?.matches?.('input:not([type=checkbox]),textarea'),act=e=>{if(!turn)return;
+  if(e.type==='keydown'?typing(e)||/^(Arrow|[+=-]$|Shift|Control|Alt|Meta)/.test(e.key):e.type==='pointerup'?!drag||drag.moved&&!drag.paint:e.type==='pointerdown'?!isPainting():e.type==='input'?e.target?.type==='range'||e.target?.type==='text'||e.target?.type==='search':false)return;finishTurn()};
+  for(const t of ['click','dblclick','contextmenu','change','input','keydown','pointerup','pointerdown'])window.addEventListener(t,act,true)}
 cv.addEventListener('wheel',e=>{if(screen==='menu'||!M)return;e.preventDefault();zoomAt(Math.exp(-e.deltaY*(e.deltaMode?0.05:0.0015)),e.clientX,e.clientY)},{passive:false});
 cv.addEventListener('pointerdown',e=>{if(screen==='menu'||!M)return;try{cv.setPointerCapture(e.pointerId)}catch(_){};ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
   if(ptrs.size===2){const [a,b]=[...ptrs.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),cx:(a.x+b.x)/2,cy:(a.y+b.y)/2};drag=null;return}
@@ -967,16 +978,18 @@ function autoLines(n){const f=factories(n.id).mil;const hasPort=G.port&&(G.provs
 function fixLines(n){const f=factories(n.id).mil;let s=EQK.reduce((a,k)=>a+n.lines[k],0);for(const k of [...EQK].reverse()){while(s>f&&n.lines[k]>0){n.lines[k]--;s--}}}
 
 /* ---- monthly ---- */
-function industryMonth(){
+function industryMonth(){for(const _ of industrySteps());}
+function* industrySteps(){
   const sup={iron:0,coal:0,oil:0,rubber:0},dem={iron:0,coal:0,oil:0,rubber:0};
   const fac=nations.map(()=>({civ:0,mil:0}));
   for(const n of nations)if(n.alive){n.resM={iron:0,coal:0,oil:0,rubber:0};n.useM={iron:0,coal:0,oil:0,rubber:0}}
   for(let p=0;p<M.P;p++){const o=owner[p];if(o<0||!landP(p)||G.ctrl[p]!==o)continue;const n=nations[o];fac[o].civ+=G.civ[p];fac[o].mil+=G.mil[p];
     if(G.rsrc[p]>=0){const r=RES[G.rsrc[p]].k;const v=RULES.resBase*(1+G.mine[p]*RULES.mineBoost)*(1+tmods(o).mine+polOf(nations[o]).mine)*(.4+.6*G.mor[p]);n.resM[r]+=v;n.stock[r]+=v;sup[r]+=v}}
-  for(const n of nations){if(!n.alive||!n.stock)continue;const id=n.id,m=tmods(id);n.fac=fac[id];
+  yield;const oilUse=new Float64Array(nations.length);for(const d of G.divs)if(!d.dead)for(const k in OILU)if(d.comp[k])oilUse[d.nat]+=d.comp[k]*OILU[k];
+  let k50=0;for(const n of nations){if(!n.alive||!n.stock)continue;if(++k50%50===0)yield;const id=n.id,m=tmods(id);n.fac=fac[id];
     n.civGold=fac[id].civ*RULES.civGold*(1+m.civ)*(.4+.6*(n.avgMor||.7));addGold(n,n.civGold,'civ');
     // oil upkeep for motorised/armour
-    let oil=0;for(const d of G.divs)if(!d.dead&&d.nat===id)for(const k in OILU)if(d.comp[k])oil+=d.comp[k]*OILU[k];
+    const oil=oilUse[id];
     dem.oil+=oil;const og=Math.min(oil,n.stock.oil);n.stock.oil-=og;n.useM.oil+=og;n.oilShort=oil>0&&og<oil*.8;
     fixLines(n);n.prodM={};
     for(const k of EQK){const f=n.lines[k];if(!f)continue;const want=f*EQ[k].rate*(1+m.ind+polOf(n).ind);let frac=1;for(const r in EQ[k].res){const need=want*EQ[k].res[r];dem[r]+=need;frac=Math.min(frac,need?n.stock[r]/need:1)}frac=clamp(frac,0,1);
@@ -1281,10 +1294,12 @@ let seaDirty=true;
 function shipUpkeepBase(f){let v=0;for(const k in f.ships)v+=SHIPS[k].cost*f.ships[k]*.03;return v}
 function portSteps(id){const pz=portZones(id),D=new Int16Array(M.Z).fill(-1),q=[];for(const z of pz){D[z]=0;q.push(z)}for(let i=0;i<q.length;i++){const u=q[i];for(const v of M.sea.nb[u])if(D[v]<0){D[v]=D[u]+1;q.push(v)}}return D}
 function fleetUpkeep(f,D){const st=D[f.zone];if(st===0)return 0;const fac=st<0?4:Math.min(4,.5+.5*st);return shipUpkeepBase(f)*fac}
-function navyMonth(){if(!M.Z)return;
-  for(const n of nations){if(!n.alive)continue;const my=G.fleets.filter(f=>!f.dead&&f.nat===n.id);if(!my.length){n.navUpk=0;continue}const D=portSteps(n.id);let u=0;for(const f of my){f.upk=fleetUpkeep(f,D);u+=f.upk}n.navUpk=u;addGold(n,-u,'navy')}
-  for(const n of nations){if(!n.alive)continue;const pz=portZones(n.id);if(!pz.size){n.blockade=0;continue}let bl=0;for(const z of pz)if(hostileWar(z,n.id)&&!ownWar(z,n.id))bl++;n.blockade=bl/pz.size;
-    let raid=0;const coast=new Set();for(const p of (G.provsOf[n.id]||[]))for(const z of M.pz[p])coast.add(z);for(const z of coast)for(const f of fleetsIn(z))if(atWar(f.nat,n.id))raid+=(f.ships.ss||0)*2+(f.ships.cr||0)*.5;
+function navyMonth(){for(const _ of navySteps());}
+function* navySteps(){if(!M.Z)return;
+  const byNat=new Map(),byZone=new Map(),put=(m,k,f)=>{const a=m.get(k);if(a)a.push(f);else m.set(k,[f])};for(const f of G.fleets)if(!f.dead){put(byNat,f.nat,f);put(byZone,f.zone,f)}
+  for(const n of nations){if(!n.alive)continue;const my=byNat.get(n.id)||[];if(!my.length){n.navUpk=0;continue}const D=portSteps(n.id);let u=0;for(const f of my){f.upk=fleetUpkeep(f,D);u+=f.upk}n.navUpk=u;addGold(n,-u,'navy')}
+  yield;let k50=0;for(const n of nations){if(!n.alive)continue;if(++k50%50===0)yield;const pz=portZones(n.id);if(!pz.size){n.blockade=0;continue}let bl=0;for(const z of pz)if(hostileWar(z,n.id)&&!ownWar(z,n.id))bl++;n.blockade=bl/pz.size;
+    let raid=0;const coast=new Set();for(const p of (G.provsOf[n.id]||[]))for(const z of M.pz[p])coast.add(z);for(const z of coast)for(const f of byZone.get(z)||[])if(atWar(f.nat,n.id))raid+=(f.ships.ss||0)*2+(f.ships.cr||0)*.5;
     const loss=n.inc*.3*n.blockade+raid;if(loss>0){addGold(n,-loss,'blockade');n.blockLoss=loss}else n.blockLoss=0;
     const f=factories(n.id);if(n.navq)for(const q of n.navq){}}
 }
@@ -1432,10 +1447,31 @@ function orderMove(divs,to){let ok=0;for(const d of divs){if(d.dead)continue;if(
 
 /* ---- daily tick ---- */
 function compactDivs(){let k=0;for(const d of G.divs)if(d.dead)k++;if(k<64&&k*4<G.divs.length)return;G.divs=G.divs.filter(d=>!d.dead);for(const d of [...selDivs])if(d.dead)selDivs.delete(d);_bn=null}
-function dayTick(){if(G.vreq&&G.vreq.length)vreqTick();if(G.day%5===0)compactDivs();
+/* A turn is written as a list of steps. Each `yield` is a place where it may pause until the next frame, so a heavy month
+   never blocks the page. The steps, their order and everything they read are the same whether or not the turn pauses:
+   - the next day never starts before this one is finished;
+   - anything that could change or save the game (clicks, keys, orders) first finishes the pending turn, see finishTurn;
+   - while paused, the screen uses its own remembered estimates, so looking at the game cannot influence the AI. */
+let turn=null,turnBusy=false,parked=null;
+const simMemo=()=>[visC,rpC,snC,pcC,nbrC,navC,_bn,wsC,tradeAccessCache];
+function setMemo(a){[visC,rpC,snC,pcC,nbrC,navC,_bn,wsC,tradeAccessCache]=a}
+// Runs the pending turn (or starts one) until it is done or the deadline passes. Returns true when the day is complete.
+function stepTurn(until){
+  if(turnBusy)return false;
+  if(turn&&(turn.g!==G||turn.n!==nations)){turn=parked=null;return true} // another game was loaded meanwhile
+  if(!turn)turn={g:G,n:nations,it:daySteps()};
+  if(parked){setMemo(parked);parked=null}
+  turnBusy=true;let done=false;
+  try{do done=turn.it.next().done;while(!done&&performance.now()<until)}catch(e){turn=null;throw e}finally{turnBusy=false}
+  if(done)turn=null;else{parked=simMemo();setMemo([new Map(),null,null,null,null,null,null,null,null])}
+  return done;
+}
+function finishTurn(){if(turn&&!turnBusy){stepTurn(Infinity);acc=Math.max(0,acc-1)}}
+function dayTick(){finishTurn();stepTurn(Infinity)}
+function* daySteps(){if(G.vreq&&G.vreq.length)vreqTick();if(G.day%5===0)compactDivs();
   const m0=monthNow();G.day++;indexDivs();
-  const _t0=performance.now();moveDivs();indexDivs();battleTick();indexDivs();PF('move+battle',_t0);
-  for(const d of G.divs){if(d.dead)continue;const n=nations[d.nat];
+  const _t0=performance.now();moveDivs();indexDivs();yield;battleTick();indexDivs();PF('move+battle',_t0);yield;
+  let k=0;for(const d of G.divs){if(d.dead)continue;if(++k%200===0)yield;const n=nations[d.nat];
     if(!d.battle){if(!d.path.length)d.ent=Math.min(1,d.ent+.02);d.org=Math.min(d.st.org,d.org+d.st.org*.05*(d.path.length?.5:1)*(.3+d.sup*.7));
       if(d.sup>.4&&n.mp>0&&d.str<1)heal(d,n)}
     if(d.sup<RULES.lowSup){hurt(d,RULES.attrition*(1-d.sup));d.org=Math.max(0,d.org-1.5)}
@@ -1452,12 +1488,12 @@ function dayTick(){if(G.vreq&&G.vreq.length)vreqTick();if(G.day%5===0)compactDiv
   for(const b of G.builds){const nn=nations[b.nat];const f=nn.fac?nn.fac.civ:0;b.days-=(1+Math.min(1.2,f*.03))*(1+tmods(b.nat).build)}
   for(const b of G.builds.filter(b=>b.days<=0)){if(owner[b.p]===b.nat){const k=b.kind;if(k==='fort')G.fort[b.p]=Math.min(3,G.fort[b.p]+1);else if(k==='barracks')G.bar[b.p]=1;else if(k==='civ')G.civ[b.p]++;else if(k==='mil')G.mil[b.p]++;else if(k==='mine')G.mine[b.p]++;else if(k==='rail'){G.rail[b.p]=1;G.railDirty=true}else if(k==='port'){G.port[b.p]=1;portL=null}else if(k==='cbat')G.cbat[b.p]=Math.min(3,G.cbat[b.p]+1);else if(k==='air')G.abase[b.p]=Math.min(3,G.abase[b.p]+1);
     dirty=true;if(b.nat===player)addLog(`${BNAME[k]} finished in ${M.prov.n[b.p]}.`,'good')}}
-  researchDay();navyDay();seaTick();navyTick();airDay();
+  yield;researchDay();navyDay();seaTick();yield;navyTick();airDay();yield;
   G.builds=G.builds.filter(b=>b.days>0);
-  let _t1=performance.now();if(G.day%7===0)supplyCompute();PF('supply',_t1);_t1=performance.now();
-  checkCapitulation();PF('capit',_t1);_t1=performance.now();
-  for(const n of nations){if(!n.alive||!isAI(n.id))continue;const war=G.enemies[n.id]&&G.enemies[n.id].size;if((G.day+n.id)%(war?4:30)===0)aiMil(n);if((G.day+n.id)%10===0)aiFleets(n)}
-  PF('aimil',_t1);_t1=performance.now();if(monthNow()!==m0)monthTick();PF('month',_t1);
+  let _t1=performance.now();if(G.day%7===0)yield* supplySteps();PF('supply',_t1);_t1=performance.now();
+  checkCapitulation();yield;PF('capit',_t1);_t1=performance.now();
+  for(const n of nations){if(!n.alive||!isAI(n.id))continue;const war=G.enemies[n.id]&&G.enemies[n.id].size;if((G.day+n.id)%(war?4:30)===0){aiMil(n);yield}if((G.day+n.id)%10===0){aiFleets(n);yield}}
+  PF('aimil',_t1);_t1=performance.now();if(monthNow()!==m0)yield* monthSteps();PF('month',_t1);
   if(ctrlDirty){occupationDirty=true;ctrlDirty=false}
   if(dirtyOwn||G.railDirty||(mode!=='political'&&mode!=='subjects'&&mode!=='orgs'&&mode!=='terrain'&&mode!=='provinces'&&mode!=='physical'))dirty=true;else udirty=true;
 }
@@ -1534,7 +1570,8 @@ function endBattle(b,attWon){if(b.over)return;b.over=true;b.endDay=G.day;const a
 /* ---- supply ---- */
 let supNbC=null,supNbG=null;
 function supNb(){if(supNbG!==G||!supNbC||supNbC.src!==M.nb){const nb=[],km=[],ls=new Float64Array(M.P);for(let p=0;p<M.P;p++){const a=[...M.nb[p]];nb.push(a);km.push(Float64Array.from(a,r=>edgeKm(p,r)));ls[p]=Math.log(TERR[M.terr[p]].sup)}supNbC={nb,km,ls,src:M.nb};supNbG=G}return supNbC}
-function supplyCompute(){
+function supplyCompute(){for(const _ of supplySteps());}
+function* supplySteps(){
   const previous=G.supMap;G.supMap=new Map();const need=new Map();for(const d of G.divs)if(!d.dead)need.set(d.nat,1);
   const NB=supNb();
   const C=new Float32Array(M.P),done=new Uint8Array(M.P),OK=new Int8Array(nations.length+1);
@@ -1551,7 +1588,7 @@ function supplyCompute(){
     const den=(RULES.supRange*(1+(n.mods?n.mods.supply:0)));
     while(hc.length){pop();const c=popC,p=popP;if(done[p])continue;done[p]=1;S[p]=Math.exp(-c);if(c>lim)continue;
       const nr=NB.nb[p],nk=NB.km[p];for(let k=0;k<nr.length;k++){const r=nr[k];if(done[r]||!landP(r)||!pass(G.ctrl[r]))continue;const nc=c+nk[k]/den*(G.rail[p]&&G.rail[r]?.5:1)-NB.ls[r];if(nc<C[r]){C[r]=nc;push(nc,r)}}}
-    G.supMap.set(id,S)}
+    G.supMap.set(id,S);yield}
   const cnt=new Map();for(const d of G.divs)if(!d.dead){const k=d.prov*8192+d.nat;cnt.set(k,(cnt.get(k)||0)+d.st.n/7*(1+d.st.armor*.4))}
   for(const d of G.divs){if(d.dead)continue;const S=G.supMap.get(d.nat);let cap=S?S[d.prov]:0;
     if(!cap){for(const q of M.nb[d.prov]){const own=S?S[q]:0;if(own>cap)cap=own*.5}}
@@ -1559,7 +1596,8 @@ function supplyCompute(){
 }
 
 /* ---- monthly economy, morale, rebellions ---- */
-function monthTick(){
+function monthTick(){for(const _ of monthSteps());}
+function* monthSteps(){
   const P=M.P,N=nations.length;const inc=new Float32Array(N),food=new Float32Array(N),mpg=new Float32Array(N),provs=new Float32Array(N),morS=new Float32Array(N),popS=new Float32Array(N);
   for(const n of nations)if(n.alive&&n.cap>=0&&G.ctrl[n.cap]===n.id){}
   // effective size and overextension
@@ -1568,7 +1606,7 @@ function monthTick(){
   for(const n of nations){if(!n.alive)continue;let eff=provs[n.id];for(const s of subjectsOf(n.id))if(s.subType==='vassal')eff+=provs[s.id]*RULES.vassalSize;
     const cap=RULES.capEff+(n.golden>0?RULES.capGolden:0);n.oe=Math.max(0,eff/cap-1);n.eff=eff}
   // province morale & output
-  const dist=capDist();
+  const dist=capDist();yield;
   for(let p=0;p<P;p++){const o=owner[p];if(o<0||!landP(p))continue;const n=nations[o];const core=G.coreOf[p]===o;const occ=G.ctrl[p]!==o;
     const R=RULES;let tg=R.morBase+(core?R.morCore:R.morNonCore)-Math.min(R.morDistMax,(dist[p]||0)*R.morDist)-Math.min(R.morOEMax,n.oe*R.morOE)-n.exh*R.morExh-(n.food<=0&&n.fbal<0?R.morStarve:0)-(n.gold<-Math.max(30,n.inc*4)?R.morDebt:0)+R.taxMor[n.tax]+(n.golden>0?R.morGolden:0)-(n.vac>0?R.morVac:0)+(divsAt(p).some(d=>d.nat===o)?R.morGarrison:0);
     if(occ)tg-=R.morOcc;G.mor[p]+=(clamp(tg,.03,1)-G.mor[p])*R.morRate;if(!occ){if(G.mor[p]<.2)G.low[p]=Math.min(250,G.low[p]+1);else G.low[p]=0}
@@ -1576,7 +1614,7 @@ function monthTick(){
     if(!occ){inc[o]+=pop*R.incPop*(G.auto&&G.auto[p]?SEP.autoInc:1)*R.taxInc[n.tax]*(.35+.65*m)*(core?1:R.nonCoreInc)*R.typeInc[G.type[p]];food[o]+=pop*R.foodPop*TERR[M.terr[p]].food*R.typeFood[G.type[p]]*(.55+m*.45);mpg[o]+=pop*1000*R.mpPop*m*(1+(n.mods?n.mods.mpRec:0))}
     food[o]-=pop*R.eatPop;G.pop[p]=Math.max(.5,pop*(1+(n.food<=0&&n.fbal<0?-R.starve:R.popGrow*m)));
     if(!core&&!occ&&G.day-G.since[p]>(n.golden>0?R.coreGolden:R.coreDays)&&m>R.coreMor){G.coreOf[p]=o;if(o===player)addLog(`${M.prov.n[p]} is now core land.`,'good')}}
-  const upk=new Float32Array(N),units=new Float32Array(N);for(const d of G.divs)if(!d.dead){upk[d.nat]+=d.st.upkeep;units[d.nat]+=d.st.n}
+  yield;const upk=new Float32Array(N),units=new Float32Array(N);for(const d of G.divs)if(!d.dead){upk[d.nat]+=d.st.upkeep;units[d.nat]+=d.st.n}
   for(const n of nations){if(!n.alive)continue;const id=n.id;
     const admin=RULES.adminK*Math.pow(provs[id],RULES.adminExp)*(n.golden>0?RULES.adminGolden:1)*(1-autonomyRelief(id));
     let i=(inc[id]+RULES.baseInc)*(1+evm(n,'inc')+polOf(n).inc-(G.enemies[id].size?n.exh*RULES.exhIncome:0));
@@ -1588,11 +1626,11 @@ function monthTick(){
     if(G.enemies[id].size){const mpMax=Math.max(1,popS[id]*1000*.05);n.exh=Math.min(1,n.exh+RULES.exhBase+RULES.exhOcc*occShare(id)+clamp((n.lossM||0)/mpMax*1.5,0,RULES.exhLossMax));n.lossW=(n.lossW||0)+(n.lossM||0)}else n.exh=Math.max(0,n.exh-RULES.exhDecay);n.lossM=0;
     n.ae*=RULES.aeDecay;if(n.golden>0)n.golden=Math.max(0,n.golden-30);if(n.vac>0)n.vac=Math.max(0,n.vac-30);if(n.golden<0)n.golden=0;if(n.vac<0)n.vac=0;
     if(n.gold<-50&&id===player&&G.day%90<31)addLog('The treasury is empty. Morale is falling everywhere.','bad');
-    if(n.overlord>=0)subjectMonth(n)}
-  industryMonth();navyMonth();airMonth();goalsMonth();accessMonth();eventsMonth();econMonth();warMonth();memoryMonth();
+    if(n.overlord>=0){subjectMonth(n);yield}}
+  yield;yield* industrySteps();yield;yield* navySteps();yield;airMonth();goalsMonth();accessMonth();eventsMonth();yield;yield* econSteps();yield;warMonth();memoryMonth();
   for(const n of nations)if(n.alive)ledgerRoll(n);
-  sepMonth();orgMonth();
-  for(const n of nations)if(n.alive&&isAI(n.id))aiMonth(n);
+  yield;sepMonth();yield;yield* orgSteps();yield;
+  for(const n of nations)if(n.alive&&isAI(n.id)){yield* aiSteps(n);yield}
   if(monthNow()===0)yearTick();
   const st=nationStats(player);if(nations[player]&&nations[player].alive)G.stats.peak=Math.max(G.stats.peak,st.prov);
 }
@@ -1929,8 +1967,9 @@ function leaveOrg(id,o,why){o.members.delete(id);politicalChange();if(o.lead===i
 function dissolveOrg(o,why){const i=(G.orgs||[]).indexOf(o);if(i<0)return;G.orgs.splice(i,1);politicalChange();tally('orgEnd');addLog(`The ${o.name} is dissolved${why?': '+why:''}.`,'info',[...o.members].includes(player))}
 // would t join org o (t's view) and do the members want t (their view, averaged)?
 function joinWanted(t,o){const need=o.kind==='fed'?ORG.fedMin:ORG.confMin;return orgAffinity(t,o)>need&&[...o.members].reduce((s,m)=>s+affinity(m,t),0)/o.members.size>need-.3}
-function orgMonth(){if(!G.orgs||!G.orgs.length)return;
-  for(const o of G.orgs.slice()){for(const m of [...o.members])if(!nations[m].alive||nations[m].overlord>=0&&nations[m].subType!=='tributary'){o.members.delete(m);politicalChange()}if(o.members.size<2){dissolveOrg(o);continue}
+function orgMonth(){for(const _ of orgSteps());}
+function* orgSteps(){if(!G.orgs||!G.orgs.length)return;
+  for(const o of G.orgs.slice()){yield;for(const m of [...o.members])if(!nations[m].alive||nations[m].overlord>=0&&nations[m].subType!=='tributary'){o.members.delete(m);politicalChange()}if(o.members.size<2){dissolveOrg(o);continue}
     if(!o.members.has(o.lead)||o.kind==='conf'){
       const lead=[...o.members].sort((a,b)=>armyPower(b)-armyPower(a))[0];
       if(o.lead!==lead){o.lead=lead;dirty=true}
@@ -2857,8 +2896,9 @@ function routePlan(r){if(routeOpen(r))return;if(r.via)r.lastPath={via:r.via,pv:r
 // transit: third parties whose land the route crosses (by province count) and strait holders on a sea lane
 function routeTransit(r){const t=new Map();if(r.via==='land')for(const p of r.pv){const o=G.ctrl[p];if(o>=0&&o!==r.a&&o!==r.b)t.set(o,(t.get(o)||0)+1)}
   else if(r.via==='sea')for(const p of laneStraits(r.zs)){const o=G.ctrl[p];if(o>=0&&o!==r.a&&o!==r.b)t.set(o,(t.get(o)||0)+3)}return t}
-function tradeMonth(){const P=M.P;if(!G.tflow||G.tflow.length!==P)G.tflow=new Float32Array(P);G.tflow.fill(0);G.tollIn={};
-  for(const r of G.routes||[]){const A=nations[r.a],B=nations[r.b];r.y=0;r.y2=0;
+function tradeMonth(){for(const _ of tradeSteps());}
+function* tradeSteps(){const P=M.P;if(!G.tflow||G.tflow.length!==P)G.tflow=new Float32Array(P);G.tflow.fill(0);G.tollIn={};
+  let k10=0;for(const r of G.routes||[]){if(++k10%10===0)yield;const A=nations[r.a],B=nations[r.b];r.y=0;r.y2=0;
     const old=r.via;routePlan(r);if(!r.via){r.blk=1;if(old)tally('tradeCut');continue}r.blk=0;
     const eff=clamp(1.15-r.cost/TRADE.decayKm,TRADE.minEff,1.1);r.eff=eff;const tr=routeTransit(r);let tw=0;for(const v of tr.values())tw+=v;const tollShare=tw?Math.min(.3,(r.via==='land'?TRADE.toll:TRADE.strToll)*Math.sqrt(tw)):0;
     let tot=0;for(const [x,y] of [[A,B],[B,A]]){const g=routeYield(x.id,y.id)*eff;const keep=g*(1-tollShare);addGold(x,keep,'trade');tot+=g;if(x===A)r.y=keep;else r.y2=keep}
@@ -2879,15 +2919,15 @@ function drawTrade(){if(!G||!G.routes)return;const s=cam.s;ctx.setTransform(s*dp
     ctx.strokeStyle=r.blk?'rgba(190,40,30,.85)':r.via==='sea'?'rgba(30,70,130,.75)':'rgba(120,70,20,.8)';ctx.lineWidth=w;if(r.blk)ctx.setLineDash([6/s,5/s]);ctx.stroke();ctx.setLineDash([])}
   if(G.tflow)for(let p=0;p<M.P;p++){const f=G.tflow[p];if(f<8)continue;const rad=Math.min(9,1.5+Math.sqrt(f)*.35)/s;ctx.beginPath();ctx.arc(M.prov.lx[p],M.prov.ly[p],rad,0,6.283);ctx.fillStyle=M.stNb?.[p]?.length?'rgba(200,150,20,.85)':'rgba(240,225,180,.8)';ctx.fill();ctx.strokeStyle='rgba(60,40,20,.7)';ctx.lineWidth=1/s;ctx.stroke()}}
 function toggleTransit(a,b){G.noTransit=G.noTransit||{};const s=G.noTransit[a]=G.noTransit[a]||new Set();if(s.has(b))s.delete(b);else{s.add(b);addRel(a,b,-6)}}
-function econMonth(){const P=player;statsMonth();
+function* econSteps(){const P=player;statsMonth();
   for(const r of [...(G.routes||[])]){const A=nations[r.a],B=nations[r.b];if(!A.alive||!B.alive){closeRoute(r,'a partner no longer exists');continue}
     if(atWar(r.a,r.b)){closeRoute(r,'war');continue}if(rel(r.a,r.b)<-25){closeRoute(r,'relations broke down');continue}
   }
-  tradeMonth();
+  yield* tradeSteps();yield;
   for(const r of G.routes||[]){if(r.blk)continue;const A=nations[r.a],B=nations[r.b];
     for(const [x,y] of [[A,B],[B,A]]){
       if(x.stock&&y.stock)for(const q of RES){const k=q.k;if((x.useM[k]||0)>(x.resM[k]||0)&&x.stock[k]<25&&y.stock[k]>70){const cost=G.price[k]*6*.75;if(x.gold>cost){payGold(x,y,cost,'market');x.stock[k]+=6;y.stock[k]-=6}}}}}
-  for(const n of nations){if(!n.alive)continue;if(isAI(n.id)){aiEcon(n);aiTrade(n)}}
+  for(const n of nations){if(!n.alive)continue;if(isAI(n.id)){aiEcon(n);aiTrade(n);yield}}
   if(P<0||!nations[P].alive)return;const n=nations[P];
   // war exhaustion warnings
   const lv=n.exh>=.8?2:n.exh>=.5?1:0;if(lv>(n.exhW||0))addLog(lv===2?'War exhaustion is very high. Morale and income are dropping. Think about making peace.':'War exhaustion is rising. Morale and income start to suffer.','bad');n.exhW=lv;
@@ -2946,8 +2986,9 @@ function infoStats(host){if(!G||player<0||!nations[player]){host.append(el('div'
   host.append(el('h3','','Timeline'));const tg=el('div','seg');tg.style.flexWrap='wrap';for(const [k,l] of [['all','All'],['war','Wars'],['peace','Peace'],['diplo','Diplomacy'],['battle','Battles'],['land','Land']])tg.append(btn(l,()=>{statsTL=k;renderInfo()},statsTL===k?'on':''));host.append(tg);
   const tl=G.tl.filter(e=>statsTL==='all'||e.c===statsTL).slice(-60).reverse();if(!tl.length)host.append(el('div','hintline','Nothing here yet.'));
   const l=el('div','logl');for(const it of tl){const r=el('div');r.append(el('span','d',fmtDate(it.d).replace(/ (\d{4})$/," $1")),el('span',it.k==='info'?'':(it.k||''),it.text));l.append(r)}host.append(l)}
-function aiMonth(n){
-  aiIndustry(n);aiAllyCheck(n);aiDiplo(n);aiNavy(n);aiAir(n);aiSpies(n);
+function aiMonth(n){for(const _ of aiSteps(n));}
+function* aiSteps(n){
+  aiIndustry(n);aiAllyCheck(n);aiDiplo(n);yield;aiNavy(n);aiAir(n);aiSpies(n);yield;
   const id=n.id;const war=G.enemies[id].size>0;
   n.tax=n.gold<0?2:n.avgMor<.4?0:1;aiGive(n);
   // recruit
@@ -2967,10 +3008,10 @@ function aiMonth(n){
   // settle
   if(n.gold-reserve>30&&n.settle.length<2+((G.provsOf[id]||[]).length/25|0)){const c=new Set();for(const p of (G.provsOf[id]||[]))for(const q of M.nb[p])if(owner[q]<0&&landP(q))c.add(q);const arr=[...c];for(let i=0;i<2&&arr.length;i++){const q=arr.splice((rnd()*arr.length)|0,1)[0];settle(id,q)}}
   // strategy, then diplomacy
-  n.focus=-1;aiStrategy(n);
-  if(war)aiPeaceTalks(n);
+  yield;n.focus=-1;aiStrategy(n);yield;
+  if(war)aiPeaceTalks(n);yield;
   if(G.day<365)return;
-  aiDependency(n);aiAskOverlord(n);
+  aiDependency(n);aiAskOverlord(n);yield;
   if(!isFollower(id)&&n.allies.size<2&&rnd()<.05){/*max3*/const nb=neighbours(id);for(const x of nb)for(const y of neighbours(x)){if(y===id||allied(id,y)||atWar(id,y))continue;if(nb.includes(y))continue;if(allyValue(id,y)>=5&&rnd()<.4){if(!vGate(id,'ally',y))continue;if(y===player){if(!G.pending&&!isFollower(player)&&nations[player].allies.size<3&&rnd()<.5){allianceOfferModal(id);break}continue}if(!vGate(y,'ally',id)||!allyAccepts(y,id))continue;formAlliance(id,y);break}}}
   if(n.overlord<0)for(const s of subjectsOf(id)){if(s.subType!=='vassal'||s.loyM<360)continue;
     if(s.id===player){if(!s.annexWarn){s.annexWarn=G.day;addLog(`${cref(n)} is preparing to annex you within a year. Lower your loyalty or declare independence to avoid it.`,'bad',true)}else if(G.day-s.annexWarn>365&&rnd()<.3){annex(id,s.id)}}
@@ -3812,7 +3853,7 @@ async function ungz(data){if(typeof data==='string')return data;const s=data.str
 function sdb(){return new Promise((res,rej)=>{let r;try{r=indexedDB.open('eoe-saves',1)}catch(e){rej(e);return}r.onupgradeneeded=()=>r.result.createObjectStore('saves',{keyPath:'slot'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
 async function sdbDo(mode,fn){const db=await sdb();return await new Promise((res,rej)=>{const tx=db.transaction('saves',mode),st=tx.objectStore('saves');let out;const q=fn(st);if(q)q.onsuccess=()=>{out=q.result};tx.oncomplete=()=>{db.close();res(out)};tx.onerror=tx.onabort=()=>{db.close();rej(tx.error)}})}
 async function listSaves(){try{const all=await sdbDo('readonly',st=>st.getAll());return (all||[]).map(({data,...m})=>m).sort((a,b)=>b.savedAt-a.savedAt)}catch(e){return null}}
-async function saveGame(slot,quiet){if(!G||player<0)return false;try{
+async function saveGame(slot,quiet){if(!G||player<0)return false;finishTurn();try{
     const pk=packGraph({G,nations,owner,waste,player,difficulty,usedNames:[...usedNames],hueSeed});
     const rec={slot,map:M.key,mapName:(MAPS.find(m=>m[0]===M.key)||[0,M.key])[1],nation:nations[player].name,hex:nations[player].hex,date:fmtDate(G.day),day:G.day,savedAt:Date.now()};rec.data=await gz(JSON.stringify(pk));
     let localOK=true;try{await sdbDo('readwrite',st=>st.put(rec))}catch(e){localOK=false}
@@ -4134,7 +4175,7 @@ function drawNavy(){if(!G||screen!=='game'||!M.Z)return;const op=unitAlpha();con
   flushStamps()}
 let fleetHits=[];
 let lastClickW=null;
-function fleetOrder(wx,wy){let z=zoneAt(wx,wy);if(z<0){const p=hitProvince(wx,wy);const carried=[...selFleets].flatMap(f=>aboardOf(f));if(p>=0&&carried.length){for(const d of carried)landOrder(d,p);dirty=true;renderInfo();return}if(p>=0&&M.pz[p].length)z=M.pz[p][0]}
+function fleetOrder(wx,wy){finishTurn();let z=zoneAt(wx,wy);if(z<0){const p=hitProvince(wx,wy);const carried=[...selFleets].flatMap(f=>aboardOf(f));if(p>=0&&carried.length){for(const d of carried)landOrder(d,p);dirty=true;renderInfo();return}if(p>=0&&M.pz[p].length)z=M.pz[p][0]}
   for(const f of selFleets)for(const d of aboardOf(f))d.sea.dest=-1;if(z<0)return toast('Click a sea zone to send the fleet there.','bad');let ok=0;for(const f of selFleets){if(f.dead)continue;const pa=zonePath(f.zone,z);if(pa){f.path=pa;f.prog=0;f.job=null;ok++}}if(!ok)toast('No sea route there.','bad');dirty=true;renderInfo()}
 function infoDiplo(host){
   if(!G||player<0)return;const P=player;const wars=G.wars.filter(w=>w.att.has(P)||w.def.has(P));
@@ -4246,7 +4287,7 @@ function gameClick(e){if(!G||screen!=='game'||control)return false;
   for(let i=unitHits.length-1;i>=0;i--){const h=unitHits[i];if(e.clientX>=h.x0&&e.clientX<=h.x1&&e.clientY>=h.y0&&e.clientY<=h.y1){if(h.nat!==player){selNation=h.nat;setTab('nation');dirty=true;return true}
       if(e.shiftKey)h.divs.forEach(d=>selDivs.add(d));else selDivs=new Set(h.divs);selBattle=null;selWings.clear();selFleets.clear();airOrder=null;orderMode=false;setTab('army');dirty=true;return true}}
   return false}
-function issueOrder(p){const divs=[...selDivs].filter(d=>!d.dead);if(!divs.length)return;if(!landP(p))return toast('Divisions cannot enter wasteland.','bad');
+function issueOrder(p){finishTurn();const divs=[...selDivs].filter(d=>!d.dead);if(!divs.length)return;if(!landP(p))return toast('Divisions cannot enter wasteland.','bad');
   const c=G.ctrl[p];if(c>=0&&c!==player&&!friendly(player,c)&&!atWar(player,c)&&!hasAccess(player,c))return toast(`You are not at war with ${nations[c].name}. Declare war first (Nation tab).`,'bad');
   if(c<0)return toast('Divisions cannot enter unclaimed land. Settle it instead.','bad');
   const atSea=divs.filter(d=>d.sea);if(atSea.length){let n=0;for(const d of atSea)if(seaLandOrder(d,p))n++;if(n)toast(`Sailing to ${M.prov.n[p]}; landing from the water next to it.`,'good');dirty=true;renderInfo();if(atSea.length===divs.length)return}
@@ -4254,7 +4295,7 @@ function issueOrder(p){const divs=[...selDivs].filter(d=>!d.dead);if(!divs.lengt
   let ok=0,sea=0;for(const d of divs){if(d.sea)continue;if(orderMove([d],p)){cancelLift(d);d.seaGo=null;ok++;continue}if(M.Z&&!seaLandWhy(d,p)&&seaLandOrder(d,p))sea++}
   if(sea){const g=divs.find(d=>d.seaGo||d.sea);toast(g&&g.seaGo?`Going by sea: marching to the coast at ${M.prov.n[g.seaGo.at]}, then sailing and landing at ${M.prov.n[p]}.`:`Putting to sea; landing at ${M.prov.n[p]}.`,'good')}
   if(!ok&&!sea){const w=M.Z&&divs[0]?seaLandWhy(divs[0],p):null;toast(w||'No route there, by land or by sea.','bad')}dirty=true;renderInfo()}
-function seaOrderAt(wx,wy){const z=zoneAt(wx,wy);if(z<0)return false;let n=0;for(const d of [...selDivs])if(!d.dead&&toSeaOrder(d,z))n++;if(n)toast(`Heading out to the ${M.sea.n[z]}.`,'good');dirty=true;renderInfo();return true}
+function seaOrderAt(wx,wy){finishTurn();const z=zoneAt(wx,wy);if(z<0)return false;let n=0;for(const d of [...selDivs])if(!d.dead&&toSeaOrder(d,z))n++;if(n)toast(`Heading out to the ${M.sea.n[z]}.`,'good');dirty=true;renderInfo();return true}
 
 function renderCtl(){const host=$('gCtlNation');host.textContent='';if(!control)return;
   if(selNation>=0&&nations[selNation]&&nations[selNation].alive){const {box}=nationCard(selNation,true);const r=el('div','row');
