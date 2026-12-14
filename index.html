@@ -1533,7 +1533,7 @@ function endBattle(b,attWon){if(b.over)return;b.over=true;b.endDay=G.day;const a
 
 /* ---- supply ---- */
 let supNbC=null,supNbG=null;
-function supNb(){if(supNbG!==G||!supNbC){const nb=[],km=[],ls=new Float64Array(M.P);for(let p=0;p<M.P;p++){const a=[...M.nb[p]];nb.push(a);km.push(Float64Array.from(a,r=>edgeKm(p,r)));ls[p]=Math.log(TERR[M.terr[p]].sup)}supNbC={nb,km,ls};supNbG=G}return supNbC}
+function supNb(){if(supNbG!==G||!supNbC||supNbC.src!==M.nb){const nb=[],km=[],ls=new Float64Array(M.P);for(let p=0;p<M.P;p++){const a=[...M.nb[p]];nb.push(a);km.push(Float64Array.from(a,r=>edgeKm(p,r)));ls[p]=Math.log(TERR[M.terr[p]].sup)}supNbC={nb,km,ls,src:M.nb};supNbG=G}return supNbC}
 function supplyCompute(){
   const previous=G.supMap;G.supMap=new Map();const need=new Map();for(const d of G.divs)if(!d.dead)need.set(d.nat,1);
   const NB=supNb();
