@@ -295,6 +295,23 @@ scenario('organisation paths exclude shared edges and update after annexation or
     leaveOrg(se,o);if(second===orgEdges()||orgEdges().byNation.has(se))return false;
     dissolveOrg(o);return !orgEdges().paths.size
   }finally{joinArcs=join}`);
+scenario('leader colours and federal stippling follow leadership without rebuilding the perimeter',`
+  const fed=makeOrg('fed',a,[b,c]),league=makeOrg('conf',d,[f]);
+  rebuildOwnership();
+  const first=orgEdges(),geometry=first.paths.get(fed),line=geometry.line;
+  const add=Path2D.prototype.addPath,added=[];
+  try{
+    Path2D.prototype.addPath=function(path){added.push(path);add.call(this,path)};
+    const dots=federalMembers(fed,geometry);
+    if(added.length!==2||!added.includes(ownPaths.get(b))||!added.includes(ownPaths.get(c)))return false;
+    if(federalMembers(fed,geometry)!==dots||added.length!==2)return false;
+    added.length=0;fed.lead=b;league.lead=f;
+    if(federalMembers(fed,geometry)===dots||added.length!==2||
+       !added.includes(ownPaths.get(a))||!added.includes(ownPaths.get(c)))return false;
+    if(orgColour(fed)!==B.hex||orgColour(league)!==F.hex)return false;
+    B.hex='#994c5e';B.rgb=fromHex(B.hex);rebuildOwnership();
+    return orgColour(fed)===B.hex&&first===orgEdges()&&geometry.line===line
+  }finally{Path2D.prototype.addPath=add}`);
 scenario('separate organisation and subject data survive graph serialisation',`
   setSubject(b,a,'protectorate');makeOrg('fed',a,[c,d]);orgEdges();
   const restored=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G}))));

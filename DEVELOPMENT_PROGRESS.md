@@ -185,3 +185,11 @@ All ten accepted vassal requests occurred during wars. Liechtenstein sought Germ
 
 Chromium checks covered requesting vassalage and renegotiating, assigning a protectorate, inspecting map modes, changing membership and ownership, and restoring groups and subjects. A separate main-branch save loaded on day 65, ran to day 130 and reloaded.
 In a controlled invasion, AI Belgium requested vassalage from player-controlled France. Accepting the request entered France into the defensive war against Germany.
+
+## Leader-coloured organisation bands
+
+The Organisations layer now draws a solid inward band in the leader’s national colour beneath rivers, province lines and national borders. At 3.3× fit the band extends about 8 CSS pixels inward. A repeating tile adds staggered dots roughly 2 pixels across at 6-pixel intervals to federal territory outside the leader. A leadership change updates the eligible territory while reusing the perimeter. Changing the colour replaces only the pattern. Legacy hue values are ignored.
+
+All 53 checks in `node tools/verify.mjs` passed. Chromium testing on Europe covered a French league including Spain, Portugal and Sweden alongside a German federation including Poland, Austria, Denmark and Ireland. Checks included 1.45× to 7× fit, unit counters, changing leadership to Poland, recolouring the new leader and reloading the save with both groups and a protectorate.
+
+A sample of 30 panning redraws at 1440 × 920 and 3.3× fit with a synchronous canvas readback measured a median of 134 ms versus 139 ms before the change. The 90th percentile was 208 ms versus 204 ms. This sample measures full redraws in headless Chromium and cannot predict hardware-accelerated frame rates.

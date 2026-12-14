@@ -111,8 +111,8 @@ input[type=range]{accent-color:var(--brass)}
 .mapctl .panel{min-width:0}
 #modes{flex-wrap:nowrap;overflow-x:auto;max-width:100%;scrollbar-width:thin}
 #mapKey{font-size:13px;text-align:center;color:#eedcb8;line-height:1.35}
-#mapKey i{display:inline-block;width:28px;vertical-align:middle;border-top:4px solid #efa84a;margin:0 6px}
-#mapKey i:first-child{border-top-style:dashed}
+#mapKey i{display:inline-block;width:25px;height:12px;vertical-align:middle;border:3px solid currentColor;margin:0 5px}
+#mapKey i.fed{background:radial-gradient(circle,currentColor 1px,transparent 1.2px) center/5px 5px}
 #modes button{flex:none;white-space:nowrap}
 #setup:not([hidden]) ~ .mapctl{left:384px}
 @media(max-width:760px){
@@ -431,7 +431,7 @@ function politicalChange(){
   perimeterCache=null;dirty=true;
   if(G){visC.clear();rpC=null;snC=null;pcC=null}
 }
-function orgColour(o){return 'hsl('+o.hue+',81%,58%)'}
+function orgColour(o){return nations[o.lead].hex}
 function orgSummary(o){return ORG_NAME[o.kind]+' · '+o.name+' · led by '+nations[o.lead].name}
 function orgEdges(){
   if(perimeterCache?.game===G&&perimeterCache.map===M)return perimeterCache;
@@ -454,7 +454,7 @@ function orgEdges(){
   }
   return perimeterCache={game:G,map:M,byNation,paths,owner,owners:owner.slice(),waste:waste.slice()}
 }
-// Join successive arcs so a dash continues across province corners.
+// Join successive arcs for smooth corners on each disconnected perimeter.
 function joinArcs(list){
   const ends=new Map(),used=new Set(),path=new Path2D();
   const key=(t,j)=>t[j]+','+t[j+1];
@@ -477,16 +477,43 @@ function joinArcs(list){
   }
   return path
 }
+// Keep the expensive outline independent of leadership and palette changes.
+// Each federation reuses one combined member path and one staggered dot tile.
+function federalMembers(o,geometry){
+  if(geometry.lead!==o.lead){
+    const members=new Path2D();
+    for(const id of o.members)if(id!==o.lead&&ownPaths.has(id))members.addPath(ownPaths.get(id));
+    geometry.followers=members;geometry.lead=o.lead
+  }
+  return geometry.followers
+}
+function federalDots(geometry,colour,s,z){
+  if(geometry.ink!==colour){
+    const tile=document.createElement('canvas');tile.width=12;tile.height=24;
+    const c=tile.getContext('2d');c.fillStyle=colour;
+    for(const [x,y] of [[3,6],[9,18]]){
+      c.beginPath();c.arc(x,y,2,0,Math.PI*2);c.fill()
+    }
+    geometry.pattern=ctx.createPattern(tile,'repeat');geometry.ink=colour
+  }
+  // Anchor the repeat to the map and bound the apparent size in CSS pixels.
+  const scale=clamp(.42+.025*z,.43,.57)/s;
+  geometry.pattern.setTransform(new DOMMatrix([scale,0,0,scale,0,0]));
+  return geometry.pattern
+}
 function drawPerimeters(s,z){
   const {paths}=orgEdges();
-  ctx.save();ctx.lineJoin='round';ctx.lineCap='butt';
-  const w=clamp(3.1+z*.55,3.8,6);
-  // Draw inwards so adjacent organisations both keep their own stroke.
-  for(const [o,{line:path,mask}] of paths){
-    ctx.save();ctx.clip(mask,'evenodd');
-    ctx.setLineDash(o.kind==='conf'?[w*3/s,w*1.65/s]:[]);
-    ctx.lineWidth=(2*w+2.4)/s;ctx.strokeStyle='#192532';ctx.stroke(path);
-    ctx.lineWidth=2*w/s;ctx.strokeStyle=orgColour(o);ctx.stroke(path);ctx.restore()
+  const width=clamp(4.5*Math.sqrt(z),3.6,10);
+  ctx.save();ctx.lineJoin='round';ctx.lineCap='round';ctx.lineWidth=2*width/s;
+  for(const [o,geometry] of paths){
+    const colour=orgColour(o);
+    if(o.kind==='fed'){
+      ctx.fillStyle=federalDots(geometry,colour,s,z);
+      ctx.fill(federalMembers(o,geometry),'evenodd')
+    }
+    // Clip away the outer half. Shared national edges never enter the stroke.
+    ctx.save();ctx.clip(geometry.mask,'evenodd');
+    ctx.strokeStyle=colour;ctx.stroke(geometry.line);ctx.restore()
   }
   ctx.restore()
 }
@@ -613,10 +640,11 @@ function draw(){
   if(G&&mode==='industry'){for(let p=0;p<M.P;p++){if(waste[p])continue;const f=G.civ[p]+G.mil[p];if(!f)continue;ctx.fillStyle=`rgba(${G.mil[p]>G.civ[p]?'150,50,40':'40,70,140'},${.25+Math.min(.65,f*.12)})`;ctx.fill(M.paths[p],'evenodd')}}
   if(G&&mode==='terrain'){const TC=['#c9c38f','#6f9a5d','#b49a6a','#8c7d6c','#7f9c8e','#e3cf96','#a7998a'];for(let p=0;p<M.P;p++){if(waste[p])continue;ctx.fillStyle=TC[M.terr[p]];ctx.fill(M.paths[p],'evenodd')}}
   // selected nation tint
-  if(selNation>=0&&(mode==='political'||mode==='orgs')&&ownPaths.has(selNation)){ctx.fillStyle='rgba(255,248,225,.18)';ctx.fill(ownPaths.get(selNation),'evenodd')}
+  if(selNation>=0&&mode==='political'&&ownPaths.has(selNation)){ctx.fillStyle='rgba(255,248,225,.18)';ctx.fill(ownPaths.get(selNation),'evenodd')}
   // grain (multiply, screen space)
   ctx.save();ctx.setTransform(1,0,0,1,0,0);if(!grainPat)grainPat=ctx.createPattern(grain,'repeat');ctx.globalCompositeOperation='multiply';ctx.globalAlpha=.55;ctx.fillStyle=grainPat;ctx.fillRect(0,0,cv.width,cv.height);ctx.restore();
   ctx.setTransform(s*dpr,0,0,s*dpr,cam.x*dpr,cam.y*dpr);
+  if(G&&mode==='orgs')drawPerimeters(s,s/fitS);
   // rivers
   if(settings.rivers){const z=s/fitS;for(const r of M.rivers){if(r.rank>3+z*1.6)continue;ctx.strokeStyle='rgba(70,128,150,.75)';ctx.lineWidth=(r.rank<=2?1.3:r.rank<=5?.9:.6)/s;ctx.stroke(r.pa)}}
   if(G&&G.rail){if(G.railDirty||!railPath)rebuildRail();const zz=s/fitS;if(zz>1.4){ctx.strokeStyle='rgba(60,40,25,.38)';ctx.lineWidth=1/s;ctx.setLineDash([3/s,2.5/s]);ctx.stroke(railPath);ctx.setLineDash([])}}
@@ -630,7 +658,6 @@ function draw(){
   ctx.strokeStyle='rgba(22,40,52,.9)';ctx.lineWidth=.9/s;ctx.stroke(coastPath);
   if(selOutline&&mode!=='physical'&&mode!=='orgs'){ctx.strokeStyle='rgba(255,246,220,.95)';ctx.lineWidth=2.2/s;ctx.stroke(selOutline)}
   if(selProv>=0){ctx.strokeStyle='#fff3d6';ctx.lineWidth=2/s;ctx.stroke(M.paths[selProv])}
-  if(G&&mode==='orgs')drawPerimeters(s,z);
   drawLabels();
   drawOverlay();
 }
@@ -804,7 +831,7 @@ const subText=o=>{const n=nations[o];return n.overlord>=0?` (${n.subType} of ${n
 MODES.forEach(([k,l])=>{const b=document.createElement('button');b.className='btn small';b.type='button';b.textContent=l;b.dataset.k=k;b.onclick=()=>{mode=k;
   const key=$('mapKey');key.hidden=k!=='subjects'&&k!=='orgs';
   key.innerHTML=k==='subjects'?'★ Independent · ♛ Vassal · Coin + stripes = tributary · Shield = protectorate':
-    '<i></i>League <i></i>Federation · Ring = leader · Select a nation for members';
+    '<i></i>Confederation <i class="fed"></i>Federation · Bands and dots use the leader’s colour · Ring = leader, no dots';
   if(screen==='game')requestAnimationFrame(layoutGame);
   [...$('modes').children].forEach(x=>x.classList.toggle('on',x.dataset.k===k));dirty=true};$('modes').append(b)});
 $('modes').children[0].classList.add('on');
@@ -1896,7 +1923,7 @@ function makeOrg(kind,lead,others){
   if(!canOrganise(lead))return null;
   others=[...new Set(others)].filter(m=>m!==lead&&canOrganise(m)&&!atWar(lead,m));
   if(!others.length)return null;
-  G.orgs=G.orgs||[];const o={id:(G.orgNo=(G.orgNo||0)+1),kind,lead,members:new Set([lead,...others]),coh:55,since:G.day,hi:0,name:orgName(kind,lead,others),hue:(lead*47+(G.orgNo||0)*91)%360};
+  G.orgs=G.orgs||[];const o={id:(G.orgNo=(G.orgNo||0)+1),kind,lead,members:new Set([lead,...others]),coh:55,since:G.day,hi:0,name:orgName(kind,lead,others)};
   G.orgs.push(o);politicalChange();tally('org_'+kind);const pl=o.members.has(player);addLog(`${[...o.members].map(m=>nations[m].name).join(', ')} found the ${o.name} (${kind==='fed'?'a federation':'a confederation'}).`,pl?'good':'info',pl);return o}
 function leaveOrg(id,o,why){o.members.delete(id);politicalChange();if(o.lead===id)o.lead=[...o.members].sort((a,b)=>armyPower(b)-armyPower(a))[0]??-1;tally('orgLeave');
   if(why)addLog(`${nations[id].name} leaves the ${o.name}${why===true?'':': '+why}.`,id===player||o.members.has(player)?'info':'info',id===player||o.members.has(player));if(o.members.size<2)dissolveOrg(o)}
@@ -3213,7 +3240,7 @@ function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=
 function orgPanel(host,id,manage=false){
   const o=orgOf(id);if(!o)return;
   const panel=el('div','ncard');
-  panel.style.borderLeft='4px '+(o.kind==='fed'?'solid':'dashed')+' '+orgColour(o);
+  panel.style.borderLeft='4px solid '+orgColour(o);
   panel.append(el('strong','',o.name),el('div','subline',ORG_NAME[o.kind]+' · '+Math.round(o.coh)+'% cohesion'));
   kv(panel,'Leader',nations[o.lead].name);
   const links=el('div','chips');for(const m of o.members)links.append(chip(m));panel.append(links);
