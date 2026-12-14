@@ -193,3 +193,12 @@ The Organisations layer now draws a solid inward band in the leader’s national
 All 53 checks in `node tools/verify.mjs` passed. Chromium testing on Europe covered a French league including Spain, Portugal and Sweden alongside a German federation including Poland, Austria, Denmark and Ireland. Checks included 1.45× to 7× fit, unit counters, changing leadership to Poland, recolouring the new leader and reloading the save with both groups and a protectorate.
 
 A sample of 30 panning redraws at 1440 × 920 and 3.3× fit with a synchronous canvas readback measured a median of 134 ms versus 139 ms before the change. The 90th percentile was 208 ms versus 204 ms. This sample measures full redraws in headless Chromium and cannot predict hardware-accelerated frame rates.
+
+## Map readability and country navigation
+
+- **Army opacity.** A slider on the left edge (`settings.unitOpacity`, saved with the other settings) fades armies, fleets, air wings, battle markers and movement arrows. Selected forces stay solid. At 0% they are not drawn but remain clickable.
+- **Country references.** Messages embed `cref(nation)` tokens (nation id plus the name at the time). `el()` and `modal()` turn them into links and `plain()` strips them. New messages that name a country must use `cref()`, never `.name`.
+- **Navigation.** `goCountry(id)` centres on the capital's landmass, highlights it and shows a read-only card. Inside a request window it moves the window aside; Escape returns to it without answering.
+- **Search.** Top bar, or press `/`.
+- **Saves.** `SAVE_VER` 3. Plain-text logs in older saves are linked once on load where the name is unambiguous.
+- Checked with `tools/verify.mjs` (53 passes), a 20-year Europe seed 2 comparison with identical outcomes, and Chromium at 1280×800 and 375×812. Not checked on a physical phone.
