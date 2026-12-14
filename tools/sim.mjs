@@ -96,7 +96,7 @@ export async function boot(opts) {
     Array, Number, String, Boolean, RegExp, Function, BigInt, Infinity, NaN, isNaN, isFinite, parseInt, parseFloat,
     Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, ArrayBuffer, DataView,
     atob, btoa, TextEncoder, TextDecoder, structuredClone, queueMicrotask, Blob, Response, CompressionStream, DecompressionStream,
-    performance, document: doc, Path2D, Image: function () { return anyObj('img') }, Option: function () { return anyObj('option') }, Event: function () { return {} }, ResizeObserver: function () { return { observe() { } } },
+    performance, document: doc, Path2D, ImageData: class { constructor(w, h) { this.width = w; this.height = h; this.data = new Uint8ClampedArray(w * h * 4) } }, Image: function () { return anyObj('img') }, Option: function () { return anyObj('option') }, Event: function () { return {} }, ResizeObserver: function () { return { observe() { } } },
     localStorage: { getItem: k => ls.has(k) ? ls.get(k) : null, setItem: (k, v) => ls.set(k, String(v)), removeItem: k => ls.delete(k) },
     matchMedia: () => ({ matches: false, addEventListener() { } }),
     requestAnimationFrame: () => 0, cancelAnimationFrame() { },
@@ -116,6 +116,8 @@ export async function boot(opts) {
   // the encyclopedia lives in manual.js next to the page; load it too so its tables can be checked headless
   const man = path.join(path.dirname(opts.html), 'manual.js');
   if (fs.existsSync(man)) vm.runInContext(fs.readFileSync(man, 'utf8'), ctx, { filename: 'manual.js' });
+  const ras = path.join(path.dirname(opts.html), 'mapraster.js');
+  if (fs.existsSync(ras)) vm.runInContext(fs.readFileSync(ras, 'utf8'), ctx, { filename: 'mapraster.js' });
   vm.runInContext(src, ctx, { filename: 'index.html.js' });
   const E = ctx.__eoe;
   // let the boot's async world-map load finish, then load the requested map

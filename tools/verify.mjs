@@ -273,47 +273,61 @@ scenario('cession of all land cannot also create a subject',`
   const terms={provs:[...G.provsOf[b]],sub:'protectorate'};
   if(peaceVerdict(a,b,terms).why!=='subject')return false;
   makePeace(a,b,terms);return B.overlord<0&&!owner.includes(b)`);
-scenario('organisation paths exclude shared edges and update after annexation or withdrawal',`
+scenario('organisation bands exclude shared edges and update after annexation or withdrawal',`
   const id=name=>nations.find(n=>n.name===name).id;
   const fr=id('France'),es=id('Spain'),se=id('Sweden'),de=id('Germany');
-  const o=makeOrg('conf',fr,[es,se]);rebuildOwnership();
-  const join=joinArcs;let arcs;
+  const o=makeOrg('conf',fr,[es,se]),old=mode;mode='orgs';rebuildOwnership();
   try{
-    joinArcs=list=>{arcs=new Set(list);return join(list)};
-    const first=orgEdges();if(first!==orgEdges())return false;
+    const edge=(S,i)=>{const n=G.orgs.indexOf(o);return (MapRaster.orgAt(S,M.A[i])===n)!==(MapRaster.orgAt(S,M.B[i])===n)};
+    const first=buildScene();if(sceneDiff(first,buildScene()).length)return false;
     let shared=0,coast=0;
     for(let i=0;i<M.arcs.length;i++){
-      const left=polKey(M.A[i]),right=polKey(M.B[i]);
-      if(arcs.has(i)!==(o.members.has(left)!==o.members.has(right)))return false;
+      const pk=p=>p<0||waste[p]?-1:owner[p],left=pk(M.A[i]),right=pk(M.B[i]);
+      if(edge(first,i)!==(o.members.has(left)!==o.members.has(right)))return false;
       if(left===fr&&right===es||left===es&&right===fr)shared++;
-      if(arcs.has(i)&&(left===se||right===se))coast++
+      if(edge(first,i)&&(left===se||right===se))coast++
     }
-    const p=nations[es].cap;G.ctrl[p]=de;rebuildOccupations();
-    if(!shared||!coast||orgEdges()!==first)return false;
-    owner[p]=de;rebuildOwnership();const second=orgEdges();
-    if(first===second)return false;
-    leaveOrg(se,o);if(second===orgEdges()||orgEdges().byNation.has(se))return false;
-    dissolveOrg(o);return !orgEdges().paths.size
-  }finally{joinArcs=join}`);
-scenario('leader colours and federal stippling follow leadership without rebuilding the perimeter',`
-  const fed=makeOrg('fed',a,[b,c]),league=makeOrg('conf',d,[f]);
-  rebuildOwnership();
-  const first=orgEdges(),geometry=first.paths.get(fed),line=geometry.line;
-  const add=Path2D.prototype.addPath,added=[];
+    const p=nations[es].cap;G.ctrl[p]=de;
+    if(!shared||!coast||sceneDiff(first,buildScene()).length)return false;
+    owner[p]=de;rebuildOwnership();const second=buildScene();
+    if(sceneDiff(first,second).join()!==String(p)||MapRaster.orgAt(second,p)>=0)return false;
+    leaveOrg(se,o);const third=buildScene(),left=sceneDiff(second,third);
+    if(!left.length||left.some(q=>owner[q]!==se)||left.length!==G.provsOf[se].length||third.org[se]>=0)return false;
+    dissolveOrg(o);return buildScene().org.every(k=>k<0)
+  }finally{mode=old}`);
+scenario('leader colours and federal stippling follow leadership and repaint only that organisation',`
+  const fed=makeOrg('fed',a,[b,c]),league=makeOrg('conf',d,[f]),old=mode;mode='orgs';rebuildOwnership();
   try{
-    Path2D.prototype.addPath=function(path){added.push(path);add.call(this,path)};
-    const dots=federalMembers(fed,geometry);
-    if(added.length!==2||!added.includes(ownPaths.get(b))||!added.includes(ownPaths.get(c)))return false;
-    if(federalMembers(fed,geometry)!==dots||added.length!==2)return false;
-    added.length=0;fed.lead=b;league.lead=f;
-    if(federalMembers(fed,geometry)===dots||added.length!==2||
-       !added.includes(ownPaths.get(a))||!added.includes(ownPaths.get(c)))return false;
+    const dotted=S=>{const n=G.orgs.indexOf(fed),o=S.orgs[n],set=new Set();for(let p=0;p<M.P;p++)if(o.fed&&MapRaster.orgAt(S,p)===n&&S.own[p]!==o.lead)set.add(S.own[p]);return [...set].sort((x,y)=>x-y).join()};
+    const sorted=(...l)=>l.sort((x,y)=>x-y).join(),S1=buildScene();
+    if(dotted(S1)!==sorted(b,c))return false;
+    fed.lead=b;league.lead=f;const S2=buildScene(),moved=new Set(sceneDiff(S1,S2).map(p=>owner[p]));
+    if(dotted(S2)!==sorted(a,c)||sorted(...moved)!==sorted(a,b,c,d,f))return false;
     if(orgColour(fed)!==B.hex||orgColour(league)!==F.hex)return false;
     B.hex='#994c5e';B.rgb=fromHex(B.hex);rebuildOwnership();
-    return orgColour(fed)===B.hex&&first===orgEdges()&&geometry.line===line
-  }finally{Path2D.prototype.addPath=add}`);
+    const S3=buildScene();return orgColour(fed)===B.hex&&S3.orgs[G.orgs.indexOf(fed)].col===B.hex&&
+      sorted(...new Set(sceneDiff(S2,S3).map(p=>owner[p])))===sorted(a,b,c)
+  }finally{mode=old}`);
+scenario('map repaint covers ownership, occupation, subjects, colours, railways and fog, and nothing else',`
+  const old=mode;G.divs=[];G.fleets=[];indexDivs(true);mode='political';
+  const ids=S=>[...new Set(S.map(p=>owner[p]))].sort((x,y)=>x-y).join(),prov=G.provsOf[b].find(p=>p!==B.cap);
+  let S=buildScene();const step=(f,m)=>{if(m)mode=m;f();const n=buildScene(),d=sceneDiff(S,n);S=n;return d};
+  try{
+    if(step(()=>{}).length)return false;
+    if(step(()=>{G.ctrl[prov]=a;markCtrl()}).join()!==String(prov))return false;      // occupation begins
+    if(step(()=>{G.ctrl[prov]=owner[prov];markCtrl()}).join()!==String(prov))return false; // and ends
+    if(step(()=>{owner[prov]=a;G.ctrl[prov]=a;rebuildOwnership()}).join()!==String(prov))return false;
+    const merged=step(()=>{setSubject(c,a,'tributary');rebuildOwnership()});          // subject begins: its stripes appear
+    if(!merged.length||!merged.every(p=>owner[p]===c||owner[p]===a||blocOf(owner[p])===a))return false;
+    const freed=step(()=>{freeSubject(c);rebuildOwnership()});
+    if(!freed.some(p=>owner[p]===c))return false;
+    if(ids(step(()=>{D.hex='#123456';D.rgb=fromHex(D.hex);rebuildOwnership()}))!==String(d))return false;
+    if(step(()=>{G.rail[D.cap]=(G.rail[D.cap]||0)+1}).join()!==String(D.cap))return false;
+    if(step(()=>{},'morale')!==null)return false;                                      // a map mode change repaints all
+    return step(()=>{G.mor[prov]=.123}).join()===String(prov)
+  }finally{mode=old}`);
 scenario('separate organisation and subject data survive graph serialisation',`
-  setSubject(b,a,'protectorate');makeOrg('fed',a,[c,d]);orgEdges();
+  setSubject(b,a,'protectorate');makeOrg('fed',a,[c,d]);mode='orgs';buildScene();mode='political';
   const restored=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G}))));
   return restored.nations[b].subType==='protectorate'&&restored.nations[b].overlord===a&&
     restored.G.orgs[0].members.has(c)&&restored.G.orgs[0].lead===a&&!restored.G.orgs[0].paths`);
