@@ -69,12 +69,15 @@ function fakeCtx(owner) {
 class Path2D { addPath() { } moveTo() { } lineTo() { } closePath() { } arc() { } rect() { } quadraticCurveTo() { } bezierCurveTo() { } ellipse() { } }
 
 export async function boot(opts) {
-  const html = fs.readFileSync(opts.html, 'utf8');
+  const html = fs.readFileSync(opts.html, 'utf8').replaceAll('\r\n', '\n');
   const m = html.match(/<script>\n([\s\S]*)<\/script>\s*<\/body>/);
   if (!m) throw new Error('script block not found');
   let src = m[1];
   // expose an eval hook inside the IIFE and neutralise the boot sequence's map load/RAF loop
   src = src.replace(/const PF=\(\)=>\{\};/, 'let PF=()=>{};');
+  // Node looks every global up through a slow sandbox hook, which a browser does not have. Local names make timings comparable.
+  const strict = src.indexOf("'use strict';"); if (strict < 0) throw new Error('strict mode marker not found');
+  src = src.slice(0, strict + 13) + 'const {Math,Map,Set,Array,Object,Number,String,JSON,Uint8Array,Int8Array,Int16Array,Uint16Array,Int32Array,Uint32Array,Float32Array,Float64Array,performance}=globalThis;' + src.slice(strict + 13);
   const tail = src.lastIndexOf('})();');
   src = src.slice(0, tail) + '\nglobalThis.__eoe=(s)=>eval(s);\n' + src.slice(tail);
   src = src.replace(/requestAnimationFrame\(frame\);\n\}\)\(\);\s*$/, '})();');
@@ -110,7 +113,8 @@ export async function boot(opts) {
     },
     indexedDB: undefined,
   };
-  ctx.Math.random = mulberry32(opts.seed);
+  const draw = mulberry32(opts.seed); let draws = 0; ctx.Math.random = () => { draws++; return draw() };
+  Object.defineProperty(ctx, '__draws', { get: () => draws });
   ctx.window = ctx; ctx.globalThis = ctx; ctx.self = ctx;
   vm.createContext(ctx);
   // the encyclopedia lives in manual.js next to the page; load it too so its tables can be checked headless

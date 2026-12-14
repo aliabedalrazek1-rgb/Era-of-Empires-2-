@@ -430,7 +430,7 @@ function recolorOne(n){const adj=new Set();for(let p=0;p<M.P;p++)if(owner[p]===n
   const hs=[...adj].map(j=>{const [r,g,b]=nations[j].rgb;const mx=Math.max(r,g,b),mn=Math.min(r,g,b);if(mx===mn)return 0;let h=mx===r?(g-b)/(mx-mn):mx===g?2+(b-r)/(mx-mn):4+(r-g)/(mx-mn);return (h*60+360)%360});
   const off=rnd()*360;let best=off,bd=-1;for(let k=0;k<36;k++){const h=(off+k*10)%360;let md=360;for(const j of hs){const d=Math.abs(h-j);md=Math.min(md,d,360-d)}if(md>bd){bd=md;best=h}}n.rgb=hsl(best,30+rnd()*26,50+rnd()*16);n.hex=toHex(n.rgb)}
 function scenarioEmpty(){resetScenario();dirtyOwn=true}
-function fixNations(){
+function fixNations(){natV++;
   const cnt=new Int32Array(nations.length);for(let p=0;p<M.P;p++)if(owner[p]>=0)cnt[owner[p]]++;
   for(const n of nations){n.alive=cnt[n.id]>0;if(n.alive&&(n.cap<0||owner[n.cap]!==n.id)){let best=-1,bs=-1;for(let p=0;p<M.P;p++)if(owner[p]===n.id&&M.prov.px[p]>bs){bs=M.prov.px[p];best=p}n.cap=best}}
   for(const n of nations)if(n.overlord>=0&&(!n.alive||!nations[n.overlord]?.alive))freeSubject(n.id);
@@ -452,12 +452,16 @@ function setSubject(sub,ov,type,peace=false){if(sub===ov)return 'A nation cannot
     n.guar?.clear();nations[ov].guar?.delete(sub);
     if(n.plan?.stage==='prepare')n.plan=null
   }
-  n.overlord=ov;n.subType=type;dirtyOwn=true;politicalChange();return null}
+  n.overlord=ov;n.subType=type;natV++;dirtyOwn=true;politicalChange();return null}
 function freeSubject(id){
-  const n=nations[id];n.overlord=-1;n.subType=null;n.lastPay=0;n.loyM=0;n.annexWarn=0;
+  const n=nations[id];n.overlord=-1;n.subType=null;natV++;n.lastPay=0;n.loyM=0;n.annexWarn=0;
   dirtyOwn=true;politicalChange()
 }
-const subjectsOf=id=>nations.filter(n=>n.alive&&n.overlord===id);
+// Subjects by overlord, in nation order. natV goes up wherever a nation appears, dies, is revived or changes its overlord.
+let natV=0,subC=null;const NONE=Object.freeze([]);
+function subjectsOf(id){
+  if(!subC||subC.v!==natV||subC.n!==nations||subC.len!==nations.length){const m=new Map();for(const n of nations)if(n.alive){const a=m.get(n.overlord);if(a)a.push(n);else m.set(n.overlord,[n])}for(const a of m.values())Object.freeze(a);subC={v:natV,n:nations,len:nations.length,m}}
+  return subC.m.get(id)||NONE}
 const blocOf=id=>{if(id<0)return id;const n=nations[id];return n.overlord>=0?n.overlord:id};
 function nationStats(id){/*stats*/let prov=0,km=0,px=0;for(let p=0;p<M.P;p++)if(owner[p]===id){prov++;km+=M.prov.km[p];px+=M.prov.px[p]}const nbr=new Set();for(let p=0;p<M.P;p++)if(owner[p]===id)for(const q of M.nb[p])if(owner[q]>=0&&owner[q]!==id)nbr.add(owner[q]);return{prov,km,px,nbr:[...nbr]}}
 
@@ -1210,6 +1214,7 @@ function land(d){const p=d.sea.dest;const c=G.ctrl[p];if(!landP(p)||c<0||(!frien
 function nearestCoastFriendly(d,p){return d.prov}
 /* ---- armies on board a chosen fleet ---- */
 const fleetById=id=>G.fleets.find(f=>f.id===id&&!f.dead);
+const carriers=()=>{const s=new Set();for(const d of G.divs)if(!d.dead&&d.sea)s.add(d.sea.fleet);return s};
 const aboardOf=f=>G.divs.filter(d=>!d.dead&&d.sea&&d.sea.fleet===f.id);
 function fleetRoom(f){return Math.floor((f.E.tr||0)*SHIPS.tr.cap)-aboardOf(f).reduce((a,d)=>a+d.st.n,0)}
 function boardWhy(d){if(!M.Z)return 'This map has no sea.';if(d.sea)return 'This army is already at sea.';if(d.battle)return 'Leave the battle first.';if(d.path.length)return 'Stop the army first.';
@@ -1314,10 +1319,10 @@ function aiNavy(n){if(!M.Z)return;const id=n.id;const ports=portList().filter(p=
   if(n.navq.length<2&&n.gold>200){let k=null;if(war<want){const r=rnd();k=r<.45?'dd':r<.75?'cr':(n.gold>700?'bb':'dd');if(shipOK('ss',id)&&rnd()<.25)k='ss'}if(k){const c=k==='bb'?1:2;buildShips(id,k,c,home)}}
   aiAmph(n)
 }
-function aiFleets(n){if(!M.Z)return;const id=n.id;const my=G.fleets.filter(f=>!f.dead&&f.nat===id&&!f.path.length&&!f.fight&&!f.job&&!aboardOf(f).length);if(!my.length)return;const home=[...portZones(id)];if(!home.length)return;
-  if(my.length>1){const byZ=new Map();for(const f of my){if(!byZ.has(f.zone))byZ.set(f.zone,[]);byZ.get(f.zone).push(f)}for(const a of byZ.values())if(a.length>1)mergeFleets(a)}
+function aiFleets(n){if(!M.Z)return;const id=n.id;let my=G.fleets.filter(f=>!f.dead&&f.nat===id&&!f.path.length&&!f.fight&&!f.job);if(!my.length)return;let busy=carriers();my=my.filter(f=>!busy.has(f.id));if(!my.length)return;const home=[...portZones(id)];if(!home.length)return;
+  if(my.length>1){const byZ=new Map();for(const f of my){if(!byZ.has(f.zone))byZ.set(f.zone,[]);byZ.get(f.zone).push(f)}for(const a of byZ.values())if(a.length>1)mergeFleets(a);busy=carriers()}
   const mine=G.fleets.filter(f=>!f.dead&&f.nat===id);const pw=mine.reduce((s,f)=>{const x=fstats(f);return s+x.atk+x.def*.5},0);
-  for(const f of mine){if(f.path.length||f.fight||f.job||aboardOf(f).length)continue;let tgt=null;
+  for(const f of mine){if(f.path.length||f.fight||f.job||busy.has(f.id))continue;let tgt=null;
     if(G.enemies[id].size){let epw=0,ez=[];for(const e of G.enemies[id]){for(const g of G.fleets)if(!g.dead&&g.nat===e&&seeLevel(id,g,'fleet')){const x=fstats(g);epw+=seeLevel(id,g,'fleet')===2?x.atk+x.def*.5:roughCount(x.n)*5}ez.push(...portZones(e))}
       if(ez.length&&pw>epw*1.2){ez.sort((a,b)=>zDist(f.zone,a)-zDist(f.zone,b));tgt=ez[0]}}
     if(tgt==null){if(home.includes(f.zone))continue;home.sort((a,b)=>zDist(f.zone,a)-zDist(f.zone,b));tgt=home[0]}
@@ -1436,7 +1441,7 @@ function dayTick(){if(G.vreq&&G.vreq.length)vreqTick();if(G.day%5===0)compactDiv
     if(d.sup<RULES.lowSup){hurt(d,RULES.attrition*(1-d.sup));d.org=Math.max(0,d.org-1.5)}
     if(!d.dead&&weather(d.prov)==='winter'&&M.terr[d.prov]===3)hurt(d,.002);
     if(!d.dead&&d.str<=.05)killDiv(d,'collapsed from attrition')}
-  for(const n of nations){if(!n.alive||!n.queue)continue;
+  for(const n of nations){if(!n.alive||!n.queue||!n.queue.length&&!n.settle.length)continue;
     for(const r of n.queue)r.days--;const done=n.queue.filter(r=>r.days<=0);n.queue=n.queue.filter(r=>r.days>0);
     for(const r of done){const loc=G.ctrl[r.prov]===n.id?r.prov:n.cap;if(loc>=0&&G.ctrl[loc]===n.id){const comp={[r.type]:r.count};const host=divsAt(loc).find(d=>d.nat===n.id&&!d.battle&&!d.path.length);
       if(host)addUnits(host,comp);else{const a=mkArmy(n.id,loc,comp);if(!G.at.has(loc))G.at.set(loc,[]);G.at.get(loc).push(a)}if(n.id===player)addLog(`${r.count} ${BT[r.type].n.toLowerCase()} ready in ${M.prov.n[loc]}${host?', joined '+host.name:''}.`,'good')}}
@@ -1872,7 +1877,7 @@ function releaseWhy(from,p){const e=giveBlock(from,p);if(e)return e;
   const grp=releaseGroup(from,p);if((G.provsOf[from]||[]).length-grp.length<3)return 'You must keep at least 3 provinces.';return null}
 function releaseProvince(from,p,kind,quiet){const e=releaseWhy(from,p);if(e)return e;const grp=releaseGroup(from,p);G.relAt=G.relAt||new Map();G.relAt.set(from,G.day);
   const reg=M.units[M.prov.u[p]];let nm='Free '+reg;if(usedNames.has(nm))nm='State of '+M.prov.n[p];if(usedNames.has(nm))nm=null;
-  const R=addNation(nm,p);recolorOne(R);R.alive=true;
+  const R=addNation(nm,p);recolorOne(R);R.alive=true;natV++;
   giveMove(from,R.id,grp);initNation(R);for(const q of grp)G.coreOf[q]=R.id;G.bar[p]=1;indexDivs();mkArmy(R.id,p,{inf:Math.max(2,Math.round(grp.length*1.5))});
   if(SUBJECT_NAME[kind]){setSubject(R.id,from,kind);R.loy=30;G.oeHold=G.oeHold||new Map();for(const q of grp)G.oeHold.set(q,{from,until:G.day+1095})}else addRel(from,R.id,25);
   if(!quiet||from===player)addLog(`${cref(nations[from])} releases ${grp.length} province${grp.length>1?'s':''} as ${kind==='free'?'a free nation':'its '+kind}: ${cref(R)}.`,from===player?'good':'info',from===player);return null}
@@ -2008,36 +2013,36 @@ const PLAN={prepMin:60,prepMax:540,consolidate:720,failMemory:1825,hyst:5};
 function planTrace(n,txt){const p=n.plan;if(!p)return;p.trace=p.trace||[];p.trace.push([G.day,txt]);if(p.trace.length>12)p.trace.shift();if(G.planLog&&G.planLog.length<400)G.planLog.push([G.day,n.id,p.kind,txt])}
 // A transfer cuts a corridor if its remaining neighbours can no longer reach one another.
 // Works on hypothetical packages without mutating ownership or using wartime control.
+let cutC=null;
 function cutsLand(id,removed){
-  const rim=new Set();
-  for(const p of removed)for(const q of M.nb[p])if(owner[q]===id&&!removed.has(q))rim.add(q);
-  if(rim.size<2)return false;
-  const start=rim.values().next().value,queue=[start],seen=new Set(queue);rim.delete(start);
-  for(let i=0;i<queue.length&&rim.size;i++)for(const q of M.nb[queue[i]]){
-    if(owner[q]!==id||removed.has(q)||seen.has(q))continue;
-    rim.delete(q);seen.add(q);queue.push(q)
+  const P=M.P,NB=supNb().nb;if(!cutC||cutC.m.length!==P)cutC={m:new Int32Array(P),n:0,q:new Int32Array(P)};if(cutC.n>2e9){cutC.m.fill(0);cutC.n=0}
+  const {m,q}=cutC,gone=cutC.n+1,rim=cutC.n+2,seen=cutC.n+3;cutC.n+=3; // marks of this search; older marks mean nothing
+  for(const p of removed)m[p]=gone;
+  let left=0,n=0;
+  for(const p of removed)for(const r of NB[p])if(owner[r]===id&&m[r]!==gone&&m[r]!==rim){m[r]=rim;left++;if(!n)q[n++]=r}
+  if(left<2)return false;
+  m[q[0]]=seen;left--;
+  for(let i=0;i<n&&left;i++)for(const r of NB[q[i]]){
+    const k=m[r];if(owner[r]!==id||k===gone||k===seen)continue;
+    if(k===rim)left--;m[r]=seen;q[n++]=r
   }
-  return rim.size>0
+  return left>0
 }
 // Grow a connected bid from a frontier or a worthwhile independent foothold.
 // Reconsider skipped candidates after each addition, e.g. once a corridor is affordable.
 function landBid(a,b,pool,limit,budget,cost,goals=new Set()){
-  const left=new Map(),got=new Set(),sea=hasSeaAccess(a);
+  const left=new Map(),got=new Set(),sea=hasSeaAccess(a),NB=supNb().nb;
   for(const p of pool){
     const claim=G.coreOf[p]===a||G.orig?.[p]===a;
     const base=provValue(a,p)+(claim?5:0)+(goals.has(p)?5:0);
     const port=sea&&M.coastal[p]&&(G.port[p]||M.stNb?.[p]?.length);
-    left.set(p,{base,c:cost(p),remote:claim||port||goals.has(p)?5:sea&&M.coastal[p]?9:15})
+    let own=0,other=0;for(const q of NB[p]){if(owner[q]===a)own++;else if(owner[q]===b)other++}
+    left.set(p,{base,c:cost(p),remote:claim||port||goals.has(p)?5:sea&&M.coastal[p]?9:15,own,other})
   }
   while(got.size<limit&&left.size){
     let best=-1,high=0;
-    for(const [p,{base,c,remote}] of left){
+    for(const [p,{base,c,remote,own,other}] of left){
       if(c>budget)continue;
-      let own=0,other=0;
-      for(const q of M.nb[p]){
-        if(owner[q]===a||got.has(q))own++;
-        else if(owner[q]===b)other++
-      }
       const shape=own?2+Math.min(5,own*2-other):-remote;
       let score=(base+shape)/(1+Math.sqrt(c));
       if(score<=high)continue;
@@ -2048,7 +2053,8 @@ function landBid(a,b,pool,limit,budget,cost,goals=new Set()){
       if(score>high){high=score;best=p}
     }
     if(best<0)break;
-    budget-=left.get(best).c;got.add(best);left.delete(best)
+    budget-=left.get(best).c;got.add(best);left.delete(best);
+    if(owner[best]!==a)for(const q of NB[best]){const x=left.get(q);if(x){x.own++;if(owner[best]===b)x.other--}} // its neighbours now border the bid
   }
   return [...got]
 }
@@ -2265,7 +2271,7 @@ function moveDemandModal(mv){G.pending=true;running=false;syncSpeed();const c=mo
     [['Suppress',()=>{G.pending=false;answerMove(mv,'suppress')}],['Reform',()=>{G.pending=false;answerMove(mv,nations[player].gold>=c?'reform':'suppress')}],['Grant autonomy',()=>{G.pending=false;answerMove(mv,'autonomy')}]])}
 // a region breaks away: its land, a share of the treasury, the soldiers who defect and a levy of its own people
 function breakaway(from,provs,name,why){const F=nations[from];const sepAvg=provs.reduce((s,p)=>s+(G.sep[p]||0),0)/provs.length;let seat=provs[0];for(const p of provs)if(G.pop[p]>G.pop[seat])seat=p;if(name&&usedNames.has(name))name=usedNames.has('Free '+name)?null:'Free '+name;
-  const R=addNation(name,seat);recolorOne(R);R.alive=true;
+  const R=addNation(name,seat);recolorOne(R);R.alive=true;natV++;
   for(const q of provs){owner[q]=R.id;G.ctrl[q]=R.id;G.coreOf[q]=R.id;G.mor[q]=Math.max(G.mor[q],.55);G.low[q]=0;G.since[q]=G.day;G.sep[q]=0;G.auto[q]=0;G.sepCool[q]=G.day+SEP.cool}
   markCtrl();indexDivs(true);initNation(R);R.rebel=true;R.tech=new Set(F.tech||[]);recomputeTech(R);if(F.eq&&R.eq)for(const k in R.eq)R.eq[k]=Math.round((F.eq[k]||0)*.15);
   const popR=provs.reduce((s,p)=>s+G.pop[p],0),popF=Math.max(1,popR+(G.provsOf[from]||[]).reduce((s,p)=>s+(owner[p]===from?G.pop[p]:0),0));payGold(F,R,Math.max(0,F.gold)*popR/popF,'split');
@@ -2341,16 +2347,16 @@ function projPower(a,b,view){const r=reachParts(a,b,view);const sp=view==null||v
 // A remote fleet is not evidence available to an unassisted observer.
 function seenNavy(view,id){
   if(!G.fog||view===id||friendly(view,id)||spied(view,id))return navyPow(id);
-  let power=0;
+  let power=0,V=null;
   for(const f of G.fleets){
     if(f.dead||f.nat!==id)continue;
-    const level=seeLevel(view,f,'fleet');
-    if(level===2){const s=fstats(f);power+=s.atk+s.def*.5}
-    else if(level===1)power+=10
+    V=V||visionOf(view);const z=f.zone,full=V.zin[z];if(!full&&!V.zout[z])continue;
+    const s=fstats(f);if(s.sub===s.n&&!V.zasw[z])continue;
+    if(full)power+=s.atk+s.def*.5;else power+=10
   }
   return power
 }
-let rpC=null;function reachParts(a,b,view=a){if(!rpC||rpC.g!==G||rpC.d!==G.day){rpC={g:G,d:G.day,m:new Map()}}const k=(G.fog?view*4096*4096:0)+a*4096+b;let v=rpC.m.get(k);if(!v){v=reachCalc(a,b,view);rpC.m.set(k,v)}return v}
+let rpC=null;function reachParts(a,b,view=a){if(!rpC||rpC.g!==G||rpC.d!==G.day){rpC={g:G,d:G.day,m:new Map()}}const w=G.fog?view:0,k=a*4096+b;let m=rpC.m.get(w);if(!m)rpC.m.set(w,m=new Map());let v=m.get(k);if(!v){v=reachCalc(a,b,view);m.set(k,v)}return v}
 function reachCalc(a,b,view=a){const L=v=>({land:v,sea:0});if(a===b)return L(1);if(neighbours(a).includes(b))return L(1);for(const s of subjectsOf(a))if(neighbours(s.id).includes(b))return L(.8);for(const x of nations[a].allies||[])if(nations[x].alive&&neighbours(x).includes(b))return L(.55);
   const ca=nations[a].cap,cb=nations[b].cap;if(ca<0||cb<0)return L(0);const d=Math.hypot(M.prov.lx[ca]-M.prov.lx[cb],M.prov.ly[ca]-M.prov.ly[cb])*G.kmpx;
   // over land only on the same landmass, falling with the distance from a's nearest province to b's capital
@@ -3076,23 +3082,31 @@ function toast(text,kind){const t=el('div','toast '+(kind||''),text);$('toasts')
 
 /* ---- drawing units ---- */
 /* ================= fog of war (Supremacy-style inner / outer vision) ================= */
-const SCOUT_K={cav:1,mot:1,car:1};
 let visC=new Map(),fogVer=0;
 function spied(v,t){return !!(G.spies&&G.spies.get(v*4096+t)>G.day)}
-function computeVision(nat,missions){const P=M.P,Z=M.Z||0,inner=new Uint8Array(P),outer=new Uint8Array(P),zin=new Uint8Array(Z),zout=new Uint8Array(Z),zasw=new Uint8Array(Z);const NB=supNb();
-  const fr=c=>c>=0&&(c===nat||friendly(nat,c));
-  const ring=(p0,ri,ro)=>{const best=new Map([[p0,0]]),q=[p0];for(let i=0;i<q.length;i++){const u=q[i],du=best.get(u);if(du<=ri)inner[u]=1;outer[u]=1;const nr=NB.nb[u],nk=NB.km[u];for(let k=0;k<nr.length;k++){const v=nr[k],dv=du+nk[k];if(dv>ro)continue;const o=best.get(v);if(o==null||dv<o){best.set(v,dv);q.push(v)}}}};
-  const zoneRing=(z,hin,hout)=>{let fr0=[z];const seen=new Set([z]);zin[z]=1;zout[z]=1;for(let h=1;h<=hout;h++){const nx=[];for(const u of fr0)for(const v of M.sea.nb[u])if(!seen.has(v)){seen.add(v);nx.push(v);zout[v]=1;if(h<=hin)zin[v]=1}fr0=nx}};
-  for(let p=0;p<P;p++){if(!fr(G.ctrl[p]))continue;inner[p]=1;outer[p]=1;for(const q of NB.nb[p])outer[q]=1;
-    if(Z&&M.pz[p].length){for(const z of M.pz[p])zout[z]=1;if(G.port[p]||(G.cbat&&G.cbat[p]))for(const z of M.pz[p]){zin[z]=1;if(G.cbat&&G.cbat[p])for(const v of M.sea.nb[z])zout[v]=1}}
-    if(G.fort[p])for(const q of NB.nb[p])inner[q]=1;if(G.abase&&G.abase[p])ring(p,150,320)}
-  for(const d of G.divs){if(d.dead||!fr(d.nat))continue;if(d.sea){zoneRing(d.sea.zone,0,1);for(const p of M.sea.coast[d.sea.zone]||[])outer[p]=1;continue}
-    const sc=Object.keys(d.comp).some(k=>d.comp[k]>0&&SCOUT_K[k]);ring(d.prov,sc?140:70,sc?280:160)}
-  if(Z)for(const f of G.fleets){if(f.dead||!fr(f.nat))continue;const scout=(f.ships.dd||0)+(f.ships.cr||0)+(f.ships.cv||0)>0;zoneRing(f.zone,scout?1:0,scout?2:1);
-    for(const p of M.sea.coast[f.zone]||[]){inner[p]=1;outer[p]=1}if(f.ships.dd){zasw[f.zone]=1;for(const v of M.sea.nb[f.zone])zasw[v]=1}}
-  if(missions&&G.wings){const R=AIR_R/G.kmpx,R2=R*R;for(const w of G.wings){if(w.dead||!w.mission||!fr(w.nat))continue;const [fx,fy]=focusXY(w);
-    for(let p=0;p<P;p++){const dx=M.prov.lx[p]-fx,dy=M.prov.ly[p]-fy;if(dx*dx+dy*dy<=R2){inner[p]=1;outer[p]=1}}for(let z=0;z<Z;z++){const dx=M.sea.x[z]-fx,dy=M.sea.y[z]-fy;if(dx*dx+dy*dy<=R2){zin[z]=1;zout[z]=1}}}}
-  return {inner,outer,zin,zout,zasw,day:G.day}}
+// What can be seen from a province, a zone or an airfield depends only on the map, so it is worked out once per place.
+const SIGHT=[[70,160],[140,280],[150,320]]; // ordinary army, scouts, airfield: inner and outer range in km
+let sightC=null;
+function sightOf(p0,kind){
+  const NB=supNb();if(sightC?.nb!==NB)sightC={nb:NB,m:M,ring:SIGHT.map(()=>[]),zone:[[],[]]};const L=sightC.ring[kind];if(L[p0])return L[p0];
+  const [ri,ro]=SIGHT[kind],best=new Map([[p0,0]]),q=[p0],inn=new Set();for(let i=0;i<q.length;i++){const u=q[i],du=best.get(u);if(du<=ri)inn.add(u);const nr=NB.nb[u],nk=NB.km[u];for(let k=0;k<nr.length;k++){const v=nr[k],dv=du+nk[k];if(dv>ro)continue;const o=best.get(v);if(o==null||dv<o){best.set(v,dv);q.push(v)}}}
+  return L[p0]={inn:Int32Array.from(inn),out:Int32Array.from(best.keys())}}
+// sea zones within one (kind 0) or two (kind 1) crossings of z
+function zonesNear(z,kind){supNb();if(sightC?.nb!==supNbC)sightOf(0,0);const L=sightC.zone[kind];if(L[z])return L[z];const seen=new Set([z]);let fr0=[z];for(let h=0;h<=kind;h++){const nx=[];for(const u of fr0)for(const v of M.sea.nb[u])if(!seen.has(v)){seen.add(v);nx.push(v)}fr0=nx}return L[z]=Int32Array.from(seen)}
+function computeVision(nat,missions){const P=M.P,Z=M.Z||0,inner=new Uint8Array(P),outer=new Uint8Array(P),zin=new Uint8Array(Z),zout=new Uint8Array(Z),zasw=new Uint8Array(Z),NB=supNb().nb,{ctrl,port,cbat,fort,abase}=G;
+  const N=nations.length,FR=new Uint8Array(N),bl=blocOf(nat),al=nations[nat].allies;for(let c=0;c<N;c++)if(c===nat||blocOf(c)===bl||al&&al.has(c))FR[c]=1;
+  const mark=(a,l)=>{for(let i=0;i<l.length;i++)a[l[i]]=1},ring=(p,k)=>{const r=sightOf(p,k);mark(inner,r.inn);mark(outer,r.out)};
+  for(let p=0;p<P;p++){const c=ctrl[p];if(c<0||!FR[c])continue;inner[p]=1;outer[p]=1;mark(outer,NB[p]);
+    if(Z){const pz=M.pz[p];if(pz.length){mark(zout,pz);if(port[p]||(cbat&&cbat[p])){mark(zin,pz);if(cbat&&cbat[p])for(const z of pz)mark(zout,zonesNear(z,0))}}}
+    if(fort[p])mark(inner,NB[p]);if(abase&&abase[p])ring(p,2)}
+  for(const d of G.divs){if(d.dead||!FR[d.nat])continue;if(d.sea){const z=d.sea.zone;zin[z]=1;mark(zout,zonesNear(z,0));const co=M.sea.coast[z];if(co)for(const p of co)outer[p]=1;continue}
+    const c=d.comp;ring(d.prov,c.cav>0||c.mot>0||c.car>0?1:0)}
+  if(Z)for(const f of G.fleets){if(f.dead||!FR[f.nat])continue;const scout=(f.ships.dd||0)+(f.ships.cr||0)+(f.ships.cv||0)>0;
+    if(scout){mark(zin,zonesNear(f.zone,0));mark(zout,zonesNear(f.zone,1))}else{zin[f.zone]=1;mark(zout,zonesNear(f.zone,0))}
+    const co=M.sea.coast[f.zone];if(co)for(const p of co){inner[p]=1;outer[p]=1}if(f.ships.dd)mark(zasw,zonesNear(f.zone,0))}
+  if(missions&&G.wings){const R=AIR_R/G.kmpx,R2=R*R,{lx,ly}=M.prov;for(const w of G.wings){if(w.dead||!w.mission||!FR[w.nat])continue;const [fx,fy]=focusXY(w);
+    for(let p=0;p<P;p++){const dx=lx[p]-fx,dy=ly[p]-fy;if(dx*dx+dy*dy<=R2){inner[p]=1;outer[p]=1}}for(let z=0;z<Z;z++){const dx=M.sea.x[z]-fx,dy=M.sea.y[z]-fy;if(dx*dx+dy*dy<=R2){zin[z]=1;zout[z]=1}}}}
+  return {inner,outer,zin,zout,zasw,day:G.day,land:null,unseen:null}}
 function visionOf(nat){let v=visC.get(nat);const maxAge=nat===player?0:5;if(!v||G.day-v.day>maxAge||v.g!==G){v=computeVision(nat,true);v.g=G;visC.set(nat,v);if(nat===player)rebuildFog(v)}return v}
 // 2 = full detail, 1 = something is there (rough size), 0 = hidden
 function seeLevel(v,u,kind){const nat=u.nat;if(!G.fog||nat===v||friendly(v,nat)||spied(v,nat))return 2;const V=visionOf(v);
@@ -3110,13 +3124,15 @@ function seenArmyPower(v,t){
   // Estimate unseen reserves from population and how much territory is observed.
   // Never multiply the hidden army's actual size by a noise factor.
   const V=visionOf(v),land=G.provsOf[t]||[];
-  let visible=0,unseen=0;
-  for(const p of land)if(!V.outer[p])unseen++;
+  // how much of t is out of sight only changes with this vision or with who controls what
+  if(V.land!==G.provsOf){V.land=G.provsOf;V.unseen=new Map()}
+  let visible=0,unseen=V.unseen.get(t);
+  if(unseen===undefined){unseen=0;for(const p of land)if(!V.outer[p])unseen++;V.unseen.set(t,unseen)}
   for(const d of divsOfNat(t)){
     if(d.dead)continue;
-    const level=seeLevel(v,d,'army');
-    if(level===2)visible+=divPower(d);
-    else if(level===1)visible+=20*roughCount(d.st.n)
+    const full=d.sea?V.zin[d.sea.zone]:V.inner[d.prov];
+    if(full)visible+=divPower(d);
+    else if(d.sea?V.zout[d.sea.zone]:V.outer[d.prov])visible+=20*roughCount(d.st.n)
   }
   const estimate=20*clamp(Math.sqrt(natPopCached(t))*.75,4,320)*(.45+.9*hash01(v,t,yearNow()));
   return visible+Math.max(0,estimate-visible)*unseen/Math.max(1,land.length)
