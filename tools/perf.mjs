@@ -86,7 +86,8 @@ export async function campaign(pg, o) {
 
 const HOOKS = `(()=>{if(window.__hk)return;window.__hk=1;window.__S={day:[],mon:[],draw:[],ov:[],own:[]};
  const w=(n,k)=>'{const o='+n+';'+n+'=function(...a){const t=performance.now();try{return o.apply(this,a)}finally{__S.'+k+'.push(performance.now()-t)}}}';
- __eoe(w('dayTick','day')+w('monthTick','mon')+w('draw','draw')+w('drawOverlay','ov')+w('rebuildOwnership','own'));
+ // builds with resumable turns: 'day' then counts the slices of work done per frame instead of whole days
+ __eoe((__eoe("typeof stepTurn")==='function'?w('stepTurn','day'):w('dayTick','day')+w('monthTick','mon'))+w('draw','draw')+w('drawOverlay','ov')+w('rebuildOwnership','own'));
  window.__LT=[];new PerformanceObserver(l=>{for(const e of l.getEntries())__LT.push(e.duration)}).observe({entryTypes:['longtask']});
  window.__ID=[];for(const t of ['pointermove','pointerdown','wheel'])document.addEventListener(t,e=>{if(e.isTrusted)__ID.push(performance.now()-e.timeStamp)},true);
  window.__R=[];let l=0;requestAnimationFrame(function f(t){requestAnimationFrame(f);if(l)__R.push(t-l);l=t});

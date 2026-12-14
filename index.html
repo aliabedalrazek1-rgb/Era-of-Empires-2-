@@ -532,7 +532,7 @@ function frame(){
     // a few milliseconds per frame are enough; when days pile up (slow device, top speed) the simulation gets more of each frame
     let k=0;const end=now+(acc>3?12:7);
     while(turn||acc>=1&&live()){if(!stepTurn(end))break;acc=Math.max(0,acc-1);k++;if(k>=8||dirtyOwn||performance.now()>=end)break}
-    if(k)uiTick();udirty=true}
+    if(k){uiTick();udirty=true}else if(!udirty&&moveSig()!==ovSig)udirty=true}
   if(dirtyOwn&&!turn){rebuildOwnership();dirty=true}
   else if(occupationDirty){occupationDirty=false;if(mode==='political'||mode==='subjects')dirty=true}
   if(screen==='menu'&&settings.motion){menuDrift+=.0006;tgt.x=cam.x+Math.sin(menuDrift)*.15;dirty=true}
@@ -660,7 +660,7 @@ function drawMap(){
 }
 function draw(){syncScene();drawMap();drawOverlay();tileWork=true}
 let udirty=false;
-function drawOverlay(){if(ovc.width!==cv.width||ovc.height!==cv.height){ovc.width=cv.width;ovc.height=cv.height}ctx=octx;try{octx.setTransform(1,0,0,1,0,0);octx.globalAlpha=1;octx.globalCompositeOperation='source-over';octx.clearRect(0,0,ovc.width,ovc.height);drawOverlay0()}finally{ctx=mctx}}
+function drawOverlay(){if(ovc.width!==cv.width||ovc.height!==cv.height){ovc.width=cv.width;ovc.height=cv.height}ctx=octx;try{octx.setTransform(1,0,0,1,0,0);octx.globalAlpha=1;octx.globalCompositeOperation='source-over';octx.clearRect(0,0,ovc.width,ovc.height);drawOverlay0();ovSig=moveSig()}finally{ctx=mctx}}
 function drawOverlay0(){const s=cam.s;
   if(hoverProv>=0){ctx.setTransform(s*dpr,0,0,s*dpr,cam.x*dpr,cam.y*dpr);ctx.fillStyle='rgba(255,250,235,.2)';ctx.fill(provPath(hoverProv),'evenodd');if(hoverProv!==selProv){ctx.strokeStyle='rgba(255,244,215,.8)';ctx.lineWidth=1.3/s;ctx.stroke(provPath(hoverProv))}}
   if(mode==='trade')drawTrade();
@@ -753,7 +753,11 @@ function bGlyph(k,x,y,r,c=ctx){c.save();c.translate(x,y);c.strokeStyle='#fff';c.
   else if(k==='cbat'){c.moveTo(-r*.6,r*.35);c.lineTo(r*.15,-r*.35);c.stroke();c.beginPath();c.arc(-r*.2,r*.3,r*.28,0,7);c.fill();c.fillRect(-r*.65,r*.45,r*1.0,r*.18)}
   else if(k==='mine'){c.moveTo(-r*.45,r*.5);c.lineTo(r*.3,-r*.3);c.moveTo(-r*.05,-r*.55);c.quadraticCurveTo(r*.45,-r*.55,r*.55,-r*.05);c.stroke()}
   c.restore()}
-function drawBuildings(sx,sy,z,boxes){const ib=[];const own=z>1.6,all=z>3||(settings.allUnits&&z>1.6);if(!own)return;const [wx0,wy0]=toWorld(0,0),[wx1,wy1]=toWorld(VW,VH);const {lx,ly}=M.prov,b=M.bb;
+// would a building badge in province p be on the screen now? (a new building elsewhere changes nothing in the picture)
+const badgesOwn=z=>z>1.6,badgesAll=z=>z>3||(settings.allUnits&&z>1.6);
+function badgeShown(p){if(mode==='physical'||!settings.buildings)return false;const z=cam.s/fitS;if(!badgesOwn(z)||owner[p]!==player&&!badgesAll(z))return false;
+  const [x0,y0]=toWorld(0,0),[x1,y1]=toWorld(VW,VH),b=M.bb;return b[4*p+2]>=x0&&b[4*p]<=x1&&b[4*p+3]>=y0&&b[4*p+1]<=y1}
+function drawBuildings(sx,sy,z,boxes){const ib=[];const own=badgesOwn(z),all=badgesAll(z);if(!own)return;const [wx0,wy0]=toWorld(0,0),[wx1,wy1]=toWorld(VW,VH);const {lx,ly}=M.prov,b=M.bb;
   const r=z>5?7:6,gap=r*2+2;
   for(let p=0;p<M.P;p++){const o=owner[p];if(o<0||(o!==player&&!all))continue;if(b[4*p+2]<wx0||b[4*p]>wx1||b[4*p+3]<wy0||b[4*p+1]>wy1)continue;
     const items=[];for(const [k,col] of BICO){const arr=G[k];const v=arr?arr[p]:0;if(v>0)items.push([k,col,v])}if(!items.length)continue;
@@ -1487,7 +1491,7 @@ function* daySteps(){if(G.vreq&&G.vreq.length)vreqTick();if(G.day%5===0)compactD
   G.builds=G.builds.filter(b=>{if(owner[b.p]===b.nat)return true;if(nations[b.nat].alive)lostOrder(nations[b.nat],b.cost||buildCost(b.p,b.kind,b.nat),`the ${BNAME[b.kind].toLowerCase()} in ${M.prov.n[b.p]}`,'build');return false});
   for(const b of G.builds){const nn=nations[b.nat];const f=nn.fac?nn.fac.civ:0;b.days-=(1+Math.min(1.2,f*.03))*(1+tmods(b.nat).build)}
   for(const b of G.builds.filter(b=>b.days<=0)){if(owner[b.p]===b.nat){const k=b.kind;if(k==='fort')G.fort[b.p]=Math.min(3,G.fort[b.p]+1);else if(k==='barracks')G.bar[b.p]=1;else if(k==='civ')G.civ[b.p]++;else if(k==='mil')G.mil[b.p]++;else if(k==='mine')G.mine[b.p]++;else if(k==='rail'){G.rail[b.p]=1;G.railDirty=true}else if(k==='port'){G.port[b.p]=1;portL=null}else if(k==='cbat')G.cbat[b.p]=Math.min(3,G.cbat[b.p]+1);else if(k==='air')G.abase[b.p]=Math.min(3,G.abase[b.p]+1);
-    dirty=true;if(b.nat===player)addLog(`${BNAME[k]} finished in ${M.prov.n[b.p]}.`,'good')}}
+    if(badgeShown(b.p))dirty=true;if(b.nat===player)addLog(`${BNAME[k]} finished in ${M.prov.n[b.p]}.`,'good')}}
   yield;researchDay();navyDay();seaTick();yield;navyTick();airDay();yield;
   G.builds=G.builds.filter(b=>b.days>0);
   let _t1=performance.now();if(G.day%7===0)yield* supplySteps();PF('supply',_t1);_t1=performance.now();
@@ -3260,7 +3264,18 @@ function unitSymbol(k,cx,cy,hw,hh){ctx.beginPath();const wheels=()=>{ctx.moveTo(
   else if(k==='art'){ctx.arc(cx,cy,2.4,0,7);ctx.fill()}
   else if(k==='at'){ctx.moveTo(cx-hw,cy+hh);ctx.lineTo(cx,cy-hh);ctx.lineTo(cx+hw,cy+hh);ctx.stroke()}
   else{ctx.ellipse(cx,cy,hw*.7,hh*.6,0,0,7);ctx.stroke()}}
-function glide(){return G&&!G.over&&screen==='game'?clamp(acc,0,1):0}
+// Units glide towards the next day. While a turn is still being worked out its moves have already been made, one day ahead.
+function glide(){return G&&!G.over&&screen==='game'?clamp(turn?acc-1:acc,0,1):0}
+function fleetPos(f){const S=M.sea;let x=S.x[f.zone],y=S.y[f.zone];if(f.path.length){const q=f.path[0],t=clamp((f.prog+(f.fight?0:fstats(f).spd*SHIP_DAY*glide()))/zDist(f.zone,q),0,1);x+=(S.x[q]-x)*t;y+=(S.y[q]-y)*t}return [x,y]}
+function seaPos(d){const S=M.sea;let x=S.x[d.sea.zone],y=S.y[d.sea.zone];if(d.sea.zones.length>1){const q=d.sea.zones[1],t=clamp((d.sea.prog+FREE_SEA_KM*glide())/zDist(d.sea.zone,q),0,1);x+=(S.x[q]-x)*t;y+=(S.y[q]-y)*t}return [x,y]}
+// Where everything that is moving would be drawn, in whole device pixels. If this is the same as last time the unit layer is too.
+let ovSig=0;
+function moveSig(){
+  if(!G||screen!=='game'||!settings.units||!M.prov)return 0;const s=cam.s*dpr,ox=cam.x*dpr,oy=cam.y*dpr,W=cv.width+60,H=cv.height+60;let h=0;
+  const add=([x,y],id)=>{const a=Math.round(x*s+ox),b=Math.round(y*s+oy);if(a<-60||b<-60||a>W||b>H)return;h=Math.imul(h^id,16777619)+a|0;h=Math.imul(h^b,16777619)+(h>>>15)|0};
+  for(const d of G.divs){if(d.dead)continue;if(d.sea){if(!d.sea.fleet&&d.sea.zones.length>1&&seeLevel(player,d,'army'))add(seaPos(d),d.id)}else if(d.path.length&&!d.battle&&seeLevel(player,d,'army'))add(posOf(d),d.id)}
+  if(M.Z)for(const f of G.fleets)if(!f.dead&&f.path.length&&!f.fight&&seeLevel(player,f,'fleet'))add(fleetPos(f),-f.id);
+  return h}
 function posOf(d){const {lx,ly}=M.prov;if(d.amph&&d.path.length&&d.path[0]===d.amph.p&&M.sea){const z=d.amph.zone,p=d.amph.p;return [M.sea.x[z]+(lx[p]-M.sea.x[z])*.7,M.sea.y[z]+(ly[p]-M.sea.y[z])*.7]}if(!d.path.length||d.battle)return [lx[d.prov],ly[d.prov]];const q=d.path[0];let pr=d.prog;const g=glide();if(g&&!d.sea&&passable(d.nat,q)&&!divsAt(q).some(e=>atWar(d.nat,e.nat)))pr+=kmPerDay(d,q)*g;const t=clamp(pr/edgeKm(d.prov,q),0,1);return [lx[d.prov]+(lx[q]-lx[d.prov])*t,ly[d.prov]+(ly[q]-ly[d.prov])*t]}
 function arrowHead(x,y,fromP,col){const fx=M.prov.lx[fromP]*cam.s+cam.x,fy=M.prov.ly[fromP]*cam.s+cam.y;const a=Math.atan2(y-fy,x-fx);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x-9*Math.cos(a-.45),y-9*Math.sin(a-.45));ctx.lineTo(x-9*Math.cos(a+.45),y-9*Math.sin(a+.45));ctx.closePath();ctx.fillStyle=col||'rgba(255,215,110,.95)';ctx.fill()}
 
@@ -4148,7 +4163,7 @@ function drawNavy(){if(!G||screen!=='game'||!M.Z)return;const op=unitAlpha();con
   for(const f of selFleets){if(f.dead||!f.path.length)continue;ctx.beginPath();ctx.moveTo(sx(S.x[f.zone]),sy(S.y[f.zone]));for(const q of f.path)ctx.lineTo(sx(S.x[q]),sy(S.y[q]));ctx.strokeStyle='rgba(160,215,255,.95)';ctx.lineWidth=2.5;ctx.setLineDash([7,5]);ctx.stroke();ctx.setLineDash([])}
   const per=new Map();
   for(const f of G.fleets){if(f.dead)continue;if(!settings.units)continue;const flv=seeLevel(player,f,'fleet');if(!flv)continue;const vis=settings.allUnits||G.fog||f.nat===player||atWar(player,f.nat)||sameBloc(player,f.nat)||z>2.5;if(!vis||(z<1.15&&f.nat!==player&&!settings.allUnits&&!G.fog))continue;const i=per.get(f.zone)||0;per.set(f.zone,i+1);if(i>=3)continue;
-    let px=S.x[f.zone],py=S.y[f.zone];if(f.path.length){const q=f.path[0],t=clamp((f.prog+(f.fight?0:fstats(f).spd*SHIP_DAY*glide()))/zDist(f.zone,q),0,1);px+=(S.x[q]-px)*t;py+=(S.y[q]-py)*t}
+    const [px,py]=fleetPos(f);
     const x=sx(px)+i*30-14,y=sy(py)-10;if(x<-40||y<-40||x>VW+40||y>VH+40)continue;const n=nations[f.nat],sel=selFleets.has(f);
     const al=sel?1:op;if(al<=0){fleetHits.push({x0:x,y0:y-6,x1:x+34,y1:y+16,f});fpos.set(f.id,[x,y]);continue}
     const st=fstats(f);let shown=st.n;const hideSub=G.fog&&f.nat!==player&&!friendly(player,f.nat)&&!spied(player,f.nat)&&!visionOf(player).zasw[f.zone];if(hideSub)shown-=st.sub;
@@ -4165,7 +4180,7 @@ function drawNavy(){if(!G||screen!=='game'||!M.Z)return;const op=unitAlpha();con
     if(sel&&d.sea.dest>=0){flushStamps();ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(sx(M.prov.lx[d.sea.dest]),sy(M.prov.ly[d.sea.dest]));ctx.strokeStyle='rgba(255,210,122,.9)';ctx.lineWidth=2;ctx.setLineDash([5,4]);ctx.stroke();ctx.setLineDash([])}}
   flushStamps();
   for(const d of selDivs){if(d.dead||!d.sea||d.sea.fleet)continue;ctx.beginPath();ctx.moveTo(sx(S.x[d.sea.zone]),sy(S.y[d.sea.zone]));for(const q of d.sea.zones.slice(1))ctx.lineTo(sx(S.x[q]),sy(S.y[q]));if(d.sea.dest>=0)ctx.lineTo(sx(M.prov.lx[d.sea.dest]),sy(M.prov.ly[d.sea.dest]));ctx.strokeStyle='rgba(255,215,110,.95)';ctx.lineWidth=2.5;ctx.setLineDash([7,5]);ctx.stroke();ctx.setLineDash([])}
-  for(const d of G.divs){if(d.dead||!d.sea||d.sea.fleet||!settings.units)continue;const slv=seeLevel(player,d,'army');if(!slv)continue;if(d.nat!==player&&!atWar(player,d.nat)&&z<2.5&&!settings.allUnits&&!G.fog)continue;let px=S.x[d.sea.zone],py=S.y[d.sea.zone];if(d.sea.zones.length>1){const q=d.sea.zones[1],t=clamp((d.sea.prog+FREE_SEA_KM*glide())/zDist(d.sea.zone,q),0,1);px+=(S.x[q]-px)*t;py+=(S.y[q]-py)*t}
+  for(const d of G.divs){if(d.dead||!d.sea||d.sea.fleet||!settings.units)continue;const slv=seeLevel(player,d,'army');if(!slv)continue;if(d.nat!==player&&!atWar(player,d.nat)&&z<2.5&&!settings.allUnits&&!G.fog)continue;const [px,py]=seaPos(d);
     const x=sx(px),y=sy(py)+14;const al=selDivs.has(d)?1:op;if(al<=0){if(d.nat===player)unitHits.push({x0:x-9,y0:y-4,x1:x+9,y1:y+5,divs:[d],nat:d.nat});continue}
     const hex=nations[d.nat].hex,t=slv===2?String(d.st.n):approx(d.st.n),rows=slv===2?BTK.filter(k=>d.comp[k]>0).map(k=>[USHORT[k]||k,UCOL[k],d.comp[k]]):[];
     stamp(sprite(['raft',hex,al,t,z>1.6&&settings.unitDetail,z>3.2,rows.join()].join('|'),-26,-8,26,12+rows.length*11,()=>{ctx.globalAlpha=al;ctx.fillStyle=hex;ctx.strokeStyle='#1d140c';ctx.lineWidth=1.2;ctx.beginPath();ctx.moveTo(-9,-3);ctx.lineTo(9,-3);ctx.lineTo(6,4);ctx.lineTo(-6,4);ctx.closePath();ctx.fill();ctx.stroke();

@@ -326,6 +326,63 @@ scenario('map repaint covers ownership, occupation, subjects, colours, railways 
     if(step(()=>{},'morale')!==null)return false;                                      // a map mode change repaints all
     return step(()=>{G.mor[prov]=.123}).join()===String(prov)
   }finally{mode=old}`);
+// The fast lookups below replaced plain searches. Each is compared with the plain search while a real campaign runs.
+const PLAIN=`
+  const plainSubjects=id=>nations.filter(n=>n.alive&&n.overlord===id);
+  const plainVision=nat=>{const P=M.P,Z=M.Z||0,inner=new Uint8Array(P),outer=new Uint8Array(P),zin=new Uint8Array(Z),zout=new Uint8Array(Z),zasw=new Uint8Array(Z);
+    const fr=c=>c>=0&&(c===nat||friendly(nat,c)),SC={cav:1,mot:1,car:1};
+    const ring=(p0,ri,ro)=>{const best=new Map([[p0,0]]),q=[p0];for(let i=0;i<q.length;i++){const u=q[i],du=best.get(u);if(du<=ri)inner[u]=1;outer[u]=1;for(const v of M.nb[u]){const dv=du+edgeKm(u,v);if(dv>ro)continue;const o=best.get(v);if(o==null||dv<o){best.set(v,dv);q.push(v)}}}};
+    const zoneRing=(z,hin,hout)=>{let f0=[z];const seen=new Set([z]);zin[z]=1;zout[z]=1;for(let h=1;h<=hout;h++){const nx=[];for(const u of f0)for(const v of M.sea.nb[u])if(!seen.has(v)){seen.add(v);nx.push(v);zout[v]=1;if(h<=hin)zin[v]=1}f0=nx}};
+    for(let p=0;p<P;p++){if(!fr(G.ctrl[p]))continue;inner[p]=1;outer[p]=1;for(const q of M.nb[p])outer[q]=1;
+      if(Z)for(const z of M.pz[p]){zout[z]=1;if(G.port[p]||G.cbat[p]){zin[z]=1;if(G.cbat[p])for(const v of M.sea.nb[z])zout[v]=1}}
+      if(G.fort[p])for(const q of M.nb[p])inner[q]=1;if(G.abase[p])ring(p,150,320)}
+    for(const d of G.divs){if(d.dead||!fr(d.nat))continue;if(d.sea){zoneRing(d.sea.zone,0,1);for(const p of M.sea.coast[d.sea.zone]||[])outer[p]=1;continue}const sc=Object.keys(d.comp).some(k=>d.comp[k]>0&&SC[k]);ring(d.prov,sc?140:70,sc?280:160)}
+    if(Z)for(const f of G.fleets){if(f.dead||!fr(f.nat))continue;const sc=(f.ships.dd||0)+(f.ships.cr||0)+(f.ships.cv||0)>0;zoneRing(f.zone,sc?1:0,sc?2:1);for(const p of M.sea.coast[f.zone]||[]){inner[p]=1;outer[p]=1}if(f.ships.dd){zasw[f.zone]=1;for(const v of M.sea.nb[f.zone])zasw[v]=1}}
+    return [inner,outer,zin,zout,zasw].map(a=>a.join('')).join('|')};
+  const plainCuts=(id,gone)=>{const rim=new Set();for(const p of gone)for(const q of M.nb[p])if(owner[q]===id&&!gone.has(q))rim.add(q);if(rim.size<2)return false;const q0=[...rim][0],seen=new Set([q0]),st=[q0];while(st.length)for(const r of M.nb[st.pop()])if(owner[r]===id&&!gone.has(r)&&!seen.has(r)){seen.add(r);st.push(r)}return [...rim].some(x=>!seen.has(x))};
+  const agree=()=>{const al=nations.filter(n=>n.alive);
+    for(const n of nations){if(subjectsOf(n.id).map(x=>x.id).join()!==plainSubjects(n.id).map(x=>x.id).join())return 'subjects of '+n.name}
+    for(const n of al.filter((_,i)=>i%7===G.day%7)){const v=computeVision(n.id,false);if([v.inner,v.outer,v.zin,v.zout,v.zasw].map(a=>a.join('')).join('|')!==plainVision(n.id))return 'vision of '+n.name;
+      const land=G.provsOf[n.id],gone=new Set(land.filter((p,i)=>(i*31+G.day)%4===0));if(cutsLand(n.id,gone)!==plainCuts(n.id,gone))return 'corridor of '+n.name;
+      const s=new Set();for(const p of land)for(const q of M.nb[p]){const c=G.ctrl[q];if(c>=0&&c!==n.id&&landP(q)&&nations[c].alive)s.add(c)}if([...s].join()!==neighbours(n.id).join())return 'neighbours of '+n.name}
+    return ''};`;
+scenario('fast lookups equal plain searches through two years of wars, subjects and collapses',PLAIN+`
+  G.fog=true;player=-1;nations.forEach(n=>n.gold+=500);
+  for(let i=0;i<730;i++){dayTick();if(i%11===0){const e=agree();if(e){console.log(e,G.day);return false}}}
+  return nations.some(n=>!n.alive)&&nations.some(n=>n.alive&&n.overlord>=0)`);
+scenario('fast lookups follow single changes at once',PLAIN+`
+  const ok=f=>{f();G.day++;const e=agree();if(e)console.log(e,String(f));return !e};
+  const pb=G.provsOf[b].find(p=>p!==B.cap),pc=G.provsOf[c][0];
+  return ok(()=>setSubject(b,a,'vassal'))&&ok(()=>setSubject(c,a,'tributary'))&&ok(()=>freeSubject(b))&&
+    ok(()=>{G.ctrl[pb]=a;markCtrl();indexDivs()})&&ok(()=>{owner[pb]=a;rebuildOwnership()})&&
+    ok(()=>{const u=mkArmy(d,D.cap,{cav:3});indexDivs();u.prov=G.provsOf[d][1];indexDivs()})&&
+    ok(()=>{G.fort[pc]=1;G.abase[pc]=1})&&ok(()=>formAlliance(d,f))&&ok(()=>cutAlliance(d,f,true))&&
+    ok(()=>{const n=addNation('Newland',pb);initNation(n);G.enemies[n.id]=new Set();owner[pb]=n.id;G.ctrl[pb]=n.id;markCtrl();rebuildOwnership();indexDivs()})&&
+    ok(()=>{for(let p=0;p<M.P;p++)if(owner[p]===c){owner[p]=a;G.ctrl[p]=a}markCtrl();rebuildOwnership();indexDivs()})&&
+    ok(()=>{const r=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G,owner,waste}))));nations=r.nations;G=r.G;owner=r.owner;waste=r.waste;migrateSave();indexDivs()})`);
+scenario('a paused turn is completed before anything else, once, and is dropped when another game is loaded',`
+  player=-1;G.day=dayOf('monthEnd');const d0=G.day;let steps=0;
+  while(!stepTurn(-1)){steps++;if(G.day!==d0+1||!turn)return false;if(steps===40)break}
+  if(steps!==40)return false;
+  finishTurn();if(turn||parked||G.day!==d0+1)return false;
+  finishTurn();if(G.day!==d0+1)return false;             // nothing pending: nothing happens
+  stepTurn(-1);if(!turn||G.day!==d0+2)return false;
+  const r=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G}))));const day=r.G.day;nations=r.nations;G=r.G;
+  if(!stepTurn(-1)||turn||G.day!==day)return false;      // the old game's turn does not touch the new one
+  dayTick();return G.day===day+1`.replace("dayOf('monthEnd')","(()=>{let d=G.day;while(new Date(START+(d+1)*864e5).getUTCDate()!==1)d++;return d})()"));
+scenario('looking at a half-finished turn does not change what the AI knows',`
+  G.fog=true;stepTurn(-1);if(!turn)return false;const before=parked;
+  visionOf(a);neighbours(b);warStats();if(!parked||parked!==before||visC===before[0])return false;
+  const kept=before[0];if(kept===visC||visC.size<1)return false;
+  stepTurn(-1);if(!turn||parked[0]!==kept)return false;finishTurn();return visC===kept&&!parked`);
+scenario('the unit layer is redrawn when a visible unit moves a pixel, and only then',`
+  const old=screen,os=cam.s,ot=tgt.s;screen='game';player=a;G.fog=false;acc=0;G.divs=[];G.fleets=[];indexDivs(true);
+  try{
+    const p=A.cap,q=[...M.nb[p]].find(r=>landP(r)&&owner[r]===a),u=mkArmy(a,p,{inf:5});indexDivs();const s=3;cam.s=tgt.s=s;cam.x=tgt.x=400-M.prov.lx[p]*s;cam.y=tgt.y=300-M.prov.ly[p]*s;
+    const rest=moveSig();acc=.9;if(moveSig()!==rest)return false;    // nobody is marching
+    acc=0;u.path=[q];const start=moveSig();if(moveSig()!==start)return false;acc=.00001;if(moveSig()!==start)return false;
+    u.prog=edgeKm(p,q)*.5;return moveSig()!==start
+  }finally{screen=old;cam.s=os;tgt.s=ot;acc=0}`);
 scenario('separate organisation and subject data survive graph serialisation',`
   setSubject(b,a,'protectorate');makeOrg('fed',a,[c,d]);mode='orgs';buildScene();mode='political';
   const restored=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G}))));
