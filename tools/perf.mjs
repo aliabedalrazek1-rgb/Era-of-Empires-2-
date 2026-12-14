@@ -91,7 +91,8 @@ const HOOKS = `(()=>{if(window.__hk)return;window.__hk=1;window.__S={day:[],mon:
  window.__LT=[];new PerformanceObserver(l=>{for(const e of l.getEntries())__LT.push(e.duration)}).observe({entryTypes:['longtask']});
  window.__ID=[];for(const t of ['pointermove','pointerdown','wheel'])document.addEventListener(t,e=>{if(e.isTrusted)__ID.push(performance.now()-e.timeStamp)},true);
  window.__R=[];let l=0;requestAnimationFrame(function f(t){requestAnimationFrame(f);if(l)__R.push(t-l);l=t});
- setInterval(()=>{if(!window.__auto)return;if(!document.getElementById('modal').hidden){const b=document.querySelector('#modalBody .acts button');if(b)b.click()}if(window.__auto>1)__eoe("if(!running&&!G.over){running=true;syncSpeed()}")},60);
+ let seen=0; // answers questions after a second, about as fast as a person could; a click completes any turn still being worked out
+ setInterval(()=>{if(!window.__auto)return;if(document.getElementById('modal').hidden)seen=0;else if(!seen)seen=performance.now();else if(performance.now()-seen>1000){seen=0;const b=document.querySelector('#modalBody .acts button');if(b)b.click()}if(window.__auto>1)__eoe("if(!running&&!G.over){running=true;syncSpeed()}")},60);
 })()`;
 const q = (a, p) => { if (!a.length) return null; a = [...a].sort((x, y) => x - y); return +a[Math.min(a.length - 1, Math.floor(a.length * p))].toFixed(1) };
 const stat = a => ({ n: a.length, mean: a.length ? +(a.reduce((s, x) => s + x, 0) / a.length).toFixed(1) : null, p50: q(a, .5), p95: q(a, .95), p99: q(a, .99), max: q(a, 1) });

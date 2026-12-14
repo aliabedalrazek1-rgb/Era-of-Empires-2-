@@ -203,40 +203,58 @@ A sample of 30 panning redraws at 1440 × 920 and 3.3× fit with a synchronous c
 - **Saves.** `SAVE_VER` 3. Plain-text logs in older saves are linked once on load where the name is unambiguous.
 - Checked with `tools/verify.mjs` (53 passes), a 20-year Europe seed 2 comparison with identical outcomes, and Chromium at 1280×800 and 375×812. Not checked on a physical phone.
 
-## Performance overhaul (in progress)
+## Performance overhaul
 
-Reference builds: main `0c3395e`, development `de269aa`. Test laptop: i5-1135G7, Iris Xe, 8 GB, 1920×1080 at 125%. All browser figures are single 10 s runs in real Chrome with a throwaway profile, seed 1, 2 years in, fog on.
+Reference builds: main `0c3395e`, development `de269aa`. Test laptop: i5-1135G7, Iris Xe, 8 GB, 1920×1080 at 125%. Browser figures are single 8–10 s runs in real Chrome with a throwaway profile. Free memory was only 0.3–1 GB, so expect some noise between runs.
 
-**Cause.** Every change on the map, and every pan or zoom frame, re-traced the whole map and cost 110–285 ms in Chrome's shared GPU process. `de269aa` also made month turns 3–5 times dearer than main, run as one block (up to about 0.4 s on World).
+**Cause.** Every change on the map, and every pan or zoom frame, re-traced the whole map and cost 110–285 ms in Chrome's shared GPU process. Main has this flaw too. `de269aa` also made month turns 3–5 times dearer than main, run as one block (up to about 1 s in the browser on World).
 
-| World, real Chrome | `de269aa` | Now |
-|---|---:|---:|
-| 1×: fps / p99 frame | 45 / 183 ms | 58.7 / 22.6 ms |
-| 1×: GPU process, share of one core | 84% | 16% |
-| 8×: fps / p95 frame / days per second | 4.8 / 350 ms / 8.3 | 56.7 / 16.9 ms / 24.6 |
-| 8× while dragging: fps / p95 frame / input p95 | 5 / 383 ms / 380 ms | 42.8 / 33.7 ms / 24.8 ms |
-| Dragging, paused: fps / p95 frame | not measured | 59.7 / 17 ms |
-| Zooming, paused: fps / p95 frame | not measured | 59.1 / 17 ms |
+| World, 2 years, seed 1, fog | main | `de269aa` | Now |
+|---|---:|---:|---:|
+| 1×: fps / p99 frame | 33 / 383 ms | 34 / 317 ms | 58.5 / 18.6 ms |
+| 1×: GPU process, share of one core | 101% | 108% | 20% |
+| 8×: fps / p95 / longest frame | 9 / 383 / 1533 ms | 13 / 233 / 1433 ms | 59 / 17 / 34 ms |
+| Drag, paused: fps / p95 frame | 3.6 / 450 ms | 4.8 / 300 ms | 58 / 17 ms |
+| Drag at 8×: fps / p95 frame | 2.6 / 500 ms | 3.9 / 567 ms | 41 / 50 ms |
+| Zoom, paused: fps / p95 frame | 4.7 / 316 ms | 5.5 / 300 ms | 54 / 33 ms |
 
-Main was measured on Europe only: 8.2 fps at 8×, 6.6 fps dragging.
+| Other runs | main | `de269aa` | Now |
+|---|---:|---:|---:|
+| Europe, 5 years, processor slowed 4×, 8×: fps | 7.4 | 11.6 | 45.7 |
+| World, 6 years, 8×: fps / longest frame | not run | not run | 58.6 / 33 ms |
+| World month turn, headless median | 86 ms | 211 ms | 106 ms |
+
+At 8× the new build simulates 24–25 days per second on World, the speed's design rate, when pop-ups are answered at once. `tools/perf.mjs` now waits a second before answering one, as a person would, so its days/s figure is lower. Answering within a few milliseconds completes the pending turn in one block (about 60–110 ms); this caused the hitches reported earlier.
 
 **Changes, none intended to alter game results**
 - `mapraster.js` paints 512 px map tiles in a worker and repaints only tiles whose provinces changed (`489bd32`).
-- Labels, badges and counters are stamped from a sprite sheet. Labels sit on a layer that slides with the map and is rebuilt only when `labelSig()` changes.
-- Fog vision, land bids, subject lists and similar lookups do less work for the same answer (`7729735`, `44682ef`). Headless World month median: main 86 ms, `de269aa` 211 ms, now 106 ms.
+- Labels, badges and counters are stamped from a sprite sheet. Labels sit on a layer that slides with the map and is rebuilt only when `labelSig()` changes (`9463541`).
+- Fog vision, land bids, subject lists and similar lookups do less work for the same answer (`7729735`, `44682ef`).
 - A turn can pause between frames (`b8c5ec6`). Clicks, keys, orders and saves finish a pending turn first.
 - Units are redrawn only when something visible moves a pixel (`10182ad`).
 
 **Visible trade-offs.** Map and nation names are briefly stretched during a zoom and sharpen when it settles. New building badges can appear up to 0.25 s late.
 
-**Evidence**
-- `tools/trace.mjs` compares full daily state, random-number count and logged decisions with `de269aa`. All 16 maps, fog on and off, seed 2, 3 years: identical over 35,072 days and 750,310 decisions (run on `44682ef`, before resumable turns).
-- The current build, pausing at every possible point, is identical on Europe and World for 2 years (235,093 decisions).
-- `tools/verify.mjs`: 59 checks pass, including brute-force checks of the fast lookups and interrupted turns.
+**Behaviour.** `tools/trace.mjs` compares full daily state, random-number count and logged decisions with `de269aa`. No difference was found in any of the 52 campaigns run on `9463541`:
 
-**Remaining work**
-- Trace: 16 maps on the final build, the five intelligence levels, more seeds, long campaigns.
-- Profile: main on World, mature campaigns, CPU throttling, every map mode, long-run memory. Memory is not yet shown to be at or below main.
-- Occasional 110–180 ms frames remain at 8× on World; their cause is not found.
-- Month turns still cost more than on main in total. `uiTick`/`layoutGame` and panel blur are unoptimised.
-- Screenshot comparison after the label layer; loading saves made by main and `de269aa`; phone size; painting without a worker.
+| Set | Days | Decisions |
+|---|---:|---:|
+| All 16 maps, fog on and off, seed 5, 3 years, pausing at every possible point | 35,072 | 1,981,900 |
+| Europe and World at each of the five judgement levels, 2 years | 7,310 | 488,285 |
+| Europe 12 years, World 6 years | 6,575 | 360,366 |
+| Random nations on Europe, Asia and Africa, seeds 6 and 7, 3 years | 6,576 | 152,323 |
+| Player country present, Europe and World, 2 years | 1,462 | 95,393 |
+
+**Other checks**
+- `tools/verify.mjs`: 59 pass, including brute-force checks of the fast lookups and interrupted turns.
+- Saves made by main and `de269aa` (Europe and World) load with identical state, then play another year exactly as they do in `de269aa`. Saving or loading during a turn is safe. A new save opens in `de269aa`.
+- Screenshots of all 12 map modes on Europe and World match `de269aa` apart from text shifted by up to a pixel.
+- After play, dragging, occupation, transfers, subjects, fog and opacity changes, the picture equals a full repaint. This was repeated with no background worker, at 375×812 and after a resize.
+- Real clicks in Chrome: new game, army orders while running, tabs, search, save, load, Control Mode painting. No errors.
+
+**Limits**
+- Memory did not meet the target. Over 4–10 years on Europe, Chrome used about 100–200 MB more than main or `de269aa`. JavaScript memory is level with `de269aa` and was nearly flat by year 10. The extra is the painter's copy of the map and the prepared pictures.
+- When Windows runs out of memory the game can still stall. One such run froze for 23 s and did not repeat with memory free.
+- Dragging at 8× on World misses the 20 ms target (p95 50 ms).
+- Month turns cost about a quarter more in total than on main, now spread over frames.
+- Not run: World beyond 6 years, 6× slowdown, weaker hardware, a physical phone.

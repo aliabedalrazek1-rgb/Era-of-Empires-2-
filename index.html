@@ -554,7 +554,7 @@ let topT=0,drawMs=0;
    mapraster.js paints the map in square tiles, normally in a background worker. A tile stays valid until something inside it
    changes, so panning only paints what comes into view and a captured province only repaints the tiles around it.
    While zooming, or until a tile arrives, the best picture already available is stretched to fit. */
-const TILE=512,TILE_CAP=56,tiles=new Map(),jobs=new Map();
+const TILE=512,TILE_CAP=24,tiles=new Map(),jobs=new Map();
 let raster=null,rasterMap=null,jobNo=0,scene=null,sceneN=0,fogSent=-1,fogPrev=null,overview=null,ovStale=true,ovJob=0,mapDirty=false,camDirty=false,zoomS=0,zoomT=0,shown=null,tileWork=true,tileIdle=0;
 function startRaster(){
   const local=()=>{const R=MapRaster.create((w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c}),q=[];
