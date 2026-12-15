@@ -21,11 +21,11 @@
   const orgAt = (S, p) => { const k = polKey(S, p); return k >= 0 ? S.org[k] : -1 };
 
   function create(newCanvas) {
-    let M = null, S = null, fog = null, lod = [], lodS = 0, lodQ = [];
+    let M = null, S = null, fog = null, lod = [], lodS = 0, lodQ = [], ov = null;
     const images = new Map();
 
     function setMap(m) {
-      M = m; S = fog = null; lod = []; lodS = 0; images.clear();
+      M = m; S = fog = ov = null; lod = []; lodS = 0; images.clear();
       const n = M.off.length - 1, b = M.abb = new Float32Array(n * 4);
       for (let i = 0; i < n; i++) {
         let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
@@ -168,12 +168,41 @@
       });
     }
 
+    // The fog over the whole map, small, kept between calls: after the first time only the patches around provinces whose
+    // fog changed are painted again. Drawn with its own outline cache so the tiles' cache is left alone.
+    function fogOverview(r) {
+      const { w, h, s } = r, N = 8, cw = Math.ceil(w / N), ch = Math.ceil(h / N);
+      let list = r.list;
+      if (!ov || ov.w !== w || ov.h !== h || ov.s !== s) { ov = { cv: newCanvas(w, h), w, h, s, lod: new Array(M.off.length - 1) }; ov.c = ov.cv.getContext('2d', { willReadFrequently: true }); list = null }
+      const c = ov.c, L0 = lod, S0 = lodS; lod = ov.lod; lodS = s;
+      const paintRect = (x, y, rw, rh) => {
+        const x0 = x / s, y0 = y / s, x1 = (x + rw) / s, y1 = (y + rh) / s, out = [], mid = [];
+        for (let p = 0; p < M.P; p++) if (fog[p] !== 2 && hit(M.bb, p, x0, y0, x1, y1)) (fog[p] === 0 ? out : mid).push(p);
+        c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.beginPath(); c.rect(x, y, rw, rh); c.clip(); c.clearRect(x, y, rw, rh);
+        c.setTransform(s, 0, 0, s, 0, 0); fill(c, out, 'rgba(8,14,22,.42)'); fill(c, mid, 'rgba(8,14,22,.17)'); c.restore();
+      };
+      try {
+        if (!list) paintRect(0, 0, w, h);
+        else {
+          const cells = new Uint8Array(N * N), b = M.bb, e = 2 / s;
+          for (const p of list) {
+            const i0 = Math.max(0, Math.floor((b[4 * p] - e) * s / cw)), i1 = Math.min(N - 1, Math.floor((b[4 * p + 2] + e) * s / cw));
+            const j0 = Math.max(0, Math.floor((b[4 * p + 1] - e) * s / ch)), j1 = Math.min(N - 1, Math.floor((b[4 * p + 3] + e) * s / ch));
+            for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) cells[j * N + i] = 1;
+          }
+          for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (cells[j * N + i]) paintRect(i * cw, j * ch, cw, ch);
+        }
+      } finally { lod = L0; lodS = S0 }
+      const cp = newCanvas(w, h); cp.getContext('2d').drawImage(ov.cv, 0, 0); return cp;
+    }
+
     return {
       handle(m) {
         if (m.t === 'map') setMap(m.map);
         else if (m.t === 'scene') { S = m.scene; if (S.seaImg) S.seaImg = put(S.seaImg) }
         else if (m.t === 'fog') fog = m.fog;
         else if (m.t === 'paint') return { id: m.id, cv: paint(m.r) };
+        else if (m.t === 'fogov') return { id: m.id, cv: fogOverview(m) };
       }
     };
   }

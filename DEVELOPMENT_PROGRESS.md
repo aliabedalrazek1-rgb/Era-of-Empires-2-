@@ -258,3 +258,27 @@ At 8× the new build simulates 24–25 days per second on World, the speed's des
 - Dragging at 8× on World misses the 20 ms target (p95 50 ms).
 - Month turns cost about a quarter more in total than on main, now spread over frames.
 - Not run: World beyond 6 years, 6× slowdown, weaker hardware, a physical phone.
+
+### Fog shading during camera movement
+
+**Cause.** While a map tile is still being painted, the stretched whole-map picture shows in its place, but fog had no such stand-in. Fog vanished from every newly exposed area while panning and from the whole view while zooming, then reappeared tile by tile. The tile store reduced in `a9cd6fc` made panning back repaint more often.
+
+**Fix.**
+- The painter keeps a small fog picture of the whole map (`fogOverview` in `mapraster.js`).
+- After the first full paint (400–850 ms, in the background) it repaints only the patches around provinces whose fog changed. Measured on real daily changes: 1–47 ms.
+- `drawMap` draws the matching part of that picture into each fog tile not yet painted, so every spot is shaded exactly once.
+- No clip is used: rectangle clips cost about 10 fps while zooming.
+
+**Checks**
+- Test copies drew the fog bright red with the map off, and each frame checked about 600 points inside fogged and visible provinces in Chrome on World.
+- Points showing the wrong shade, mean per frame:
+
+| | `a9cd6fc` | Now |
+|---|---:|---:|
+| Zooming, fast and slow, paused and at 8× | 82–96% | 0.2–0.5% |
+| Fast panning | 8.2% | 0.2% |
+
+- The worst single frame was 5.7%, at fog edges or where vision had just changed.
+- Speed was the same within noise. Zooming averaged 57.5 fps against 57.3 over four alternating runs each; panning and 8× were level.
+- Memory over 4 years on Europe was also level.
+- `tools/verify.mjs` passes all 59 checks. The simulation is untouched.

@@ -555,11 +555,11 @@ let topT=0,drawMs=0;
    changes, so panning only paints what comes into view and a captured province only repaints the tiles around it.
    While zooming, or until a tile arrives, the best picture already available is stretched to fit. */
 const TILE=512,TILE_CAP=24,tiles=new Map(),jobs=new Map();
-let raster=null,rasterMap=null,jobNo=0,scene=null,sceneN=0,fogSent=-1,fogPrev=null,overview=null,ovStale=true,ovJob=0,mapDirty=false,camDirty=false,zoomS=0,zoomT=0,shown=null,tileWork=true,tileIdle=0;
+let raster=null,rasterMap=null,jobNo=0,scene=null,sceneN=0,fogSent=-1,fogPrev=null,overview=null,ovStale=true,ovJob=0,fogOv=null,fogOvJob=0,fogOvVer=-1,fogOvT=0,fogOvChg=new Set(),fogOvAll=true,mapDirty=false,camDirty=false,zoomS=0,zoomT=0,shown=null,tileWork=true,tileIdle=0;
 function startRaster(){
   const local=()=>{const R=MapRaster.create((w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c}),q=[];
     const run=()=>{const m=q.shift();if(!m)return;let cv=null;try{cv=R.handle(m).cv}catch(e){console.warn(e)}rasterDone({id:m.id,bmp:cv});if(q.length)setTimeout(run,0)};
-    return m=>{if(m.t!=='paint')R.handle(m);else if(q.push(m)===1)setTimeout(run,0)}};
+    return m=>{if(m.t!=='paint'&&m.t!=='fogov')R.handle(m);else if(q.push(m)===1)setTimeout(run,0)}};
   const fallback=e=>{if(e)console.warn('Painting the map on the page instead of in the background:',e.message||e);raster=local();rasterMap=null;for(const j of [...jobs.values()])j.done(null);jobs.clear();dirty=true;miniDirty=true};
   if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined')return fallback();
   try{const w=new Worker('mapraster.js');w.onmessage=e=>{if(e.data.error){w.terminate();fallback(e.data.error)}else rasterDone(e.data)};w.onerror=e=>{w.terminate();fallback(e)};raster=(m,t)=>w.postMessage(m,t||[])}catch(e){fallback(e)}
@@ -567,7 +567,7 @@ function startRaster(){
 function rasterDone({id,bmp}){const j=jobs.get(id);jobs.delete(id);if(!j||j.map!==M){bmp?.close?.();j?.done(null);return}j.done(bmp);tileWork=true}
 function paintJob(r,done){const id=++jobNo;jobs.set(id,{done,map:M});raster({t:'paint',id,r});return id}
 const dropTile=t=>{t.bmp?.close?.();t.bmp=null};
-function clearTiles(){for(const t of tiles.values())dropTile(t);tiles.clear();overview?.close?.();overview=null;ovStale=true;shown=null}
+function clearTiles(){for(const t of tiles.values())dropTile(t);tiles.clear();overview?.close?.();overview=null;ovStale=true;shown=null;fogOv?.bmp?.close?.();fogOv=null;fogOvVer=-1;fogOvAll=true;fogOvChg.clear()}
 function sendMap(){
   const flat=L=>{const off=new Uint32Array(L.length+1);let n=0;L.forEach((a,i)=>{off[i]=n;n+=a.length});off[L.length]=n;const pts=new Float32Array(n);L.forEach((a,i)=>pts.set(a,off[i]));return{off,pts}};
   const pr=new Uint32Array(M.P+1),ro=[0],ra=[];M.ringArcs.forEach((R,p)=>{for(const r of R){ra.push(...r);ro.push(ra.length)}pr[p+1]=ro.length-1});
@@ -615,7 +615,7 @@ function syncScene(){
   if(!raster)startRaster();if(rasterMap!==M)sendMap();
   const S=buildScene(),d=sceneDiff(scene,S);
   if(!d||d.length){const first=!scene;scene=S;const {nat,key,seaKey,...msg}=S;raster({t:'scene',scene:msg});ovStale=true;if(d||!first)soil(d,'map');if(G)G.railDirty=false}
-  if(fogOn()){visionOf(player);if(fogSig&&fogSent!==fogVer){const list=fogPrev&&fogPrev.length===fogSig.length?[]:null;if(list)for(let p=0;p<M.P;p++)if(fogSig[p]!==fogPrev[p])list.push(p);raster({t:'fog',fog:fogSig});fogPrev=fogSig;fogSent=fogVer;soil(list,'fog')}}
+  if(fogOn()){visionOf(player);if(fogSig&&fogSent!==fogVer){const list=fogPrev&&fogPrev.length===fogSig.length?[]:null;if(list)for(let p=0;p<M.P;p++)if(fogSig[p]!==fogPrev[p])list.push(p);raster({t:'fog',fog:fogSig});if(list&&!fogOvAll)for(const p of list)fogOvChg.add(p);else fogOvAll=true;fogPrev=fogSig;fogSent=fogVer;soil(list,'fog')}}
 }
 const tileKey=(kind,k,ix,iy)=>kind+k+'/'+ix+'/'+iy;
 function eachTile(c,f){const sd=c.s*dpr,ox=Math.round(c.x*dpr),oy=Math.round(c.y*dpr);
@@ -626,6 +626,11 @@ const scaleKey=s=>s+':'+dpr+':'+fitS;
 function pumpTiles(){
   if(!raster||!scene||rasterMap!==M)return;let n=0;for(const j of jobs.values())if(j.tile)n++;
   if(!overview&&!ovJob||ovStale&&!ovJob&&!n&&!cam.moving){const s=Math.min(1100/M.W,900/M.H);ovStale=false;ovJob=paintJob({kind:'map',x:0,y:0,w:Math.round(M.W*s),h:Math.round(M.H*s),s,dpr:1,z:1},b=>{ovJob=0;if(!b)return;overview?.close?.();overview=b;mapDirty=true})}
+  // the fog over the whole map, small: it stands in for fog tiles not painted yet, as the overview does for map tiles
+  // (the painter keeps it and repaints only the patches around provinces whose fog changed since the last time)
+  if(fogOn()&&fogSent>=0&&fogOvVer!==fogSent&&!fogOvJob&&(!fogOv||n<2&&performance.now()-fogOvT>100)){const s=Math.min(1100/M.W,900/M.H),v=fogSent,id=++jobNo,list=fogOvAll?null:[...fogOvChg];fogOvT=performance.now();fogOvAll=false;fogOvChg.clear();
+    jobs.set(id,{map:M,done:b=>{fogOvJob=0;if(rasterMap!==M||!b){b?.close?.();fogOvAll=true;return}fogOv?.bmp?.close?.();fogOv={bmp:b};fogOvVer=v;mapDirty=true}});fogOvJob=id;
+    raster({t:'fogov',id,w:Math.round(M.W*s),h:Math.round(M.H*s),s,list})}
   if(n>=2||!tileWork)return;
   // in the middle of a zoom the stretched picture is shown; painting starts when the final size is nearly reached
   if(tgt.s!==zoomS){zoomS=tgt.s;zoomT=performance.now()}if(overview&&(Math.abs(cam.s/tgt.s-1)>.1||performance.now()-zoomT<70))return;
@@ -638,14 +643,14 @@ function pumpTiles(){
 }
 function trimTiles(){if(tiles.size<=TILE_CAP)return;const l=[...tiles].filter(([,t])=>!t.job&&t.last<tileIdle).sort((a,b)=>a[1].last-b[1].last);for(const [k,t] of l){if(tiles.size<=TILE_CAP)break;dropTile(t);tiles.delete(k)}}
 // Draws every available tile of one scale. Edges are rounded to whole pixels so neighbours always meet exactly. Returns true if none is missing.
-function blit(kind,s,key,dry){
+function blit(kind,s,key,dry,miss){
   const k=cam.s/s,same=key===scaleKey(cam.s),ox=same?Math.round(cam.x*dpr):cam.x*dpr,oy=same?Math.round(cam.y*dpr):cam.y*dpr;let full=true;ctx.imageSmoothingEnabled=!same;
   const u=TILE*k,x0=Math.floor(Math.max(0,-ox)/u),y0=Math.floor(Math.max(0,-oy)/u),W=M.W*cam.s*dpr,H=M.H*cam.s*dpr,x1=Math.floor(Math.min(W,cv.width-ox)/u),y1=Math.floor(Math.min(H,cv.height-oy)/u);
-  for(let iy=y0;iy<=y1;iy++)for(let ix=x0;ix<=x1;ix++){const t=tiles.get(tileKey(kind,key,ix,iy));if(!t||!t.bmp&&!t.empty){if(dry)return false;full=false;continue}if(dry)continue;t.last=tileIdle;if(t.empty)continue;
-    const a=Math.round(ox+ix*u),b=Math.round(oy+iy*u);ctx.drawImage(t.bmp,a,b,Math.round(ox+(ix+1)*u)-a,Math.round(oy+(iy+1)*u)-b)}
+  for(let iy=y0;iy<=y1;iy++)for(let ix=x0;ix<=x1;ix++){const t=tiles.get(tileKey(kind,key,ix,iy));const a=Math.round(ox+ix*u),b=Math.round(oy+iy*u);
+    if(!t||!t.bmp&&!t.empty){if(dry)return false;full=false;miss?.push(a,b,Math.round(ox+(ix+1)*u)-a,Math.round(oy+(iy+1)*u)-b);continue}if(dry)continue;t.last=tileIdle;if(t.empty)continue;
+    ctx.drawImage(t.bmp,a,b,Math.round(ox+(ix+1)*u)-a,Math.round(oy+(iy+1)*u)-b)}
   return full;
 }
-const hasTiles=(kind,key)=>{for(const t of tiles.values())if(t.kind===kind&&t.key===key&&(t.bmp||t.empty))return true;return false};
 function drawMap(){
   if(rasterMap!==M)return draw();
   tileIdle++;ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';ctx.fillStyle='#0f2738';ctx.fillRect(0,0,cv.width,cv.height);
@@ -660,7 +665,13 @@ function drawMap(){
   ctx.imageSmoothingEnabled=true;
   placeLabels();
   ctx.setTransform(1,0,0,1,0,0);
-  if(fogOn()){const f=hasTiles('fog',want);if(old&&!f)blit('fog',old.s,old.key);else if(f)ready=blit('fog',tgt.s,want)&&ready}
+  // Fog is translucent, so every spot must be covered exactly once: by its tile or, where that is not painted yet, by the
+  // same part of the small fog picture (before that exists, by the previous size's tiles clipped to the missing ones).
+  if(fogOn()){const miss=[];ready=blit('fog',tgt.s,want,false,miss)&&ready;
+    if(miss.length){
+      if(!fogOv&&old&&blit('fog',old.s,old.key,true)){ctx.save();ctx.beginPath();for(let i=0;i<miss.length;i+=4)ctx.rect(miss[i],miss[i+1],miss[i+2],miss[i+3]);ctx.clip();blit('fog',old.s,old.key);ctx.restore()}
+      else if(fogOv?.bmp){const B=fogOv.bmp,kx=B.width/(M.W*cam.s*dpr),ky=B.height/(M.H*cam.s*dpr);ctx.imageSmoothingEnabled=true; // the same part of the small picture, tile by tile
+        for(let i=0;i<miss.length;i+=4){const x=miss[i],y=miss[i+1],w=miss[i+2],h=miss[i+3];ctx.drawImage(B,(x-ox)*kx,(y-oy)*ky,w*kx,h*ky,x,y,w,h)}}}}
   ctx.imageSmoothingEnabled=true;
   if(ready)shown={s:tgt.s,key:want};
   trimTiles();
