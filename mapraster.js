@@ -154,6 +154,8 @@
         c.setLineDash([4 / s, 3 / s]); for (const [o, l] of inner) strokes(c, l, S.edge[o] || '#2a2018', 1.3 / s); c.setLineDash([]);
       }
       strokes(c, coast, 'rgba(22,40,52,.9)', .9 / s);
+      // My Sphere: the player's own outline, so it stands out whatever the colours around it
+      if (S.me >= 0 && S.me !== S.sel) { const e = arcs.filter(i => { const a = M.A[i], b = M.B[i]; return (a >= 0 && S.own[a] === S.me) !== (b >= 0 && S.own[b] === S.me) }); strokes(c, e, 'rgba(24,30,40,.5)', 3.4 / s); strokes(c, e, 'rgba(255,246,220,.92)', 1.5 / s) }
       if (S.sel >= 0) strokes(c, arcs.filter(i => { const a = M.A[i], b = M.B[i]; return (a >= 0 && S.own[a] === S.sel) !== (b >= 0 && S.own[b] === S.sel) }), 'rgba(255,246,220,.95)', 2.2 / s);
       return cv;
     }

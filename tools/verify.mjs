@@ -388,6 +388,48 @@ scenario('separate organisation and subject data survive graph serialisation',`
   const restored=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G}))));
   return restored.nations[b].subType==='protectorate'&&restored.nations[b].overlord===a&&
     restored.G.orgs[0].members.has(c)&&restored.G.orgs[0].lead===a&&!restored.G.orgs[0].paths`);
+// My Sphere: what each relationship looks like from the player's side.
+const SPHERE=`
+  const old=mode;mode='sphere';player=a;for(const n of nations)n.allies.clear();rebuildOwnership();
+  const neu=SPH.neutral,others=(S,keep)=>nations.every(n=>!n.alive||keep.includes(n.id)||S.fill[n.id]===neu&&S.trib[n.id]===null);
+  const vas=n=>toHex(mix(n.rgb,SPH.cream,.42)),pro=n=>toHex(mix(fromHex(SPH.neutral),n.rgb,.34));
+  const scene=()=>{rebuildOwnership();return buildScene()};`;
+scenario('my sphere: an independent player is the only country in colour',SPHERE+`
+  try{const S=scene();return S.fill[a]===A.hex&&S.me===a&&S.orgs.length===0&&others(S,[a])}finally{mode=old}`);
+scenario('my sphere: vassal, protectorate and tributary of the player',SPHERE+`
+  try{setSubject(b,a,'vassal');setSubject(c,a,'protectorate');setSubject(d,a,'tributary');const S=scene();
+    return S.fill[a]===A.hex&&S.fill[b]===vas(A)&&S.fill[c]===pro(A)&&S.fill[d]===neu&&S.trib[d]===A.hex&&S.trib[b]===null&&
+      new Set([S.fill[a],S.fill[b],S.fill[c],S.fill[d]]).size===4&&others(S,[a,b,c,d])}finally{mode=old}`);
+scenario('my sphere: confederation and federation, as leader and as member, show only the player organisation',SPHERE+`
+  try{for(const [kind,lead,rest] of [['conf',a,[b,c]],['conf',b,[a,c]],['fed',a,[b,c]],['fed',b,[a,c]]]){
+      G.orgs=[];makeOrg(kind,lead,rest);makeOrg('conf',d,[f]);const S=scene(),L=nations[lead];
+      if(S.orgs.length!==1||S.orgs[0].fed!==(kind==='fed')||S.orgs[0].lead!==lead||S.orgs[0].col!==L.hex)return false;
+      if(S.org[a]!==0||S.org[b]!==0||S.org[c]!==0||S.org[d]!==-1||S.org[f]!==-1)return false;
+      if(S.fill[a]!==A.hex||S.fill[b]!==neu||S.fill[c]!==neu||!others(S,[a]))return false;
+      if([...sphereOrgIndex().keys()].sort().join()!==[a,b,c].sort().join())return false}
+    return true}finally{mode=old;G.orgs=[]}`);
+scenario('my sphere: a vassal, protectorate or tributary player sees its overlord without owning it',SPHERE+`
+  try{for(const kind of ['vassal','protectorate','tributary']){freeSubject(a);freeSubject(c);
+      setSubject(a,b,kind);setSubject(c,b,'protectorate');const S=scene();
+      if(S.fill[a]!==A.hex||S.trib[a]!==null||S.fill[b]!==B.hex||S.fill[c]!==pro(B)||S.fill[d]!==neu||S.me!==a||!others(S,[a,b,c]))return false}
+    return true}finally{mode=old}`);
+scenario('my sphere: overlapping ties and changes are picked up',SPHERE+`
+  try{setSubject(d,a,'tributary');makeOrg('conf',a,[d,b]);formAlliance(a,b);let S=scene();
+    if(S.fill[b]!==SPH.ally||S.org[b]!==0||S.trib[d]!==A.hex||S.org[d]!==0||S.fill[d]!==neu)return false;
+    const sig=[sphereSig()];const changed=()=>{const k=sphereSig(),n=k!==sig[0];sig[0]=k;return n};
+    if(changed())return false;
+    G.orgs[0].lead=b;if(!changed())return false;
+    A.hex='#3355aa';A.rgb=fromHex(A.hex);if(!changed())return false;
+    freeSubject(d);if(!changed())return false;
+    cutAlliance(a,b,true);if(!changed())return false;
+    setSubject(c,a,'vassal');if(!changed())return false;
+    S=scene();if(S.fill[b]!==neu||S.fill[c]!==vas(A))return false;
+    sphereLegend();const html=String($('mapKey').innerHTML);
+    return /You/.test(html)&&/vassal/.test(html)&&/Confederation/.test(html)&&/Others/.test(html)}finally{mode=old;G.orgs=[]}`);
+scenario('my sphere: the same picture after saving and loading',SPHERE+`
+  try{setSubject(b,a,'protectorate');makeOrg('fed',c,[a,d]);const S0=scene(),k0=sphereSig();
+    const r=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G,owner,waste}))));nations=r.nations;G=r.G;owner=r.owner;waste=r.waste;migrateSave();indexDivs();
+    const S1=scene();return sphereSig()===k0&&S1.fill.join()===S0.fill.join()&&S1.trib.join()===S0.trib.join()&&S1.org.join()===S0.org.join()&&S1.orgs[0].lead===c}finally{mode=old}`);
 scenario('manual links and generated values',`
   manual();const ids=new Set(MSEC.map(s=>s.id));
   return ids.size===MSEC.length&&ids.size>=45&&MSEC.every(s=>

@@ -113,6 +113,8 @@ input[type=range]{accent-color:var(--brass)}
 #mapKey{font-size:13px;text-align:center;color:#eedcb8;line-height:1.35}
 #mapKey i{display:inline-block;width:25px;height:12px;vertical-align:middle;border:3px solid currentColor;margin:0 5px}
 #mapKey i.fed{background:radial-gradient(circle,currentColor 1px,transparent 1.2px) center/5px 5px}
+#mapKey .sk{display:inline-block;white-space:nowrap;margin:0 5px}
+#mapKey i.sw{width:17px;height:11px;border:1px solid #2a2018;margin:0 4px 0 0}
 #modes button{flex:none;white-space:nowrap}
 #setup:not([hidden]) ~ .mapctl{left:384px}
 @media(max-width:760px){
@@ -477,6 +479,37 @@ function orgSummary(o){return ORG_NAME[o.kind]+' · '+o.name+' · led by '+cref(
 // nation id -> its organisation, for living members
 function orgIndex(){const m=new Map();for(const o of G?.orgs||[])for(const id of o.members)if(nations[id]?.alive)m.set(id,o);return m}
 const mix=(a,b,t)=>a.map((v,i)=>Math.round(v+(b[i]-v)*t));
+/* My Sphere map mode: only the player's own relationships in colour; every unrelated nation in one muted tone.
+   Fills follow the game's existing language (vassal tint, protectorate blend, tributary stripes, organisation bands) but are
+   expressed relative to the player. Everything shown is public in the Subjects and Organisations modes. */
+const SPH={neutral:'#c9c2ae',ally:'#a8b5b0',cream:[246,240,226]};let sphereKey='';
+function sphereInfo(){
+  const f=new Map(),t=new Map(),role=new Map(),me=player,P=nations[me];if(!G||!P)return{f,t,role,o:null};
+  const neu=fromHex(SPH.neutral),tint=(lord,s)=>{const r=nations[lord].rgb;return s.subType==='vassal'?toHex(mix(r,SPH.cream,.42)):s.subType==='protectorate'?toHex(mix(neu,r,.34)):SPH.neutral};
+  for(const a of P.allies||[])if(nations[a]?.alive){f.set(a,SPH.ally);role.set(a,'ally')}
+  const L=P.overlord>=0&&nations[P.overlord]?.alive?P.overlord:-1;
+  if(L>=0){for(const s of subjectsOf(L))if(s.id!==me){f.set(s.id,tint(L,s));if(s.subType==='tributary')t.set(s.id,nations[L].hex);role.set(s.id,'fellow')}f.set(L,nations[L].hex);role.set(L,'overlord')}
+  for(const s of subjectsOf(me)){f.set(s.id,tint(me,s));if(s.subType==='tributary')t.set(s.id,P.hex);role.set(s.id,s.subType)}
+  f.set(me,P.hex);t.delete(me);role.delete(me);
+  const o=P.alive?orgOf(me)||null:null;return{f,t,role,o}}
+function sphereOrgIndex(){const m=new Map(),o=G&&player>=0&&nations[player]?.alive?orgOf(player):null;if(o)for(const id of o.members)if(nations[id]?.alive)m.set(id,o);return m}
+// changes whenever anything My Sphere shows changes; reads only the nations related to the player
+function sphereSig(){if(!G||player<0||!nations[player])return'';const P=nations[player];let t=player+'/'+P.alive+P.hex+'/'+P.overlord+P.subType;const add=n=>{if(n)t+='|'+n.id+n.alive+n.subType+n.overlord+n.hex};
+  if(P.overlord>=0){add(nations[P.overlord]);for(const s of subjectsOf(P.overlord))add(s)}
+  for(const s of subjectsOf(player))add(s);t+='A';for(const a of P.allies||[])add(nations[a]);
+  const o=orgOf(player);if(o){t+='O'+o.id+o.kind+o.lead+o.name;for(const m of o.members)add(nations[m])}return t}
+function sphereLegend(){const key=$('mapKey');if(mode!=='sphere')return;
+  if(!G||player<0||!nations[player]){key.innerHTML='Your country in colour, every other nation muted.';return}
+  const P=nations[player],{role,o}=sphereInfo(),has=r=>[...role.values()].includes(r),neu=SPH.neutral,neuRGB=fromHex(neu);
+  const sw=(bg,txt,x='')=>`<span class="sk"><i class="sw" style="background:${bg};${x}"></i>${txt}</span>`,stripe=c=>`repeating-linear-gradient(135deg,${c} 0 2px,${neu} 2px 5px)`;
+  const out=[sw(P.hex,'You','outline:1px solid #fff4d8')];
+  if(has('vassal'))out.push(sw(toHex(mix(P.rgb,SPH.cream,.42)),'Your vassal ♛'));
+  if(has('protectorate'))out.push(sw(toHex(mix(neuRGB,P.rgb,.34)),'Your protectorate (shield)'));
+  if(has('tributary'))out.push(sw(stripe(P.hex),'Your tributary (coin)'));
+  if(has('overlord')){const L=nations[P.overlord];out.push(sw(L.hex,'Your overlord · '+esc(L.name)));if(has('fellow'))out.push(sw(toHex(mix(L.rgb,SPH.cream,.42)),'Its other subjects'))}
+  if(has('ally'))out.push(sw(SPH.ally,'Ally'));
+  if(o){const c=orgColour(o),fed=o.kind==='fed';out.push(sw(fed?`radial-gradient(circle,${c} 1.2px,transparent 1.5px) center/5px 5px,${neu}`:neu,`${fed?'Federation':'Confederation'} · ${esc(o.name)}`,`box-shadow:inset 0 0 0 3px ${c}`)+`<span class="sk">◯ ${o.lead===player?'you lead':esc(nations[o.lead].name)+' leads'}</span>`)}
+  out.push(sw(neu,'Others'));key.innerHTML=out.join('')}
 let occupationDirty=false;
 function rebuildOwnership(){
   fixNations();
@@ -534,7 +567,7 @@ function frame(){
     while(turn||acc>=1&&live()){if(!stepTurn(end))break;acc=Math.max(0,acc-1);k++;if(k>=8||dirtyOwn||performance.now()>=end)break}
     if(k){uiTick();udirty=true}else if(!udirty&&moveSig()!==ovSig)udirty=true}
   if(dirtyOwn&&!turn){rebuildOwnership();dirty=true}
-  else if(occupationDirty){occupationDirty=false;if(mode==='political'||mode==='subjects')dirty=true}
+  else if(occupationDirty){occupationDirty=false;if(mode==='political'||mode==='subjects'||mode==='sphere')dirty=true}
   if(screen==='menu'&&settings.motion){menuDrift+=.0006;tgt.x=cam.x+Math.sin(menuDrift)*.15;camDirty=true}
   const k=settings.motion?.22:1;let moving=false;
   for(const f of ['s','x','y']){const d=tgt[f]-cam[f];if(Math.abs(d)>(f==='s'?1e-4*cam.s:.05)){cam[f]+=d*k;moving=true}else cam[f]=tgt[f]}
@@ -547,7 +580,7 @@ function frame(){
   if(dirty){dirty=camDirty=mapDirty=udirty=false;draw();drawMiniView()}else if(camDirty){camDirty=mapDirty=udirty=false;drawMap();drawOverlay();drawMiniView();tileWork=true}else{if(mapDirty){mapDirty=false;drawMap()}if(udirty){udirty=false;drawOverlay()}}
   drawMs+=(performance.now()-t0-drawMs)*.2;
   pumpTiles();
-  if(G&&screen==='game'&&now-topT>150){topT=now;updateTop();if(cardId>=0)renderCard()} // keeps gold and other figures current, even while paused
+  if(G&&screen==='game'&&now-topT>150){topT=now;updateTop();if(cardId>=0)renderCard();if(mode==='sphere'){const k=sphereSig();if(k!==sphereKey){sphereKey=k;dirty=miniDirty=true;sphereLegend()}}} // keeps gold and other figures current, even while paused
 }
 let topT=0,drawMs=0;
 /* ---- map tiles ----
@@ -578,12 +611,12 @@ function sendMap(){
 }
 // Everything the painter needs to know, read from the game as it is now. Compared with the previous scene province by province.
 function buildScene(){
-  const P=M.P,N=nations.length,pol=mode==='political'||mode==='subjects',g=!!G;
+  const P=M.P,N=nations.length,pol=mode==='political'||mode==='subjects'||mode==='sphere',g=!!G,sph=g&&mode==='sphere'?sphereInfo():null;
   const base=mode==='physical'?'land':mode==='provinces'?'pcol':'own',lords=mode==='subjects'?new Set(nations.filter(n=>n.alive).map(n=>n.overlord)):null;
   const S={mode,base,game:g,rivers:!!settings.rivers,own:Int16Array.from(owner),waste:Uint8Array.from(waste),fill:[],hex:[],edge:[],trib:[],bloc:new Int16Array(N),org:new Int16Array(N).fill(-1),occ:null,prov:null,
-    tint:selNation>=0&&mode==='political'?selNation:-1,sel:mode!=='physical'&&mode!=='orgs'?selNation:-1,orgs:null,rail:g&&G.rail?Uint8Array.from(G.rail):null,seaImg:null};
-  for(const n of nations){const i=n.id;S.hex[i]=n.hex;S.fill[i]=lords&&n.overlord<0&&!lords.has(i)?'#b9b2a0':n.fill||n.hex;S.edge[i]=n.edge;S.trib[i]=base==='own'&&n.subType==='tributary'&&n.overlord>=0?nations[n.overlord].hex:null;S.bloc[i]=blocOf(i)}
-  if(g&&mode==='orgs'){S.orgs=(G.orgs||[]).map((o,k)=>{for(const id of o.members)if(nations[id]?.alive)S.org[id]=k;return{fed:o.kind==='fed',lead:o.lead,col:orgColour(o)}})}
+    tint:selNation>=0&&mode==='political'?selNation:-1,sel:mode!=='physical'&&mode!=='orgs'?selNation:-1,me:sph?player:-1,orgs:null,rail:g&&G.rail?Uint8Array.from(G.rail):null,seaImg:null};
+  for(const n of nations){const i=n.id;S.hex[i]=n.hex;S.fill[i]=sph?sph.f.get(i)||SPH.neutral:lords&&n.overlord<0&&!lords.has(i)?'#b9b2a0':n.fill||n.hex;S.edge[i]=n.edge;S.trib[i]=sph?sph.t.get(i)||null:base==='own'&&n.subType==='tributary'&&n.overlord>=0?nations[n.overlord].hex:null;S.bloc[i]=blocOf(i)}
+  if(g&&(mode==='orgs'||sph)){S.orgs=(sph?sph.o?[sph.o]:[]:G.orgs||[]).map((o,k)=>{for(const id of o.members)if(nations[id]?.alive)S.org[id]=k;return{fed:o.kind==='fed',lead:o.lead,col:orgColour(o)}})}
   if(g&&pol){S.occ=new Int16Array(P).fill(-1);for(let p=0;p<P;p++){const c=G.ctrl[p];if(c>=0&&c!==owner[p]&&!waste[p]&&nations[c])S.occ[p]=c}}
   const each=f=>{S.prov=new Array(P);for(let p=0;p<P;p++)S.prov[p]=f(p)||null};
   if(g&&mode==='separatism'&&G.sep)each(p=>{if(owner[p]<0||waste[p])return;const v=G.sep[p];return G.auto&&G.auto[p]?`hsl(210,35%,${70-v*25}%)`:`hsl(${Math.round(50-v*50)},${30+v*45}%,${72-v*30}%)`});
@@ -594,7 +627,7 @@ function buildScene(){
   if(g&&mode==='seactl'&&M.Z){const s=M.sea,col=[];for(let z=0;z<M.Z;z++){const c=G.zctl[z];col.push(c>=0?nations[c].rgb:null)}S.seaKey=col.join('|');if(scene&&scene.seaKey===S.seaKey&&scene.mode===mode)S.seaImg=scene.seaImg;
     else{const im=new ImageData(s.w,s.h);for(let i=0;i<s.g.length;i++){const z=s.g[i]-1;if(z<0||!col[z])continue;const c=col[z];im.data[4*i]=c[0];im.data[4*i+1]=c[1];im.data[4*i+2]=c[2];im.data[4*i+3]=150}S.seaImg=im}seaDirty=false}
   S.key=[mode,S.game,S.rivers,S.seaKey||''].join('/');
-  S.nat=nations.map(n=>{const i=n.id,o=S.org[i]>=0?S.orgs[S.org[i]]:null;return[S.fill[i],S.trib[i],S.bloc[i],S.edge[S.bloc[i]],i===S.tint,i===S.sel,o&&[S.org[i],o.fed,o.col,o.lead===i]].join('|')});
+  S.nat=nations.map(n=>{const i=n.id,o=S.org[i]>=0?S.orgs[S.org[i]]:null;return[S.fill[i],S.trib[i],S.bloc[i],S.edge[S.bloc[i]],i===S.tint,i===S.sel,i===S.me,o&&[S.org[i],o.fed,o.col,o.lead===i]].join('|')});
   return S;
 }
 // Which provinces look different from before. null = everything.
@@ -714,7 +747,7 @@ function labelSig(){
     for(let p=0;p<M.P;p++){const o=owner[p];if(o<0||o!==player&&!all||b[4*p+2]<x0||b[4*p]>x1||b[4*p+3]<y0||b[4*p+1]>y1)continue;let v=0;for(let i=0;i<A.length;i++)v=v*31+Math.min(10,A[i][p]|0)|0;if(v){add(p);add(v);add(o)}}}
   let t=mode+'/'+screen+'/'+player+'/'+!!G+[settings.buildings,settings.allUnits,settings.provNames,settings.cities];
   for(const n of nations)t+=n.alive?'|'+n.name+n.hex+n.cap+n.subType+n.overlord:'|';
-  if(G&&mode==='orgs')for(const o of G.orgs||[])t+='|'+o.name+o.lead+orgColour(o)+o.members;
+  if(G&&(mode==='orgs'||mode==='sphere'))for(const o of G.orgs||[])t+='|'+o.name+o.lead+orgColour(o)+o.members;
   return [t,h]}
 function placeLabels(){
   const s=cam.s;if(s!==tgt.s)return drawLabels();
@@ -754,7 +787,7 @@ function drawLabels(){
   }
   flushStamps();
   // capital stars
-  const membership=G&&mode==='orgs'?orgIndex():null;
+  const membership=G&&mode==='orgs'?orgIndex():G&&mode==='sphere'?sphereOrgIndex():null;
   for(const [x,y,n] of caps){
     const r=z>2.5?8:6,o=membership?.get(n.id);
     if(o&&o.lead===n.id){
@@ -888,14 +921,14 @@ document.addEventListener('keydown',e=>{if(e.target.matches('input,select,textar
 $('zIn').onclick=()=>zoomAt(1.5,viewRect().x+viewRect().w/2,viewRect().y+viewRect().h/2);
 $('zOut').onclick=()=>zoomAt(1/1.5,viewRect().x+viewRect().w/2,viewRect().y+viewRect().h/2);
 $('zHome').onclick=()=>{if(player>=0)focusNation(player);else home()};
-const MODES=[['political','Political'],['subjects','Subjects'],['terrain','Terrain'],['resources','Resources'],['industry','Industry'],['seactl','Sea control'],['morale','Morale'],['separatism','Separatism'],['orgs','Organisations'],['trade','Trade'],['provinces','Provinces'],['physical','Physical']];
+const MODES=[['political','Political'],['sphere','My Sphere'],['subjects','Subjects'],['terrain','Terrain'],['resources','Resources'],['industry','Industry'],['seactl','Sea control'],['morale','Morale'],['separatism','Separatism'],['orgs','Organisations'],['trade','Trade'],['provinces','Provinces'],['physical','Physical']];
 const subText=o=>{const n=nations[o];return n.overlord>=0?` (${n.subType} of ${nations[n.overlord].name})`:''};
 MODES.forEach(([k,l])=>{const b=document.createElement('button');b.className='btn small';b.type='button';b.textContent=l;b.dataset.k=k;b.onclick=()=>{mode=k;
-  const key=$('mapKey');key.hidden=k!=='subjects'&&k!=='orgs';
+  const key=$('mapKey');key.hidden=k!=='subjects'&&k!=='orgs'&&k!=='sphere';if(k==='sphere'){sphereKey=sphereSig();sphereLegend();}else
   key.innerHTML=k==='subjects'?'★ Independent · ♛ Vassal · Coin + stripes = tributary · Shield = protectorate':
     '<i></i>Confederation <i class="fed"></i>Federation · Bands and dots use the leader’s colour · Ring = leader, no dots';
   if(screen==='game')requestAnimationFrame(layoutGame);
-  [...$('modes').children].forEach(x=>x.classList.toggle('on',x.dataset.k===k));dirty=true};$('modes').append(b)});
+  [...$('modes').children].forEach(x=>x.classList.toggle('on',x.dataset.k===k));dirty=miniDirty=true};$('modes').append(b)});
 $('modes').children[0].classList.add('on');
 
 /* ================= GAME RULES ================= */
@@ -1546,7 +1579,7 @@ function* daySteps(){if(G.vreq&&G.vreq.length)vreqTick();if(G.day%5===0)compactD
   for(const n of nations){if(!n.alive||!isAI(n.id))continue;const war=G.enemies[n.id]&&G.enemies[n.id].size;if((G.day+n.id)%(war?4:30)===0){aiMil(n);yield}if((G.day+n.id)%10===0){aiFleets(n);yield}}
   PF('aimil',_t1);_t1=performance.now();if(monthNow()!==m0)yield* monthSteps();PF('month',_t1);
   if(ctrlDirty){occupationDirty=true;ctrlDirty=false}
-  if(dirtyOwn||G.railDirty||(mode!=='political'&&mode!=='subjects'&&mode!=='orgs'&&mode!=='terrain'&&mode!=='provinces'&&mode!=='physical'))dirty=true;else udirty=true;
+  if(dirtyOwn||G.railDirty||(mode!=='political'&&mode!=='subjects'&&mode!=='sphere'&&mode!=='orgs'&&mode!=='terrain'&&mode!=='provinces'&&mode!=='physical'))dirty=true;else udirty=true;
 }
 function moveDivs(){
   for(const d of G.divs){if(d.dead||d.battle||d.sea||!d.path.length)continue;const q=d.path[0];

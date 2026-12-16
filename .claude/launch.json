@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "game", "runtimeExecutable": "node", "runtimeArgs": ["tools/serve.mjs", "8080"], "port": 8080 }
+    { "name": "game", "runtimeExecutable": "node", "runtimeArgs": ["tools/serve.mjs", "8080"], "port": 8080 },
+    { "name": "game-hook", "runtimeExecutable": "node", "runtimeArgs": ["tools/serve.mjs", "8091", "--hook"], "port": 8091 }
   ]
 }
