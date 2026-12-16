@@ -751,3 +751,97 @@ When the player opened peace talks they could only demand; offering something (l
 ### Limits
 - Mixed deals between computer nations are rare by design. The AI does not yet open a war ask with an offer of its own. It offers only in answer to a refusal.
 - Provinces offered must be land the other side already holds, as for demands.
+
+## War & Sphere map mode and a memory-led performance pass
+
+Baseline: `dbb7e53`.
+
+### War & Sphere (`index.html`, `manual.js`)
+A map mode after My Sphere. It is My Sphere with the player's wars on top; My Sphere itself is unchanged.
+
+| Who | Look |
+|---|---|
+| You | Your national colour and the cream outline |
+| At war with you (`G.enemies`, which already accounts for separate peace) | Red `#c23b30` |
+| Fighting beside you | Green `#45a047`: on your side of a war you are still fighting, and itself still at war with someone on the other side. Allies, subjects, organisation members and anyone else qualify only by that test |
+| Beside you in one war, against you in another | Amber `#e0a12a` |
+| Everyone else | Their My Sphere look: subjects, overlord, allies not fighting (grey-green), organisation (band, dots), others muted |
+
+- **Kept:** subject stripes, crowns, organisation bands and dots, occupation stripes, borders, the player outline, names and fog. A subject's stripes are darkened only where their colour would not show on red or green.
+- **Updates:** `sphereSig()` adds each of the player's wars (members, alive, separate-peace count). It is checked every 150 ms, as for My Sphere, so the map and legend follow joins, exits, separate peace, capitulation, political changes and dead nations.
+- **Fog:** only declared wars, which everyone knows, are read.
+- **Cost:** no new cache or picture. It reuses `sceneDiff`, which repaints only the nations whose look changed.
+- **Legend:** counts of each group. The encyclopedia's map-modes table has a row for it.
+
+### What actually caused the lag (measured on `dbb7e53`)
+- **Memory.**
+  - The map painter handed each new picture to the page as a software bitmap: tiles, the whole-map overview and the fog overview.
+  - Chrome uploads such a bitmap for every draw, and keeps the uploaded copy in its image transfer cache.
+  - At 8× the fog overview is repainted up to 10 times a second, and tiles and the overview are repainted after border changes.
+  - Chrome's memory dump (`memory-infra`), World, 1 year in, 20 s at 8×: `gpu/transfer_cache` 165 MB in the GPU process, mirrored as `cc/image_memory` 166 MB in the page. The GPU process's private memory was 607 MB, and the browser's total about 1 GB.
+  - Over four minutes of real play it kept growing (GPU process 354 → 708 MB).
+  - On this 8 GB laptop, free memory was 0.3–0.9 GB because of other browsers. That made Windows page (thousands of page-ins/s), and caused the freezes of 0.5–3 s seen in this and earlier sessions.
+- **Not the cause.**
+  - At 8× the main thread was idle 48% of the time.
+  - Without pop-ups, the date advanced at about 28 days/s (gap mean 35 ms) apart from one month turn of 250–320 ms.
+  - The lower days/s figures in every report come from pop-ups stopping the clock. The profiler answers each after 1 s, as a person would.
+  - GC took 1–4% of the time.
+  - The month turn's cost is spread across many AI functions (security choices, organisations, strategy), with no single hotspot.
+  - The JS heap is level at about 25–50 MB, including over 12–25 simulated years headless.
+- **Panning at 8×.** Rebuilding the label layer cost about 100 ms per second of dragging. Fleet visibility checks built full fleet statistics for every fleet, every frame.
+
+### Changes
+- **Pictures stay on the graphics card** (`index.html` `slotNew`/`putPic`/`picCanvas`, `mapraster.js`).
+  - The worker sends pixels (`getImageData`, transferred), not bitmaps.
+  - The page writes them once with `putImageData` into canvases it keeps: tiles into pages of eight 512 px slots (a repainted tile reuses its slot; an empty page is released), and the overview, fog overview and minimap into one canvas each.
+  - The fog overview sends only the part it repainted.
+  - Nothing goes through the transfer cache any more. The tile cap and sizes are unchanged.
+  - Painting on the page (no worker) still works.
+- **Labels while dragging.** When only a drag has carried the view past the label picture's margin, the new picture is laid out further along the drag, so a steady drag rebuilds it about half as often. The picture is the same size and is drawn the same way.
+- **`onlySubs(f)`** replaces `fstats(f).sub===fstats(f).n` in `seeLevel`. It gives the same answer and allocates nothing. It is called for every fleet in every frame and by AI estimates.
+
+### Checks
+- `node tools/verify.mjs`: **113 pass**, the 109 earlier checks and 4 new:
+  - War & Sphere roles and scene: a non-participating ally and an organisation member keep their My Sphere look; a protectorate fighting is green with its stripes; the leader band is kept;
+  - separate peace, a war on two fronts (amber), peace, leaving a war and a dead nation all update roles and the signature;
+  - stripes darkened on a matching fill, and My Sphere unchanged by wars;
+  - `onlySubs` matches `fstats` on every fleet and on edge cases.
+- `tools/trace.mjs` against `dbb7e53`: Europe and World, seeds 1–2, fog on and off, 3 years each: **8/8 identical** (8,768 days, 566,757 decisions, full state and random-number count).
+- **Pixels** (Chrome, Europe, four views in Political, My Sphere and Subjects modes, fog on): the same as `dbb7e53` apart from at most 13 colour channels, each off by 1 (fog alpha rounding through `getImageData`).
+- **In-app browser, Europe with fog, playing France.**
+  - Germany attacking France and its side; Italy and the Netherlands in a second war; a protectorate, a tributary that made separate peace, an ally that did not join, and a confederation partner.
+  - Red, green, amber, stripes and band were drawn as specified.
+  - After a peace with Italy and a separate peace for Belgium, the legend and map followed on the next frame.
+  - No console errors.
+
+### Real Chrome, long sessions at 8× (`dbb7e53` against this build)
+- **Setup.**
+  - Real GPU, 1536×864 at 125%, throwaway profile, one browser at a time, fog on, France, a fresh campaign.
+  - Pop-ups are answered after 1 s.
+  - Every 20 s window starts with 4 s of dragging and zooming.
+  - Memory is the private memory of all the browser's processes.
+  - The script is `longrun.mjs` in the session scratchpad.
+- **Memory pressure.** Free memory on the laptop was 0.29–1.2 GB throughout because of other open browsers, so some windows paged in both builds.
+
+| | World ref | World new | Europe ref | Europe new |
+|---|---:|---:|---:|---:|
+| Length (in-game days) | 4 min (3,985) | 4 min (4,076) | 3 min (2,799) | 3 min (2,837) |
+| Browser private memory, min–max (last) | 766–1,155 MB (1,050) | **632–721 MB (701)** | 830–1,259 MB (926) | **665–722 MB (666)** |
+| GPU process, min–max | 354–708 MB | **275–296 MB** | 399–833 MB | **292–335 MB** |
+| JS heap | 20–52 MB | 21–50 MB | 24–51 MB | 17–40 MB |
+| fps, mean of windows (worst window) | 55.8 (47.5) | 57.9 (47.8) | 56.4 (44.1) | 58.7 (55.7) |
+| Windows with a frame over 300 ms | 7 of 11 | 3 of 12 | 1 of 9 | 0 of 9 |
+| Longest frame | 1,333 ms | 2,100 ms (first window, paging) | 4,383 ms | 216 ms |
+| Date gap p95 without pop-ups | 65 ms | 57 ms | 59 ms | 57 ms |
+| Days per second, with pop-up waits | 15.6 | 16.1 | 14.5 | 14.7 |
+
+- **Memory.** The reference grows with play, mostly in the GPU process. The new build stays flat, 330–540 MB lower at the end of the World session.
+- **Freezes.** Long frames came with paging in both builds. They are rarer and shorter in the new build, but the first World window still had a 2.1 s freeze while Windows was paging.
+- **Speed and cadence.** Date cadence and days per second are level; the simulation is unchanged.
+- **Short paired runs** (`tools/perf.mjs`, World, 15 s) were dominated by paging (2,000–19,000 page-ins/s) and are not reported as a comparison.
+
+### Limits
+- **Month turn.** World costs about 160 ms headless and 250–320 ms in Chrome, spread across frames. The date still pauses that long once a month. It is spread over many AI functions; behaviour-preserving changes there would gain little, and skipping or deferring that work would change decisions.
+- **Pop-ups.** At 8× there are about 13–16 per 20 s for France in a busy World. Each stops the clock until answered, by design. This limits real days per second more than any cost.
+- **Paging.** With under 0.5 GB free, Windows can still freeze any build for seconds. The game's own footprint is now about 0.7 GB in Chrome, from about 1–1.25 GB.
+- **Not measured:** a physical phone, sessions longer than 4 minutes (about 11 in-game years), or other maps in Chrome. All 16 maps pass the headless check.

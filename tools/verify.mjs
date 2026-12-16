@@ -754,6 +754,35 @@ scenario('two-sided treaty: it concludes through talks, survives save and load, 
 scenario('two-sided treaty: capitulation and a one-sided settlement still work with the new terms',`${TS2}
   setup(.6,1);const pv=occupiedBy(a,b);const r=makePeace(a,b,{provs:pv,gold:50});return r&&r.takenR===0&&pv.every(p=>owner[p]===a)&&!atWar(a,b)`);
 
+// War & Sphere map mode
+const WS=`const others=nations.filter(n=>n.alive&&n.overlord<0&&G.provsOf[n.id].length>3&&![a,b,c,d,f].includes(n.id)).map(n=>n.id);const [g,h,k]=others;
+  player=a;mode='war';const roles=()=>{const r=sphereInfo();return Object.fromEntries([...r.war].map(([x,v])=>[x,v]))};`;
+scenario('War & Sphere: enemies red, co-belligerents green, a non-participating ally and organisation member keep their My Sphere look',`${WS}
+  formAlliance(a,c);formAlliance(a,g);foundOrg('conf',a,[h]);setSubject(k,a,'protectorate');
+  const w=declareWar(b,a,true,true);w.def.add(c);w.def.add(k);recomputeEnemies();
+  const r=roles(),S=buildScene();
+  return r[b]==='foe'&&r[c]==='friend'&&r[k]==='friend'&&r[g]===undefined&&r[h]===undefined&&
+    S.fill[b]===WAR.foe&&S.fill[c]===WAR.friend&&S.fill[g]===SPH.ally&&S.fill[h]===SPH.neutral&&S.fill[a]===A.hex&&S.me===a&&
+    S.prot[k]!==null&&S.org[h]>=0&&S.org[a]>=0||JSON.stringify(r)`);
+scenario('War & Sphere: separate peace removes green, simultaneous wars show amber, ended wars and dead nations update the map',`${WS}
+  const w=declareWar(b,a,true,true);w.def.add(c);w.def.add(d);w.sep.add(rk(d,b));recomputeEnemies();
+  const w2=declareWar(c,a,true,true);recomputeEnemies();
+  let r=roles();if(r[c]!=='both'||r[d]!==undefined||r[b]!=='foe')return 'a'+JSON.stringify(r);
+  const k0=sphereSig();makePeace(c,a,{});r=roles();if(r[c]!=='friend'||sphereSig()===k0)return 'b'+JSON.stringify(r);
+  const k1=sphereSig();makePeace(b,a,{});r=roles();if(Object.keys(r).length||sphereSig()===k1)return 'c'+JSON.stringify(r);
+  // a war the player has left entirely: its old partners are no longer green
+  const w3=declareWar(f,a,true,true);w3.def.add(c);recomputeEnemies();if(roles()[c]!=='friend')return 'd';
+  w3.sep.add(rk(a,f));recomputeEnemies();if(roles()[c]!==undefined)return 'e';
+  const w4=declareWar(g,a,true,true);recomputeEnemies();const k2=sphereSig();nations[g].alive=false;return roles()[g]===undefined&&sphereSig()!==k2`);
+scenario('War & Sphere: subject stripes stay visible on red and green, My Sphere is unchanged by wars',`${WS}
+  A.hex='#4a9d4c';A.rgb=fromHex(A.hex);const sr=setSubject(k,a,'tributary');const w=declareWar(b,a,true,true);w.def.add(k);recomputeEnemies();
+  const S=buildScene();mode='sphere';const T=buildScene();
+  return S.fill[k]===WAR.friend&&!!S.trib[k]&&S.trib[k]!==A.hex&&T.trib[k]===A.hex&&T.fill[b]===SPH.neutral&&T.fill[k]!==WAR.friend||JSON.stringify([sr,S.fill[k],S.trib[k],T.trib[k],T.fill[b],A.hex])`);
+scenario('fast fleet visibility check matches the full fleet statistics',`
+  let bad=0,n=0;for(const fl of G.fleets){n++;if(onlySubs(fl)!==(fstats(fl).sub===fstats(fl).n))bad++}
+  const t={nat:a,ships:{ss:2,dd:0},E:{ss:2,dd:0}},u={nat:a,ships:{ss:1,tr:1},E:{ss:1,tr:1}},e={nat:a,ships:{},E:{}};
+  for(const x of [t,u,e])if(onlySubs(x)!==(fstats(x).sub===fstats(x).n))bad++;return n>0&&bad===0||bad`);
+
 const maps=E('MAPS.map(m=>m[0])');
 assert.equal(maps.length,16);
 for (const map of maps) {

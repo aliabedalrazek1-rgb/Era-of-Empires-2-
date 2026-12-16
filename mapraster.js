@@ -195,8 +195,9 @@
         c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.beginPath(); c.rect(x, y, rw, rh); c.clip(); c.clearRect(x, y, rw, rh);
         c.setTransform(s, 0, 0, s, 0, 0); fill(c, out, 'rgba(8,14,22,.42)'); fill(c, mid, 'rgba(8,14,22,.17)'); c.restore();
       };
+      let rx0 = w, ry0 = h, rx1 = 0, ry1 = 0; const mark = (x, y, rw, rh) => { paintRect(x, y, rw, rh); rx0 = Math.min(rx0, x); ry0 = Math.min(ry0, y); rx1 = Math.max(rx1, Math.min(w, x + rw)); ry1 = Math.max(ry1, Math.min(h, y + rh)) };
       try {
-        if (!list) paintRect(0, 0, w, h);
+        if (!list) mark(0, 0, w, h);
         else {
           const cells = new Uint8Array(N * N), b = M.bb, e = 2 / s;
           for (const p of list) {
@@ -204,10 +205,11 @@
             const j0 = Math.max(0, Math.floor((b[4 * p + 1] - e) * s / ch)), j1 = Math.min(N - 1, Math.floor((b[4 * p + 3] + e) * s / ch));
             for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) cells[j * N + i] = 1;
           }
-          for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (cells[j * N + i]) paintRect(i * cw, j * ch, cw, ch);
+          for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (cells[j * N + i]) mark(i * cw, j * ch, cw, ch);
         }
       } finally { lod = L0; lodS = S0 }
-      const cp = newCanvas(w, h); cp.getContext('2d').drawImage(ov.cv, 0, 0); return cp;
+      // only the part painted again is handed over; the page keeps the rest
+      return { cv: ov.cv, rect: rx1 > rx0 && ry1 > ry0 ? { x: rx0, y: ry0, w: rx1 - rx0, h: ry1 - ry0 } : { x: 0, y: 0, w: 0, h: 0 } };
     }
 
     return {
@@ -216,7 +218,7 @@
         else if (m.t === 'scene') { S = m.scene; if (S.seaImg) S.seaImg = put(S.seaImg) }
         else if (m.t === 'fog') fog = m.fog;
         else if (m.t === 'paint') return { id: m.id, cv: paint(m.r) };
-        else if (m.t === 'fogov') return { id: m.id, cv: fogOverview(m) };
+        else if (m.t === 'fogov') return { id: m.id, ...fogOverview(m) };
       }
     };
   }
@@ -226,7 +228,13 @@
     const R = create((w, h) => new OffscreenCanvas(w, h));
     root.onmessage = e => {
       const m = e.data;
-      try { const t = performance.now(), a = R.handle(m); if (!a) return; const b = a.cv ? a.cv.transferToImageBitmap() : null; root.postMessage({ id: a.id, bmp: b, ms: performance.now() - t }, b ? [b] : []) }
+      // pixels rather than a bitmap: the page writes them into canvases it keeps (see putPic in index.html)
+      try {
+        const a = R.handle(m); if (!a) return; if (!a.cv) return root.postMessage({ id: a.id });
+        const W = a.cv.width, H = a.cv.height, r = a.rect || { x: 0, y: 0, w: W, h: H };
+        if (!r.w || !r.h) return root.postMessage({ id: a.id, x: 0, y: 0, w: 0, h: 0, W, H });
+        const d = a.cv.getContext('2d').getImageData(r.x, r.y, r.w, r.h).data.buffer; root.postMessage({ id: a.id, px: d, x: r.x, y: r.y, w: r.w, h: r.h, W, H }, [d]);
+      }
       catch (err) { root.postMessage({ id: m.id, error: String(err && err.stack || err) }) }
     };
   } else root.MapRaster = api;

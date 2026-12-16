@@ -491,25 +491,44 @@ function sphereInfo(){
   if(L>=0){for(const s of subjectsOf(L))if(s.id!==me){f.set(s.id,tint(L,s));if(s.subType==='tributary')t.set(s.id,nations[L].hex);else if(s.subType==='protectorate')pr.set(s.id,nations[L].hex);role.set(s.id,'fellow')}f.set(L,nations[L].hex);role.set(L,'overlord')}
   for(const s of subjectsOf(me)){f.set(s.id,tint(me,s));if(s.subType==='tributary')t.set(s.id,P.hex);else if(s.subType==='protectorate')pr.set(s.id,P.hex);role.set(s.id,s.subType)}
   f.set(me,P.hex);t.delete(me);pr.delete(me);role.delete(me);
-  const o=P.alive?orgOf(me)||null:null;return{f,t,pr,role,o}}
+  const o=P.alive?orgOf(me)||null:null,r={f,t,pr,role,o};if(mode==='war')warOver(r);return r}
+/* War & Sphere: My Sphere with the player's wars over it. Red: at war with the player. Green: actually fighting on the player's
+   side in a war the player is still fighting (same side, still at war with someone on the other side). An alliance, guarantee,
+   subject tie or organisation alone is not enough. Amber: on the player's side in one war and against it in another.
+   Who fights whom is public knowledge; nothing hidden by fog of war is read. Subject stripes keep a colour that shows on red and green. */
+const WAR={foe:'#c23b30',friend:'#45a047',both:'#e0a12a'};
+function warRoles(){const me=player,foe=new Set(),fr=new Set();if(!G||me<0||!nations[me]?.alive)return{foe,fr};
+  for(const x of G.enemies[me]||NONE)if(nations[x]?.alive)foe.add(x);
+  for(const w of G.wars){const side=w.att.has(me)?w.att:w.def.has(me)?w.def:null;if(!side)continue;const other=side===w.att?w.def:w.att;
+    let in_=false;for(const e of other)if(nations[e]?.alive&&fighting(w,me,e)){in_=true;break}if(!in_)continue;
+    for(const x of side){if(x===me||!nations[x]?.alive)continue;for(const e of other)if(nations[e]?.alive&&fighting(w,x,e)){fr.add(x);break}}}
+  return{foe,fr}}
+function warOver(r){const {foe,fr}=warRoles(),war=new Map();r.war=war;
+  for(const x of foe)war.set(x,fr.has(x)?'both':'foe');for(const x of fr)if(!foe.has(x))war.set(x,'friend');
+  const ink=(c,bg)=>{const a=fromHex(c),b=fromHex(bg);return Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])+Math.abs(a[2]-b[2])<200?toHex(mix(a,[24,18,14],.6)):c};
+  for(const [x,k] of war){const bg=WAR[k];r.f.set(x,bg);for(const m of [r.t,r.pr])if(m.has(x))m.set(x,ink(m.get(x),bg))}}
 function sphereOrgIndex(){const m=new Map(),o=G&&player>=0&&nations[player]?.alive?orgOf(player):null;if(o)for(const id of o.members)if(nations[id]?.alive)m.set(id,o);return m}
 // changes whenever anything My Sphere shows changes; reads only the nations related to the player
 function sphereSig(){if(!G||player<0||!nations[player])return'';const P=nations[player];let t=player+'/'+P.alive+P.hex+'/'+P.overlord+P.subType;const add=n=>{if(n)t+='|'+n.id+n.alive+n.subType+n.overlord+n.hex};
   if(P.overlord>=0){add(nations[P.overlord]);for(const s of subjectsOf(P.overlord))add(s)}
   for(const s of subjectsOf(player))add(s);t+='A';for(const a of P.allies||[])add(nations[a]);
-  const o=orgOf(player);if(o){t+='O'+o.id+o.kind+o.lead+o.name;for(const m of o.members)add(nations[m])}return t}
-function sphereLegend(){const key=$('mapKey');if(mode!=='sphere')return;
-  if(!G||player<0||!nations[player]){key.innerHTML='Your country in colour, every other nation muted.';return}
-  const P=nations[player],{role,o}=sphereInfo(),has=r=>[...role.values()].includes(r),neu=SPH.neutral,neuRGB=fromHex(neu);
+  const o=orgOf(player);if(o){t+='O'+o.id+o.kind+o.lead+o.name;for(const m of o.members)add(nations[m])}
+  if(mode==='war'){t+='W';for(const w of G.wars)if(w.att.has(player)||w.def.has(player)){t+='|'+w.id+':'+w.sep.size+':';for(const x of w.att)t+=x+(nations[x]?.alive?'a':'d')+',';t+='/';for(const x of w.def)t+=x+(nations[x]?.alive?'a':'d')+','}}
+  return t}
+function sphereLegend(){const key=$('mapKey');if(mode!=='sphere'&&mode!=='war')return;
+  if(!G||player<0||!nations[player]){key.innerHTML=mode==='war'?'Your country in colour, your enemies red, those fighting beside you green.':'Your country in colour, every other nation muted.';return}
+  const P=nations[player],{role,o,war}=sphereInfo(),has=r=>[...role].some(([id,v])=>v===r&&!war?.has(id)),neu=SPH.neutral,neuRGB=fromHex(neu);
   const sw=(bg,txt,x='')=>`<span class="sk"><i class="sw" style="background:${bg};${x}"></i>${txt}</span>`,stripe=c=>`repeating-linear-gradient(135deg,${c} 0 2px,${neu} 2px 5px)`,thick=c=>`repeating-linear-gradient(135deg,${c} 0 4px,${neu} 4px 9px)`;
   const out=[sw(P.hex,'You','outline:1px solid #fff4d8')];
+  if(war){const c=k=>[...war.values()].filter(v=>v===k).length;out.push(sw(WAR.foe,`At war with you (${c('foe')+c('both')})`),sw(WAR.friend,`Fighting beside you (${c('friend')})`));
+    if(c('both'))out.push(sw(WAR.both,`Beside you in one war, against you in another (${c('both')})`))}
   if(has('vassal'))out.push(sw(toHex(mix(P.rgb,SPH.cream,.42)),'Your vassal ♛'));
   if(has('protectorate'))out.push(sw(thick(P.hex),'Your protectorate (shield)'));
   if(has('tributary'))out.push(sw(stripe(P.hex),'Your tributary (coin)'));
   if(has('overlord')){const L=nations[P.overlord];out.push(sw(L.hex,'Your overlord · '+esc(L.name)));if(has('fellow'))out.push(sw(toHex(mix(L.rgb,SPH.cream,.42)),'Its other subjects'))}
-  if(has('ally'))out.push(sw(SPH.ally,'Ally'));
+  if(has('ally'))out.push(sw(SPH.ally,war?'Ally, not fighting beside you':'Ally'));
   if(o){const c=orgColour(o),fed=o.kind==='fed';out.push(sw(fed?`radial-gradient(circle,${c} 1.2px,transparent 1.5px) center/5px 5px,${neu}`:neu,`${fed?'Federation':'Confederation'} · ${esc(o.name)}`,`box-shadow:inset 0 0 0 3px ${c}`)+`<span class="sk">◯ ${o.lead===player?'you lead':esc(nations[o.lead].name)+' leads'}</span>`)}
-  out.push(sw(neu,'Others'));key.innerHTML=out.join('')}
+  out.push(sw(neu,'Others'));if(war)out.push('<span class="sk">Stripes, crowns and bands still mark subjects and organisations</span>');key.innerHTML=out.join('')}
 // Political mode: nation colours, subject markings and organisations together
 function politicalLegend(){const base='#9db3c6',acc='#c0504a',band='#d4a94a',
   sw=(bg,txt,x='')=>`<span class="sk"><i class="sw" style="background:${bg};${x}"></i>${txt}</span>`;
@@ -578,7 +597,7 @@ function frame(){
     while(turn||acc>=1&&live()){if(!stepTurn(end))break;acc=Math.max(0,acc-1);k++;if(k>=Math.min(8,catchUp)||dirtyOwn||performance.now()>=end)break}
     if(k){uiTick();udirty=true}else if(!udirty&&moveSig()!==ovSig)udirty=true}
   if(dirtyOwn&&!turn){rebuildOwnership();dirty=true}
-  else if(occupationDirty){occupationDirty=false;if(mode==='political'||mode==='subjects'||mode==='sphere')dirty=true}
+  else if(occupationDirty){occupationDirty=false;if(mode==='political'||mode==='subjects'||mode==='sphere'||mode==='war')dirty=true}
   if(screen==='menu'&&settings.motion){menuDrift+=.0006;tgt.x=cam.x+Math.sin(menuDrift)*.15;camDirty=true}
   const k=settings.motion?.22:1;let moving=false;
   for(const f of ['s','x','y']){const d=tgt[f]-cam[f];if(Math.abs(d)>(f==='s'?1e-4*cam.s:.05)){cam[f]+=d*k;moving=true}else cam[f]=tgt[f]}
@@ -591,7 +610,7 @@ function frame(){
   if(dirty){dirty=camDirty=mapDirty=udirty=false;draw();drawMiniView()}else if(camDirty){camDirty=mapDirty=udirty=false;drawMap();drawOverlay();drawMiniView();tileWork=true}else{if(mapDirty){mapDirty=false;drawMap()}if(udirty){udirty=false;drawOverlay()}}
   drawMs+=(performance.now()-t0-drawMs)*.2;
   pumpTiles();
-  if(G&&screen==='game'&&now-topT>150){topT=now;updateTop();if(cardId>=0)renderCard();if(mode==='sphere'){const k=sphereSig();if(k!==sphereKey){sphereKey=k;dirty=miniDirty=true;sphereLegend()}}} // keeps gold and other figures current, even while paused
+  if(G&&screen==='game'&&now-topT>150){topT=now;updateTop();if(cardId>=0)renderCard();if(mode==='sphere'||mode==='war'){const k=sphereSig();if(k!==sphereKey){sphereKey=k;dirty=miniDirty=true;sphereLegend()}}} // keeps gold and other figures current, even while paused
 }
 let topT=0,drawMs=0,frameMs=16.7,frameT=0;
 /* ---- map tiles ----
@@ -602,16 +621,27 @@ const TILE=512,TILE_CAP=24,tiles=new Map(),jobs=new Map();
 let raster=null,rasterMap=null,jobNo=0,scene=null,sceneN=0,fogSent=-1,fogPrev=null,overview=null,ovStale=true,ovJob=0,fogOv=null,fogOvJob=0,fogOvVer=-1,fogOvT=0,fogOvChg=new Set(),fogOvAll=true,mapDirty=false,camDirty=false,zoomS=0,zoomT=0,shown=null,tileWork=true,tileIdle=0;
 function startRaster(){
   const local=()=>{const R=MapRaster.create((w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c}),q=[];
-    const run=()=>{const m=q.shift();if(!m)return;let cv=null;try{cv=R.handle(m).cv}catch(e){console.warn(e)}rasterDone({id:m.id,bmp:cv});if(q.length)setTimeout(run,0)};
+    const run=()=>{const m=q.shift();if(!m)return;let a=null;try{a=R.handle(m)}catch(e){console.warn(e)}const cv=a&&a.cv;rasterDone(cv?{id:m.id,cv,...(a.rect||{x:0,y:0,w:cv.width,h:cv.height}),W:cv.width,H:cv.height}:{id:m.id});if(q.length)setTimeout(run,0)};
     return m=>{if(m.t!=='paint'&&m.t!=='fogov')R.handle(m);else if(q.push(m)===1)setTimeout(run,0)}};
   const fallback=e=>{if(e)console.warn('Painting the map on the page instead of in the background:',e.message||e);raster=local();rasterMap=null;for(const j of [...jobs.values()])j.done(null);jobs.clear();dirty=true;miniDirty=true};
   if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined')return fallback();
   try{const w=new Worker('mapraster.js');w.onmessage=e=>{if(e.data.error){w.terminate();fallback(e.data.error)}else rasterDone(e.data)};w.onerror=e=>{w.terminate();fallback(e)};raster=(m,t)=>w.postMessage(m,t||[])}catch(e){fallback(e)}
 }
-function rasterDone({id,bmp}){const j=jobs.get(id);jobs.delete(id);if(!j||j.map!==M){bmp?.close?.();j?.done(null);return}j.done(bmp);tileWork=true}
+function rasterDone(d){const j=jobs.get(d.id);jobs.delete(d.id);const r=d.W?d:null;if(!j||j.map!==M){j?.done(null);return}j.done(r);tileWork=true}
+/* Painted pictures arrive as pixels and are written once into canvases that stay on the graphics card: tiles into pages of eight
+   slots (a repainted tile reuses its slot), the two overviews and the minimap into one canvas each. Handing over a new bitmap for
+   every picture instead made the browser keep an uploaded copy of each one shown, well over 100 MB at top speed. */
+const SLOT=TILE+2,PGX=4,PGY=2,pages=[];
+function slotNew(){let pg=pages.find(p=>p.free.length);if(!pg){const cv=document.createElement('canvas');cv.width=PGX*SLOT;cv.height=PGY*SLOT;pg={cv,cx:cv.getContext('2d'),free:[]};for(let i=PGX*PGY-1;i>=0;i--)pg.free.push(i);pages.push(pg)}
+  const i=pg.free.pop();return{pg,i,x:i%PGX*SLOT,y:(i/PGX|0)*SLOT}}
+function slotFree(q){const pg=q.pg;pg.free.push(q.i);if(pg.free.length===PGX*PGY){pages.splice(pages.indexOf(pg),1);pg.cv.width=pg.cv.height=0}}
+// writes the part r of a painted picture into c, at (ox,oy) plus its place in the picture, replacing what was there
+function putPic(c,r,ox,oy){if(!r.w||!r.h)return;if(r.px)c.putImageData(new ImageData(new Uint8ClampedArray(r.px),r.w,r.h),ox+r.x,oy+r.y);else{c.clearRect(ox+r.x,oy+r.y,r.w,r.h);c.drawImage(r.cv,r.x,r.y,r.w,r.h,ox+r.x,oy+r.y,r.w,r.h)}}
+function picCanvas(cv,r){cv=cv||document.createElement('canvas');if(cv.width!==r.W||cv.height!==r.H){cv.width=r.W;cv.height=r.H}putPic(cv.getContext('2d'),r,0,0);return cv}
+let ovCv=null,fogOvCv=null,miniCv=null;
 function paintJob(r,done){const id=++jobNo;jobs.set(id,{done,map:M});raster({t:'paint',id,r});return id}
-const dropTile=t=>{t.bmp?.close?.();t.bmp=null};
-function clearTiles(){for(const t of tiles.values())dropTile(t);tiles.clear();overview?.close?.();overview=null;ovStale=true;shown=null;fogOv?.bmp?.close?.();fogOv=null;fogOvVer=-1;fogOvAll=true;fogOvChg.clear()}
+const dropTile=t=>{if(t.pic){slotFree(t.pic);t.pic=null}};
+function clearTiles(){for(const t of tiles.values())dropTile(t);tiles.clear();overview=null;ovStale=true;shown=null;fogOv=null;fogOvVer=-1;fogOvAll=true;fogOvChg.clear()}
 function sendMap(){
   const flat=L=>{const off=new Uint32Array(L.length+1);let n=0;L.forEach((a,i)=>{off[i]=n;n+=a.length});off[L.length]=n;const pts=new Float32Array(n);L.forEach((a,i)=>pts.set(a,off[i]));return{off,pts}};
   const pr=new Uint32Array(M.P+1),ro=[0],ra=[];M.ringArcs.forEach((R,p)=>{for(const r of R){ra.push(...r);ro.push(ra.length)}pr[p+1]=ro.length-1});
@@ -622,7 +652,7 @@ function sendMap(){
 }
 // Everything the painter needs to know, read from the game as it is now. Compared with the previous scene province by province.
 function buildScene(){
-  const P=M.P,N=nations.length,pol=mode==='political'||mode==='subjects'||mode==='sphere',g=!!G,sph=g&&mode==='sphere'?sphereInfo():null;
+  const P=M.P,N=nations.length,pol=mode==='political'||mode==='subjects'||mode==='sphere'||mode==='war',g=!!G,sph=g&&(mode==='sphere'||mode==='war')?sphereInfo():null;
   const base=mode==='physical'?'land':mode==='provinces'?'pcol':'own',lords=mode==='subjects'?new Set(nations.filter(n=>n.alive).map(n=>n.overlord)):null;
   const S={mode,base,game:g,rivers:!!settings.rivers,own:Int16Array.from(owner),waste:Uint8Array.from(waste),fill:[],hex:[],edge:[],trib:[],prot:[],bloc:new Int16Array(N),org:new Int16Array(N).fill(-1),occ:null,prov:null,
     tint:selNation>=0&&mode==='political'?selNation:-1,sel:mode!=='physical'?selNation:-1,me:sph?player:-1,orgs:null,rail:g&&G.rail?Uint8Array.from(G.rail):null,seaImg:null};
@@ -669,11 +699,11 @@ const scaleKey=s=>s+':'+dpr+':'+fitS;
 // Keeps at most two tiles in the painter's queue, nearest to the centre first, so a moving camera never waits behind old requests.
 function pumpTiles(){
   if(!raster||!scene||rasterMap!==M)return;let n=0;for(const j of jobs.values())if(j.tile)n++;
-  if(!overview&&!ovJob||ovStale&&!ovJob&&!n&&!cam.moving){const s=Math.min(1100/M.W,900/M.H);ovStale=false;ovJob=paintJob({kind:'map',x:0,y:0,w:Math.round(M.W*s),h:Math.round(M.H*s),s,dpr:1,z:1},b=>{ovJob=0;if(!b)return;overview?.close?.();overview=b;mapDirty=true})}
+  if(!overview&&!ovJob||ovStale&&!ovJob&&!n&&!cam.moving){const s=Math.min(1100/M.W,900/M.H);ovStale=false;ovJob=paintJob({kind:'map',x:0,y:0,w:Math.round(M.W*s),h:Math.round(M.H*s),s,dpr:1,z:1},b=>{ovJob=0;if(!b)return;overview=ovCv=picCanvas(ovCv,b);mapDirty=true})}
   // the fog over the whole map, small: it stands in for fog tiles not painted yet, as the overview does for map tiles
   // (the painter keeps it and repaints only the patches around provinces whose fog changed since the last time)
   if(fogOn()&&fogSent>=0&&fogOvVer!==fogSent&&!fogOvJob&&(!fogOv||n<2&&performance.now()-fogOvT>100)){const s=Math.min(1100/M.W,900/M.H),v=fogSent,id=++jobNo,list=fogOvAll?null:[...fogOvChg];fogOvT=performance.now();fogOvAll=false;fogOvChg.clear();
-    jobs.set(id,{map:M,done:b=>{fogOvJob=0;if(rasterMap!==M||!b){b?.close?.();fogOvAll=true;return}fogOv?.bmp?.close?.();fogOv={bmp:b};fogOvVer=v;mapDirty=true}});fogOvJob=id;
+    jobs.set(id,{map:M,done:b=>{fogOvJob=0;if(rasterMap!==M||!b||!list&&(b.x||b.y||b.w!==b.W||b.h!==b.H)){fogOvAll=true;return}fogOv=fogOvCv=picCanvas(fogOvCv,b);fogOvVer=v;mapDirty=true}});fogOvJob=id;
     raster({t:'fogov',id,w:Math.round(M.W*s),h:Math.round(M.H*s),s,list})}
   if(n>=2||!tileWork)return;
   // in the middle of a zoom the stretched picture is shown; painting starts when the final size is nearly reached
@@ -682,8 +712,8 @@ function pumpTiles(){
   eachTile(tgt,(ix,iy)=>{for(const kind of kinds){const t=tiles.get(tileKey(kind,key,ix,iy));if(t&&(t.job||!t.stale))continue;want.push([(t?1000:0)+(kind==='fog'?.4:0)+Math.hypot(ix-cx,iy-cy),kind,ix,iy])}});
   if(!want.length){tileWork=n>0;return}
   want.sort((a,b)=>a[0]-b[0]);
-  for(const [,kind,ix,iy] of want.slice(0,2-n)){const k=tileKey(kind,key,ix,iy);let t=tiles.get(k);if(!t){t={kind,key,ix,iy,s:tgt.s,dpr,bmp:null,empty:false,stale:true,last:tileIdle};tiles.set(k,t)}
-    t.stale=false;t.job=true;const id=paintJob({kind,x:ix*TILE,y:iy*TILE,w:TILE,h:TILE,s:t.s,dpr,z:t.s/fitS},b=>{t.job=false;if(!b&&kind==='map'||tiles.get(k)!==t){b?.close?.();t.stale=true;return}dropTile(t);t.bmp=b;t.empty=!b;mapDirty=true});jobs.get(id)&&(jobs.get(id).tile=true)}
+  for(const [,kind,ix,iy] of want.slice(0,2-n)){const k=tileKey(kind,key,ix,iy);let t=tiles.get(k);if(!t){t={kind,key,ix,iy,s:tgt.s,dpr,pic:null,empty:false,stale:true,last:tileIdle};tiles.set(k,t)}
+    t.stale=false;t.job=true;const id=paintJob({kind,x:ix*TILE,y:iy*TILE,w:TILE,h:TILE,s:t.s,dpr,z:t.s/fitS},b=>{t.job=false;if(!b&&kind==='map'||tiles.get(k)!==t){t.stale=true;return}if(b){t.pic=t.pic||slotNew();putPic(t.pic.pg.cx,b,t.pic.x,t.pic.y)}else dropTile(t);t.empty=!b;mapDirty=true});jobs.get(id)&&(jobs.get(id).tile=true)}
 }
 function trimTiles(){if(tiles.size<=TILE_CAP)return;const l=[...tiles].filter(([,t])=>!t.job&&t.last<tileIdle).sort((a,b)=>a[1].last-b[1].last);for(const [k,t] of l){if(tiles.size<=TILE_CAP)break;dropTile(t);tiles.delete(k)}}
 // Draws every available tile of one scale. Edges are rounded to whole pixels so neighbours always meet exactly. Returns true if none is missing.
@@ -691,8 +721,8 @@ function blit(kind,s,key,dry,miss){
   const k=cam.s/s,same=key===scaleKey(cam.s),ox=same?Math.round(cam.x*dpr):cam.x*dpr,oy=same?Math.round(cam.y*dpr):cam.y*dpr;let full=true;ctx.imageSmoothingEnabled=!same;
   const u=TILE*k,x0=Math.floor(Math.max(0,-ox)/u),y0=Math.floor(Math.max(0,-oy)/u),W=M.W*cam.s*dpr,H=M.H*cam.s*dpr,x1=Math.floor(Math.min(W,cv.width-ox)/u),y1=Math.floor(Math.min(H,cv.height-oy)/u);
   for(let iy=y0;iy<=y1;iy++)for(let ix=x0;ix<=x1;ix++){const t=tiles.get(tileKey(kind,key,ix,iy));const a=Math.round(ox+ix*u),b=Math.round(oy+iy*u);
-    if(!t||!t.bmp&&!t.empty){if(dry)return false;full=false;miss?.push(a,b,Math.round(ox+(ix+1)*u)-a,Math.round(oy+(iy+1)*u)-b);continue}if(dry)continue;t.last=tileIdle;if(t.empty)continue;
-    ctx.drawImage(t.bmp,a,b,Math.round(ox+(ix+1)*u)-a,Math.round(oy+(iy+1)*u)-b)}
+    if(!t||!t.pic&&!t.empty){if(dry)return false;full=false;miss?.push(a,b,Math.round(ox+(ix+1)*u)-a,Math.round(oy+(iy+1)*u)-b);continue}if(dry)continue;t.last=tileIdle;if(t.empty)continue;
+    const q=t.pic;ctx.drawImage(q.pg.cv,q.x,q.y,TILE,TILE,a,b,Math.round(ox+(ix+1)*u)-a,Math.round(oy+(iy+1)*u)-b)}
   return full;
 }
 function drawMap(){
@@ -700,7 +730,7 @@ function drawMap(){
   tileIdle++;ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';ctx.fillStyle='#0f2738';ctx.fillRect(0,0,cv.width,cv.height);
   const want=scaleKey(tgt.s),old=shown&&shown.key!==want&&shown.key.endsWith(dpr+':'+fitS)?shown:null;let ready=false;
   const ox=cam.x*dpr,oy=cam.y*dpr;
-  {let miss=false;eachTile(cam.s===tgt.s?cam:{s:tgt.s,x:cam.x*tgt.s/cam.s,y:cam.y*tgt.s/cam.s},(ix,iy)=>{const t=tiles.get(tileKey('map',want,ix,iy));if(!t||!t.bmp)miss=true});
+  {let miss=false;eachTile(cam.s===tgt.s?cam:{s:tgt.s,x:cam.x*tgt.s/cam.s,y:cam.y*tgt.s/cam.s},(ix,iy)=>{const t=tiles.get(tileKey('map',want,ix,iy));if(!t||!t.pic)miss=true});
     ctx.imageSmoothingQuality=cam.s===tgt.s?'high':'low';
     if(miss&&overview&&!(old&&blit('map',old.s,old.key,true))){ctx.imageSmoothingEnabled=true;ctx.drawImage(overview,ox,oy,M.W*cam.s*dpr,M.H*cam.s*dpr)}
     if(miss&&old)blit('map',old.s,old.key)}
@@ -714,7 +744,7 @@ function drawMap(){
   if(fogOn()){const miss=[];ready=blit('fog',tgt.s,want,false,miss)&&ready;
     if(miss.length){
       if(!fogOv&&old&&blit('fog',old.s,old.key,true)){ctx.save();ctx.beginPath();for(let i=0;i<miss.length;i+=4)ctx.rect(miss[i],miss[i+1],miss[i+2],miss[i+3]);ctx.clip();blit('fog',old.s,old.key);ctx.restore()}
-      else if(fogOv?.bmp){const B=fogOv.bmp,kx=B.width/(M.W*cam.s*dpr),ky=B.height/(M.H*cam.s*dpr);ctx.imageSmoothingEnabled=true; // the same part of the small picture, tile by tile
+      else if(fogOv){const B=fogOv,kx=B.width/(M.W*cam.s*dpr),ky=B.height/(M.H*cam.s*dpr);ctx.imageSmoothingEnabled=true; // the same part of the small picture, tile by tile
         for(let i=0;i<miss.length;i+=4){const x=miss[i],y=miss[i+1],w=miss[i+2],h=miss[i+3];ctx.drawImage(B,(x-ox)*kx,(y-oy)*ky,w*kx,h*ky,x,y,w,h)}}}}
   ctx.imageSmoothingEnabled=true;
   if(ready)shown={s:tgt.s,key:want};
@@ -758,7 +788,7 @@ function labelSig(){
     for(let p=0;p<M.P;p++){const o=owner[p];if(o<0||o!==player&&!all||b[4*p+2]<x0||b[4*p]>x1||b[4*p+3]<y0||b[4*p+1]>y1)continue;let v=0;for(let i=0;i<A.length;i++)v=v*31+Math.min(10,A[i][p]|0)|0;if(v){add(p);add(v);add(o)}}}
   let t=mode+'/'+screen+'/'+player+'/'+!!G+[settings.buildings,settings.allUnits,settings.provNames,settings.cities];
   for(const n of nations)t+=n.alive?'|'+n.name+n.hex+n.cap+n.subType+n.overlord:'|';
-  if(G&&(mode==='political'||mode==='sphere'))for(const o of G.orgs||[])t+='|'+o.name+o.lead+orgColour(o)+o.members;
+  if(G&&(mode==='political'||mode==='sphere'||mode==='war'))for(const o of G.orgs||[])t+='|'+o.name+o.lead+orgColour(o)+o.members;
   return [t,h]}
 function placeLabels(){
   const s=cam.s;if(s!==tgt.s)return drawLabels();
@@ -768,10 +798,13 @@ function placeLabels(){
     if(nLabels!==labList||t!==labKey[0])labOld=true;else if(h!==labKey[1]){if(performance.now()-labT>=250)labOld=true;else labWait=labT+250}}
   if(labOld||lab.s!==s||lab.dpr!==dpr||lab.w!==cw||lab.h!==ch||Math.abs(cam.x-lab.x)>LABM||Math.abs(cam.y-lab.y)>LABM){
     const g=Math.ceil(LABM*dpr);if(!lab.cv){lab.cv=document.createElement('canvas');lab.cx=lab.cv.getContext('2d')}
+    // when only a drag has carried the view past the margin, the new picture is laid out further along the same direction,
+    // so a steady drag needs a new one about half as often (the view stays inside the picture either way)
+    let bx=0,by=0;if(!labOld&&lab.s===s&&lab.dpr===dpr&&lab.w===cw&&lab.h===ch){const dx=cam.x-lab.x,dy=cam.y-lab.y;if(Math.abs(dx)>LABM)bx=Math.sign(dx)*LABM*.6;if(Math.abs(dy)>LABM)by=Math.sign(dy)*LABM*.6}
     if(lab.cv.width!==cw+2*g||lab.cv.height!==ch+2*g){lab.cv.width=cw+2*g;lab.cv.height=ch+2*g}
     else{lab.cx.setTransform(1,0,0,1,0,0);lab.cx.clearRect(0,0,lab.cv.width,lab.cv.height)}
-    const o=ctx,x=cam.x,y=cam.y,w=VW,h=VH,m=g/dpr;ctx=lab.cx;cam.x+=m;cam.y+=m;VW+=2*m;VH+=2*m;
-    try{drawLabels()}finally{ctx=o;cam.x=x;cam.y=y;VW=w;VH=h}
+    const o=ctx,cx0=cam.x,cy0=cam.y,x=cx0+bx,y=cy0+by,w=VW,h=VH,m=g/dpr;ctx=lab.cx;cam.x=x+m;cam.y=y+m;VW+=2*m;VH+=2*m;
+    try{drawLabels()}finally{ctx=o;cam.x=cx0;cam.y=cy0;VW=w;VH=h}
     Object.assign(lab,{x,y,s,dpr,w:cw,h:ch,g});labOld=labCheck=false;labList=nLabels;labKey=labelSig();labT=performance.now();labWait=0}
   ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.imageSmoothingEnabled=false;ctx.drawImage(lab.cv,Math.round((cam.x-lab.x)*dpr)-lab.g,Math.round((cam.y-lab.y)*dpr)-lab.g);ctx.imageSmoothingEnabled=true}
 function drawLabels(){
@@ -798,7 +831,7 @@ function drawLabels(){
   }
   flushStamps();
   // capital stars
-  const membership=G&&mode==='political'?orgIndex():G&&mode==='sphere'?sphereOrgIndex():null;
+  const membership=G&&mode==='political'?orgIndex():G&&(mode==='sphere'||mode==='war')?sphereOrgIndex():null;
   for(const [x,y,n] of caps){
     const r=z>2.5?8:6,o=membership?.get(n.id);
     if(o&&o.lead===n.id){
@@ -878,7 +911,7 @@ function sizeMini(c){const w=200,h=Math.round(w*M.H/M.W);const mh=Math.min(h,170
 let miniBase=null,miniJob=0;
 function drawMini(){
   if(!M||miniJob)return;miniDirty=false;syncScene();const c=screen==='game'?minis.game:minis.setup;sizeMini(c);
-  miniJob=paintJob({kind:'map',mini:true,mark:player,x:0,y:0,w:c.width,h:c.height,s:miniScale,dpr,z:1},b=>{miniJob=0;if(!b)return;miniBase?.close?.();miniBase=b;drawMiniView()});
+  miniJob=paintJob({kind:'map',mini:true,mark:player,x:0,y:0,w:c.width,h:c.height,s:miniScale,dpr,z:1},b=>{miniJob=0;if(!b)return;miniBase=miniCv=picCanvas(miniCv,b);drawMiniView()});
 }
 function drawMiniView(){if(!miniBase||screen==='menu')return;const c=screen==='game'?minis.game:minis.setup,x=c.getContext('2d');x.setTransform(1,0,0,1,0,0);x.drawImage(miniBase,0,0,c.width,c.height);
   const [a,b]=toWorld(0,0),[e,f]=toWorld(VW,VH);x.setTransform(miniScale*dpr,0,0,miniScale*dpr,0,0);x.lineWidth=1.5/miniScale;x.strokeStyle='#ffd27a';x.strokeRect(a,b,e-a,f-b)}
@@ -932,10 +965,10 @@ document.addEventListener('keydown',e=>{if(e.target.matches('input,select,textar
 $('zIn').onclick=()=>zoomAt(1.5,viewRect().x+viewRect().w/2,viewRect().y+viewRect().h/2);
 $('zOut').onclick=()=>zoomAt(1/1.5,viewRect().x+viewRect().w/2,viewRect().y+viewRect().h/2);
 $('zHome').onclick=()=>{if(player>=0)focusNation(player);else home()};
-const MODES=[['political','Political'],['sphere','My Sphere'],['subjects','Subjects'],['terrain','Terrain'],['resources','Resources'],['industry','Industry'],['seactl','Sea control'],['morale','Morale'],['separatism','Separatism'],['trade','Trade'],['provinces','Provinces'],['physical','Physical']];
+const MODES=[['political','Political'],['sphere','My Sphere'],['war','War & Sphere'],['subjects','Subjects'],['terrain','Terrain'],['resources','Resources'],['industry','Industry'],['seactl','Sea control'],['morale','Morale'],['separatism','Separatism'],['trade','Trade'],['provinces','Provinces'],['physical','Physical']];
 const subText=o=>{const n=nations[o];return n.overlord>=0?` (${n.subType} of ${nations[n.overlord].name})`:''};
 MODES.forEach(([k,l])=>{const b=document.createElement('button');b.className='btn small';b.type='button';b.textContent=l;b.dataset.k=k;b.onclick=()=>{mode=k;
-  const key=$('mapKey');key.hidden=k!=='subjects'&&k!=='political'&&k!=='sphere';if(k==='sphere'){sphereKey=sphereSig();sphereLegend();}else
+  const key=$('mapKey');key.hidden=k!=='subjects'&&k!=='political'&&k!=='sphere'&&k!=='war';if(k==='sphere'||k==='war'){sphereKey=sphereSig();sphereLegend();}else
   key.innerHTML=k==='subjects'?'★ Independent · ♛ Vassal · Coin + thin stripes = tributary · Shield + thick stripes = protectorate':politicalLegend();
   if(screen==='game')requestAnimationFrame(layoutGame);
   [...$('modes').children].forEach(x=>x.classList.toggle('on',x.dataset.k===k));dirty=miniDirty=true};$('modes').append(b)});
@@ -1192,6 +1225,8 @@ function mkFleet(nat,zone,ships){const n=nations[nat];n.fleetNo=(n.fleetNo||0)+1
   for(const k in ships)if(ships[k]>0){f.ships[k]=ships[k];f.E[k]=ships[k]}G.fleets.push(f);return f}
 function fstats(f){const n=nations[f.nat],a=asw(n);const s={atk:0,def:0,asw:0,spd:99,n:0,cap:0,war:0,sub:0};for(const k in f.ships){const c=f.ships[k];if(!c)continue;const h=f.E[k]/c,b=SHIPS[k],v=smult(n,k);
   s.atk+=b.atk*f.E[k]*v;s.def+=b.def*f.E[k]*v;s.asw+=b.asw*f.E[k]*v*(1+a);s.spd=Math.min(s.spd,b.spd);s.n+=c;s.cap+=Math.floor((b.cap||0)*f.E[k]);if(k!=='tr')s.war+=c;if(b.stealth)s.sub+=c}if(!s.n)s.spd=0;return s}
+// true when every ship of the fleet is stealthy (also when it has none): fstats(f).sub===fstats(f).n without computing the rest
+function onlySubs(f){for(const k in f.ships){const c=f.ships[k];if(c&&!SHIPS[k].stealth)return false}return true}
 function fixFleet(f){for(const k of SHK){if(!(f.ships[k]>0)){delete f.ships[k];delete f.E[k];continue}f.E[k]=clamp(f.E[k],0,f.ships[k]);const n2=Math.ceil(f.E[k]-1e-6);if(n2<f.ships[k])f.ships[k]=n2;if(!f.ships[k]){delete f.ships[k];delete f.E[k]}}
   if(!Object.keys(f.ships).length){f.dead=true;selFleets.delete(f)}}
 const fleetsIn=z=>G.fleets.filter(f=>!f.dead&&f.zone===z);
@@ -1590,7 +1625,7 @@ function* daySteps(){if(G.vreq&&G.vreq.length)vreqTick();if(G.day%5===0)compactD
   for(const n of nations){if(!n.alive||!isAI(n.id))continue;const war=G.enemies[n.id]&&G.enemies[n.id].size;if((G.day+n.id)%(war?4:30)===0){aiMil(n);yield}if((G.day+n.id)%10===0){aiFleets(n);yield}}
   PF('aimil',_t1);_t1=performance.now();if(monthNow()!==m0)yield* monthSteps();PF('month',_t1);
   if(ctrlDirty){occupationDirty=true;ctrlDirty=false}
-  if(dirtyOwn||G.railDirty||(mode!=='political'&&mode!=='subjects'&&mode!=='sphere'&&mode!=='terrain'&&mode!=='provinces'&&mode!=='physical'))dirty=true;else udirty=true;
+  if(dirtyOwn||G.railDirty||(mode!=='political'&&mode!=='subjects'&&mode!=='sphere'&&mode!=='war'&&mode!=='terrain'&&mode!=='provinces'&&mode!=='physical'))dirty=true;else udirty=true;
 }
 function moveDivs(){
   for(const d of G.divs){if(d.dead||d.battle||d.sea||!d.path.length)continue;const q=d.path[0];
@@ -3914,7 +3949,7 @@ function computeVision(nat,missions){const P=M.P,Z=M.Z||0,inner=new Uint8Array(P
 function visionOf(nat){let v=visC.get(nat);const maxAge=nat===player?0:5;if(!v||G.day-v.day>maxAge||v.g!==G){v=computeVision(nat,true);v.g=G;visC.set(nat,v);if(nat===player)rebuildFog(v)}return v}
 // 2 = full detail, 1 = something is there (rough size), 0 = hidden
 function seeLevel(v,u,kind){const nat=u.nat;if(!G.fog||nat===v||friendly(v,nat)||spied(v,nat))return 2;const V=visionOf(v);
-  if(kind==='fleet'){const st=fstats(u);if(st.sub===st.n&&!V.zasw[u.zone])return 0;return V.zin[u.zone]?2:V.zout[u.zone]?1:0}
+  if(kind==='fleet'){if(onlySubs(u)&&!V.zasw[u.zone])return 0;return V.zin[u.zone]?2:V.zout[u.zone]?1:0}
   if(kind==='wing')return V.inner[u.base]?2:V.outer[u.base]?1:0;
   if(u.sea)return V.zin[u.sea.zone]?2:V.zout[u.sea.zone]?1:0;return V.inner[u.prov]?2:V.outer[u.prov]?1:0}
 // 2 = full detail, 1 = outer sight, 0 = hidden, per province; the fog tiles are painted from this
