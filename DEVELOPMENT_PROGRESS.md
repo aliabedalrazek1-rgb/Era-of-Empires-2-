@@ -618,3 +618,77 @@ Figures in the four columns before the last are reference / final.
 - Leaders now negotiate the release of vassals more often (25–51 releases per campaign, about 40% paid). The change in the number of subjects over a campaign was not measured.
 - The monthly organisation review is still quadratic in membership (pairwise affinity, existing code). It is now split across frames, but a 139-member federation still costs about 47 ms per month in total.
 - The Chrome comparison was taken under memory pressure; see above.
+
+
+## Informal peace talks, counteroffers and agreements
+
+### Why
+The peace window printed "They will accept / refuse" for every combination of terms, so a player could find an enemy's exact threshold without negotiating, and "Best they would accept" printed that threshold. Computer nations always opened at the other side's exact maximum and signed at once.
+
+### Mechanics (`index.html`, after `bestTerms`)
+- **The hidden judgement is unchanged.** `peaceVerdict`, `warAssess`, `peaceCost`, `pickProvinces`/`landBid` and `makePeace` stay the source of truth. `bestTerms` is now `askTerms` with the budget taken from the giver's will (same result); only the computer's own planning uses it.
+- **Informal exchange (`talkAsk`).** One side puts terms to the other. The answer is acceptance in principle, a counter-offer, a refusal, or a break-off. It has reasons in words and never a number. Nothing is penalised, no truce or hostility changes, and the war goes on.
+- **What the giver says (`peaceReply`, `stanceOf`, `composeTerms`).**
+  - *Red lines* come from the same assessment: its capital while it still holds the field, subject status when it values sovereignty and is not desperate, land it expects to retake, and heavy provinces (ports, resources) weighed by `provValue` against the rest of the pool.
+  - Thresholds move with urgency (`pressure`), military leverage (`ratio`) and personality (`ambition`, `caution`, `vengeance`) and with grievance.
+  - A counter can substitute: more gold (even more than first asked) for a province it will not give, other provinces, or a lesser subject tie. How much of its limit it puts forward depends on urgency, leverage and character. It is not a fixed share.
+  - A counter is always acceptable to its own judgement and never costs more than what was asked.
+- **What the gainer says (`gainerReply`, `gainerNeed`).** The test is the one `aiPeaceTalks` already used (gain against `-will`, or high `pressure`), with the share it needs set by character and urgency, and capped by what infamy and the land held let it ask for.
+- **Opening positions (`openingTerms`).** From the proposer's own reading of the war (`warAssess` on itself, with a deterministic read error that shrinks with intelligence), never from the other side's hidden state. The player's **Suggest settlement** uses the same estimate. So the ask can fall short of, or beyond, what the other side would give.
+- **Pre-talk read (`diploRead`).** Only what the proposer can see: the capital, occupation shares, the army it can see, treasury sign, war age, partners still fighting, and the war score.
+- **Agreement (`agreementCheck`, `concludeAgreement`).** Agreed terms stand for 90 days. Only a material change undoes them: an agreed province changed hands, a capital changed hands, the subject tie is no longer possible, the offer lapsed, or (for a computer giver) its position turned past `peaceVerdict` margin −14. The window then says why. Conclusion goes through `makePeace`, so payment, reparations and treasuries are unchanged. A province agreed to two nations goes to whichever concludes first; the second is told it is no longer held.
+- **Exploit prevention, with no fixed cooldown.**
+  - Break-off comes from *probing* (tiny changes to a refused demand, +0.75; exact repeats, +1), *insincere demands* far beyond what the war justifies (+1), or *no movement* (3 exchanges that neither move toward the other side nor change what is asked).
+  - Reasonable, constructive bargaining adds nothing.
+  - A break-off lasts until `warSig` (occupation, capitals, force ratio, enemy counts, debt) changes.
+  - Insincerity costs 2 relations once.
+  - Only a **formal proposal** keeps the old cost (−5 relations, 30 days); the peace conference is formal.
+- **Computer nations (`aiTalk`, `aiPeaceTalks`).** A winner opens with `openingTerms` and a loser with `composeTerms` from its own stance. They keep bargaining while it moves: the gainer reads the refusals in the answer and asks again without the refused land and subject status. White peace between two willing nations, capitulation and the strategic planner are untouched. Impasses cost nothing; a new attempt waits for the next 25-day talk turn and for the situation to change.
+- **To the player.** `offerToPlayer` keeps *Accept* and *Decline* (formal refusal) and adds *Negotiate…*. The player then bargains from the other side, giving less, with the computer nation answering by the same gainer rule.
+- **State.** `G.talks[rk(a,b)]` = `{a,b,fr,np,sig,brk,hist[≤5],agr}`: plain arrays, at most one per war pair, pruned when the war ends and monthly. Old saves have no `G.talks` and load unchanged.
+
+### Interface (`peaceModal`, `conferenceModal`, diplomacy panel)
+- One window with a status line (No talks / Talks under way / Counteroffer on the table / Agreed in principle / Talks broken off), the read, the last four exchanges, the same province list, subject buttons and gold controls (presets and custom), and the buttons *Sound them out*, *Suggest settlement*, *Formal proposal*, *Surrender…*, with *Accept counteroffer*, *Use as my terms* and *Conclude peace* when they apply.
+- The live "will accept/refuse" line and "Best they would accept" are gone. The conference lists the read instead of verdicts. The diplomacy button shows *(agreed)* or *(counteroffer)*.
+- Manual: **Making peace** updated, **Negotiating peace** added. `tools/EQUALITY.md` notes the parity.
+
+### Checks
+- `node tools/verify.mjs`: 97 pass, the 85 earlier and 12 new:
+  - counters are acceptable and never above the ask;
+  - capital refused, with land and gold offered, and gold preferred to a key province;
+  - a confident enemy concedes nothing;
+  - conclusion with exact treasuries;
+  - material and immaterial changes, with reasons and no penalty;
+  - probing and break-off until the war changes;
+  - constructive bargaining without frustration;
+  - computer–computer talks that never pause a war;
+  - a computer winner answering the player;
+  - two agreements on one province, and invalid gold amounts;
+  - save/load, and an old save without `G.talks`;
+  - capitulation and white peace.
+- Two earlier checks depended on the *order* in which hidden intelligence is first drawn (`aiIQ` is lazy and shared). One diplomacy check now fixes the intelligence of its subject nation (`T.iq=3`, which is what it needs); the new checks fix intelligence and character. No assertion was loosened.
+- **Browser** (the in-app browser, a throwaway game; no save written): Europe as France against Germany. *Suggest settlement* → *Sound them out* → counter (Germany refused Munich, Hamburg and Duisburg; "too valuable to it, including a port it needs") → *Accept counteroffer* → *Conclude peace*: the five provinces moved, the log said why, the talk was cleared. As the defender, Germany's demand arrived with *Negotiate…*; a smaller reply made it stand by its terms, and *Accept their terms* concluded an agreement. No console errors.
+
+### Seeded campaigns (spectator, `a8d3c64` → this build)
+
+| Run | Errors / drift | Wars ended: peace / capitulation | Median / p90 war length (days) | Wars over 900 days |
+|---|---|---|---|---|
+| Europe 1, 20 y | 0 / 0 | 92 / 23 → 102 / 40 | 61 / 213 → 61 / 123 | 2 → 1 |
+| Europe 2, 20 y | 0 / 0 | 103 / 25 → 86 / 30 | 61 / 122 → 90 / 153 | 0 → 0 |
+| Europe 3, 20 y | 0 / 0 | 99 / 32 → 92 / 30 | 61 / 153 → 90 / 151 | 2 → 0 |
+| World 1, 12 y | 0 / 0 | 152 / 64 → 183 / 63 | 64 / 183 → 90 / 151 | 4 → 1 |
+
+- Computer–computer talks per campaign: about 900 started, 390–415 ending in peace. The rest were refusals (the giver thinks it is winning, 150–200) or impasses.
+- Median length moved from 61–64 to 90–91 days, with lower tails (fewer very long wars). Capitulations were unchanged in three of four runs and rose in Europe 1. Red lines now stop a loser giving up its capital before it collapses. This is a result of the design, not a limit set on it.
+- A first version stalled too often. Two causes were fixed: a winner's need could exceed what infamy let it ask for, and a winner did not drop a refused province or subject status from its next ask. Both were found by counting stalls by cause.
+
+### Performance
+- Time inside computer talks: 135 ms over 10 simulated years (487 talks), about 1% of the run; all of `aiPeaceTalks` 217 ms.
+- Europe seed 2, 10 y, alone on the machine (`--memory`): reference 3.70 and 2.85 ms/day, new 3.78 and 3.82 ms/day; heap 65 MB against 72–73 MB. The runs are not paired in outcome (the campaigns diverge), and the second pair differed more than the talks can explain, so neither figure is attributed to the talks. `G.talks` holds at most one small record per war pair.
+- No change to the 8× scheduler, vision or fog code. No Chrome run was made, since nothing on the frame path changed.
+
+### Limits
+- Probing is bounded, not impossible: a few exchanges still give a coarse idea of a position, as in real talks.
+- A player-as-giver counter from a computer winner can equal its own first demand ("stands by its terms").
+- Only one agreement per pair; a subject nation's own talks go through its leader as before.
+- The AI reads reasons only for provinces and subject status. It does not re-bargain gold.

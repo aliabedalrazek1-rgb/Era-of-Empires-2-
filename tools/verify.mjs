@@ -545,7 +545,7 @@ scenario('diplomacy: a league becomes a federation only by unanimous choice; a r
     const asked=proposeDeepen(Object.assign(o,{deepenAt:null}));const ok=asked&&G.pending&&o.kind==='conf'&&o.members.has(q);G.pending=false;player=-1;return ok
   }finally{orgValue=real}`);
 scenario('diplomacy: a protectorate leaves once its danger has passed and stays while threatened',DIPLO+`
-  pers(T,{caution:.6});army(t,10);army(p,200);fresh();if(setSubject(t,p,'protectorate'))return false;T.loy=60;T.subSince=G.day;
+  pers(T,{caution:.6});T.iq=3;army(t,10);army(p,200);fresh();if(setSubject(t,p,'protectorate'))return false;T.loy=60;T.subSince=G.day;
   const turn=()=>{let k=0;while(!diploTurn(T)&&k++<200)G.day+=30;subjectMonth(T)};
   army(e,220);G.rel.set(rk(t,e),-60);fresh();turn();const stayed=T.overlord===p;
   G.divs=G.divs.filter(d=>d.nat!==e);fresh();let k=0;while(T.overlord===p&&k++<12){G.day+=30;turn()}
@@ -623,6 +623,72 @@ scenario('manual links and generated values',`
   return ids.size===MSEC.length&&ids.size>=45&&MSEC.every(s=>
     !/undefined|NaN|Infinity/.test(s.html)&&
     [...s.html.matchAll(/data-see="([^"]+)"/g)].every(m=>ids.has(m[1])))`);
+
+
+// ---- informal peace talks ----
+const TS=`
+  for(const n of [A,B,C]){n.iq=3;n.pers={ambition:.5,caution:.5,honour:.5,greed:.5,navalism:.5,vengeance:.5}}
+  const setup=(share,cap,exh)=>{const w=declareWar(a,b,true,true);G.day=300;w.start=0;const ps=G.provsOf[b].filter(p=>landP(p));
+    for(const p of ps)G.ctrl[p]=b;for(const p of ps.slice(0,Math.ceil(ps.length*share)))G.ctrl[p]=a;G.ctrl[B.cap]=cap?a:b;markCtrl();indexDivs(true);B.exh=exh==null?.2:exh;return w};
+  const names=()=>JSON.stringify(G.talks);`;
+scenario('a counter-offer is acceptable to the giver, never above the ask, and states no threshold',`${TS}
+  setup(.6,1);const ask={provs:occupiedBy(a,b),gold:200};const r=peaceReply(a,b,ask);
+  return r.k==='counter'&&peaceVerdict(a,b,r.counter).ok&&peaceCost(a,b,r.counter)<=peaceCost(a,b,normTerms(a,b,ask))&&!/margin|room|[0-9]/.test(JSON.stringify(r.why))`);
+scenario('it refuses its capital but offers other land and gold, and prefers gold to a key province',`${TS}
+  setup(.6,1);B.gold=3000;B.inc=250;const r=peaceReply(a,b,{provs:[B.cap],gold:0});
+  return r.k==='counter'&&r.why.some(x=>/capital/.test(x))&&!r.counter.provs.includes(B.cap)&&(r.counter.gold>0||r.counter.provs.length>0)&&r.counter.gold>0`);
+scenario('an enemy confident of recovering its land concedes nothing',`${TS}
+  declareWar(b,a,true,true);G.day=300;G.wars[0].start=0;const ps=G.provsOf[a].filter(p=>landP(p));for(const p of ps.slice(0,Math.ceil(ps.length*.5)))G.ctrl[p]=b;mkArmy(b,B.cap,{inf:300});markCtrl();indexDivs(true);
+  const r=peaceReply(a,b,{gold:300});return r.k==='refuse'&&r.why.length>0&&!r.counter`);
+scenario('accepted terms conclude exactly once with exact treasuries and valid land',`${TS}
+  setup(.6,1);B.gold=500;const r0=peaceReply(a,b,{provs:occupiedBy(a,b),gold:200});const T=talkAsk(a,b,{provs:occupiedBy(a,b),gold:200},a);
+  const t1=talkAsk(a,b,T.counter,a);if(t1.k!=='accept'||!t1.T.agr)return 'agree';
+  const g0=A.gold,b0=B.gold,pv=t1.T.agr.t.provs.slice(),gold=t1.T.agr.t.gold;const cc=concludeAgreement(t1.T);
+  const paid=Math.min(gold,b0);
+  return cc.ok&&pv.every(p=>owner[p]===a)&&!atWar(a,b)&&Math.abs(A.gold-g0-paid)<1e-6&&Math.abs(b0-B.gold-paid)<1e-6&&!G.talks[rk(a,b)]&&!concludeAgreement(t1.T).ok`);
+scenario('material change undoes an agreement with a reason, immaterial change does not, and nothing is penalised',`${TS}
+  setup(.6,1);const mk=()=>{const T=talkAsk(a,b,{provs:occupiedBy(a,b)},a);const t1=talkAsk(a,b,T.counter||{provs:occupiedBy(a,b)},a);return t1.T};
+  let T=mk();if(!T.agr)return 'agr';G.day+=20;nations[c].gold+=5;if(!agreementCheck(T).ok)return 'immaterial';
+  const p=T.agr.t.provs[0];if(p!=null){G.ctrl[p]=b;markCtrl();indexDivs(true);const k=agreementCheck(T);if(k.ok||!k.why)return 'retaken';G.ctrl[p]=a;markCtrl();indexDivs(true)}
+  G.day+=100;const k2=agreementCheck(T);const r=rel(a,b);
+  return !k2.ok&&/lapsed/.test(k2.why)&&!concludeAgreement(T).ok&&atWar(a,b)&&(!G.peaceNo||!G.peaceNo[b])&&rel(a,b)===r`);
+scenario('probing, repetition and no movement break off talks until the war changes, with no formal penalty',`${TS}
+  setup(.6,1);const r0=rel(a,b);let brk=false,i=0;for(;i<14;i++){const r=talkAsk(a,b,{provs:occupiedBy(a,b),gold:100+5*i},a);if(r.k==='break'){brk=true;break}}
+  if(!brk||i>10||G.peaceNo&&G.peaceNo[b])return 'probe';const T=talkGet(a,b);const blocked=talkAsk(a,b,{gold:50},a).k==='break';
+  const q=G.provsOf[b].find(p=>G.ctrl[p]===b&&landP(p));if(q!=null){G.ctrl[q]=a;markCtrl();indexDivs(true);G.ctrl[B.cap]=b}
+  const again=talkAsk(a,b,{gold:50},a);return blocked&&again.k!=='break'`);
+scenario('constructive bargaining gathers no frustration and may take several counters',`${TS}
+  setup(.6,1);let t=normTerms(a,b,askTerms(a,b,stanceOf(a,b).room*1.5)),n=0,acc=false;
+  for(;n<8;n++){const r=talkAsk(a,b,t,a);if(r.k==='accept'){acc=true;break}if(!r.counter)return 'refused';t=r.counter}
+  const T=talkGet(a,b);return acc&&T.fr<1&&!T.brk`);
+scenario('computer nations bargain with the same rules and a talk never pauses a war',`${TS}
+  setup(.6,1);B.exh=.8;const tr=G.truce.size,wars=G.wars.length,day=G.day;const t=restrainTerms(a,b,openingTerms(a,b));
+  const made=aiTalk(a,b,t,a);const out=made?(!atWar(a,b)&&G.truce.size>tr):(atWar(a,b)&&G.wars.length===wars&&G.truce.size===tr);
+  return out&&G.day===day&&warInvariants().length===0&&!(A.refusedAt&&A.refusedAt[b])&&(!G.peaceNo||!G.peaceNo[b])`);
+scenario('a computer winner answers a concession from the player and the agreement transfers valid land',`${TS}
+  player=b;setup(.6,1);B.exh=.9;const all=occupiedBy(a,b);const ask=normTerms(a,b,restrainTerms(a,b,openingTerms(a,b)));
+  const shown=[];const show=modal;let btn;try{modal=(t,h,o)=>btn=o;offerToPlayer(a,'demand',ask)}finally{modal=show}
+  if(!btn||btn.length!==3||btn[1][0]!=='Negotiate…')return 'buttons';G.pending=false;
+  const r=talkAsk(a,b,{provs:ask.provs.slice(0,1),gold:0},b);if(!['accept','counter','refuse'].includes(r.k))return r.k;
+  if(r.k==='counter'&&!(peaceCost(a,b,r.counter)>0))return 'counter';
+  if(r.k==='accept'){const o=ask.provs.slice(0,1);const x=concludeAgreement(r.T);return x.ok&&o.every(p=>owner[p]===a)&&!atWar(a,b)}
+  return atWar(a,b)`);
+scenario('two agreements cannot move the same province twice, and a bad gold amount is never taken',`${TS}
+  setup(.3,0);declareWar(c,b,true,true);const p=occupiedBy(a,b)[0];if(p==null)return 'p';G.ctrl[p]=c;markCtrl();indexDivs(true);B.exh=1;B.gold=-500;
+  const mk=(x)=>{const r=talkAsk(x,b,{provs:[p]},x);return r.k==='accept'?r.T:(r.counter&&r.counter.provs.includes(p)?talkAsk(x,b,r.counter,x).T:null)};
+  const Tc=mk(c);G.ctrl[p]=a;markCtrl();indexDivs(true);const Ta=mk(a);
+  const bad=[-5,NaN,1.5,Infinity].map(g=>normTerms(a,b,{gold:g}).gold);
+  if(!Ta||!Ta.agr)return 'a';const okA=concludeAgreement(Ta).ok;const okC=Tc&&Tc.agr?concludeAgreement(Tc):{ok:false};
+  return okA&&!okC.ok&&owner[p]===a&&bad.join()==='0,0,1,0'`);
+scenario('talks and agreements survive saving and loading, and old saves without them load',`${TS}
+  setup(.6,1);const T=talkAsk(a,b,{provs:occupiedBy(a,b)},a);const t1=talkAsk(a,b,T.counter||{provs:occupiedBy(a,b)},a);if(!t1.T.agr)return 'agr';
+  const r=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G,owner,waste}))));nations=r.nations;G=r.G;owner=r.owner;waste=r.waste;migrateSave();indexDivs();
+  const T2=talkGet(a,b);if(!T2||!T2.agr||!agreementCheck(T2).ok)return 'load';
+  delete G.talks;const T3=talkAsk(a,b,{gold:20},a);return T3.k!=='none'&&!!talkGet(a,b)`);
+scenario('capitulation and white peace still end wars, and clear their talks',`${TS}
+  setup(.6,1);talkAsk(a,b,{gold:20},a);const pv=occupiedBy(a,b);makePeace(a,b,{provs:pv},'capitulation');
+  const w2=declareWar(a,c,true,true);talkAsk(a,c,{},a);makePeace(a,c,{});
+  return !atWar(a,b)&&!atWar(a,c)&&Object.keys(G.talks||{}).length===0&&pv.every(p=>owner[p]===a)`);
 
 const maps=E('MAPS.map(m=>m[0])');
 assert.equal(maps.length,16);
