@@ -19,7 +19,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const MIN_FREE_MB = 300; // the run is aborted after a second below this, so a test can never push the machine into heavy paging
 
 export function args(argv) {
-  const a = { builds: [], map: 'europe', years: 2, seed: 1, fog: 1, scen: 'paused,speed1,speed4,speed8,pan,pan8,zoom8', secs: 12, out: null, throttle: 1, nation: 'France', head: 0, size: '1536,864' };
+  const a = { builds: [], map: 'europe', years: 2, seed: 1, fog: 1, scen: 'paused,speed1,speed4,speed8,pan,pan8,zoom8', secs: 12, cpuprof: '', out: null, throttle: 1, nation: 'France', head: 0, size: '1536,864' };
   for (let i = 2; i < argv.length; i += 2) { const k = argv[i].replace(/^--/, ''), v = argv[i + 1]; if (k === 'build') { const [n, p] = v.split('='); a.builds.push([n, path.resolve(p)]) } else if (k in a) a[k] = typeof a[k] === 'number' ? +v : v; else throw new Error('unknown option ' + k) }
   if (!a.builds.length) a.builds.push(['work', path.resolve(here, '..')]);
   return a;
@@ -28,7 +28,7 @@ export function args(argv) {
 export function instrument(html) {
   const tail = html.lastIndexOf('})();');
   html = html.slice(0, tail) + '\nwindow.__eoe=s=>eval(s);\n' + html.slice(tail);
-  html = html.replace('function frame(){', 'function frame(){const t=performance.now();try{frame__()}finally{(window.__F||(window.__F=[])).push(performance.now()-t)}}\nfunction frame__(){');
+  html = html.replace('function frame(){', 'function frame(){const t=performance.now();try{frame__()}finally{const d=performance.now()-t;(window.__F||(window.__F=[])).push(d);(window.__FT||(window.__FT=[])).push([t,d,$("modal").hidden?0:1,turn?1:0])}}\nfunction frame__(){');
   return html.replace('<head>', `<head><script>(()=>{let t=1;window.__seed=n=>{t=n>>>0};Math.random=()=>{t+=0x6D2B79F5;let r=Math.imul(t^t>>>15,1|t);r^=r+Math.imul(r^r>>>7,61|r);return((r^r>>>14)>>>0)/4294967296}})()</script>`);
 }
 
@@ -84,10 +84,12 @@ export async function campaign(pg, o) {
   return pg.E(`({day:G.day,nations:nations.filter(n=>n.alive).length,wars:G.wars.length,divs:G.divs.filter(d=>!d.dead).length,fleets:G.fleets.filter(f=>!f.dead).length,orgs:(G.orgs||[]).length,subs:nations.filter(n=>n.alive&&n.overlord>=0).length,player:nations[player].name,over:G.over})`);
 }
 
-const HOOKS = `(()=>{if(window.__hk)return;window.__hk=1;window.__S={day:[],mon:[],draw:[],ov:[],own:[]};
+const HOOKS = `(()=>{if(window.__hk)return;window.__hk=1;window.__S={day:[],mon:[],draw:[],ov:[],own:[],ui:[]};window.__D=[];
  const w=(n,k)=>'{const o='+n+';'+n+'=function(...a){const t=performance.now();try{return o.apply(this,a)}finally{__S.'+k+'.push(performance.now()-t)}}}';
  // builds with resumable turns: 'day' then counts the slices of work done per frame instead of whole days
- __eoe((__eoe("typeof stepTurn")==='function'?w('stepTurn','day'):w('dayTick','day')+w('monthTick','mon'))+w('draw','draw')+w('drawOverlay','ov')+w('rebuildOwnership','own'));
+ __eoe((__eoe("typeof stepTurn")==='function'?w('stepTurn','day'):w('dayTick','day')+w('monthTick','mon'))+w('draw','draw')+w('drawOverlay','ov')+w('rebuildOwnership','own')+w('uiTick','ui'));
+ // date cadence: when each day is completed, and whether it began a new month
+ if(__eoe("typeof stepTurn")==='function')__eoe("{const o=stepTurn;stepTurn=function(u){const r=o(u);if(r&&G)__D.push([performance.now(),G.day,dOf(G.day-1).getUTCMonth()!==dOf(G.day).getUTCMonth()?1:0]);return r}}");
  window.__LT=[];new PerformanceObserver(l=>{for(const e of l.getEntries())__LT.push(e.duration)}).observe({entryTypes:['longtask']});
  window.__ID=[];for(const t of ['pointermove','pointerdown','wheel'])document.addEventListener(t,e=>{if(e.isTrusted)__ID.push(performance.now()-e.timeStamp)},true);
  window.__R=[];let l=0;requestAnimationFrame(function f(t){requestAnimationFrame(f);if(l)__R.push(t-l);l=t});
@@ -125,7 +127,8 @@ async function scenario(br, pg, probe, name, o) {
   const gc = { minor: 0, major: 0, ms: 0, max: 0, alloc: 0 }; let last = null;
   const off = br.listen('Tracing.dataCollected', p => { for (const e of p.value) if ((e.name === 'MinorGC' || e.name === 'MajorGC') && e.ph === 'X') { gc[e.name === 'MinorGC' ? 'minor' : 'major']++; const d = (e.dur || 0) / 1000; gc.ms += d; gc.max = Math.max(gc.max, d); const b = e.args.usedHeapSizeBefore, a = e.args.usedHeapSizeAfter; if (last != null && b > last) gc.alloc += b - last; last = a } });
   await br.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['v8', 'devtools.timeline'].slice(0, 2), excludedCategories: ['disabled-by-default-*'] } });
-  await pg.ev(`__R.length=__LT.length=__ID.length=0;(window.__F||[]).length=0;for(const k in __S)__S[k].length=0`);
+  await pg.ev(`__R.length=__LT.length=__ID.length=__D.length=0;(window.__FT||[]).length=0;(window.__F||[]).length=0;for(const k in __S)__S[k].length=0`);
+  if (o.cpuprof) { await pg.c('Profiler.enable'); await pg.c('Profiler.setSamplingInterval', { interval: 200 }); await pg.c('Profiler.start') }
   const W = await pg.ev('innerWidth'), H = await pg.ev('innerHeight'), cx = W * .4, cy = H * .5;
   const end = Date.now() + o.secs * 1000; let i = 0, low = 0; const mouse = (type, x, y, extra) => pg.c('Input.dispatchMouseEvent', { type, x, y, ...extra });
   if (act === 'pan') await mouse('mousePressed', cx, cy, { button: 'left', buttons: 1, clickCount: 1 });
@@ -140,17 +143,27 @@ async function scenario(br, pg, probe, name, o) {
   }
   if (act === 'pan') await mouse('mouseReleased', cx, cy, { button: 'left', buttons: 0, clickCount: 1 });
   const el = (Date.now() - t0) / 1000, day1 = await pg.E('G.day');
-  const R = await pg.ev(`({R:__R.slice(),F:(window.__F||[]).slice(),LT:__LT.slice(),ID:__ID.slice(),S:__S,dpr:devicePixelRatio,w:innerWidth,h:innerHeight})`);
+  if (o.cpuprof) { const { profile } = await pg.c('Profiler.stop'); fs.writeFileSync(o.cpuprof.replace(/(\.cpuprofile)?$/, '-' + name.replace(/\W/g, '_') + '.cpuprofile'), JSON.stringify(profile)) }
+  const R = await pg.ev(`({D:__D.slice(),FT:(window.__FT||[]).slice(),R:__R.slice(),F:(window.__F||[]).slice(),LT:__LT.slice(),ID:__ID.slice(),S:__S,dpr:devicePixelRatio,w:innerWidth,h:innerHeight})`);
   const p1 = await procs(br), pids = new Set(p1.map(p => p.id)); const win = probe.get(t0, pids);
   const done = new Promise(r => { const u = br.listen('Tracing.tracingComplete', () => { u(); r() }) }); await br.send('Tracing.end'); await done; off();
   await pg.ev(`window.__auto=0;__eoe('running=false;syncSpeed()')`);
   const cpu = {}; for (const p of p1) { const b = p0.find(x => x.id === p.id); cpu[p.type] = +((cpu[p.type] || 0) + (p.cpuTime - (b ? b.cpuTime : 0)) / el * 100).toFixed(0) }
   const mem = memOf(pids), bt = {}; for (const p of p1) { const x = mem.get(p.id); if (x) bt[p.type] = (bt[p.type] || 0) + x.priv }
   return { name, secs: +el.toFixed(1), view: `${R.w}x${R.h}@${R.dpr}`, fps: +(R.R.length / el).toFixed(1), interval: stat(R.R), over33: +(100 * R.R.filter(x => x > 34).length / Math.max(1, R.R.length)).toFixed(1), frameJs: stat(R.F), long: { n: R.LT.length, totalMs: Math.round(R.LT.reduce((a, b) => a + b, 0)), max: q(R.LT, 1) }, inputDelay: stat(R.ID),
-    daysPerSec: +((day1 - day0) / el).toFixed(1), day: stat(R.S.day), month: stat(R.S.mon), draw: stat(R.S.draw), overlay: stat(R.S.ov), rebuild: stat(R.S.own), cpuPct: cpu, privMB: bt, privTotalMB: Object.values(bt).reduce((a, b) => a + b, 0), win,
+    daysPerSec: +((day1 - day0) / el).toFixed(1), cadence: cadence(R.D, R.FT), day: stat(R.S.day), month: stat(R.S.mon), draw: stat(R.S.draw), overlay: stat(R.S.ov), rebuild: stat(R.S.own), cpuPct: cpu, privMB: bt, privTotalMB: Object.values(bt).reduce((a, b) => a + b, 0), win,
     heapMB: heap.length ? +(heap.reduce((a, b) => a + b, 0) / heap.length).toFixed(1) : null, gc: { minorPerSec: +(gc.minor / el).toFixed(1), major: gc.major, pctTime: +(gc.ms / el / 10).toFixed(1), maxMs: +gc.max.toFixed(1), allocMBps: +(gc.alloc / 1048576 / el).toFixed(1) } };
 }
-export const line = r => `${r.name.padEnd(18)} fps ${String(r.fps).padStart(5)} | interval p50 ${r.interval.p50} p95 ${r.interval.p95} p99 ${r.interval.p99} max ${r.interval.max} | js p95 ${r.frameJs.p95} max ${r.frameJs.max} | draws ${r.draw.n}x${r.draw.mean} ov ${r.overlay.n}x${r.overlay.mean} | days/s ${r.daysPerSec} day ${r.day.mean} mon ${r.month.mean}/${r.month.max} | long ${r.long.n} max ${r.long.max} | input p95 ${r.inputDelay.p95} | cpu ${JSON.stringify(r.cpuPct)} gpu3D ${r.win.gpu3dPct}% sys ${r.win.gpuSystemPct}% gmem ${r.win.gpuSharedMB} | priv ${r.privTotalMB} heap ${r.heapMB} avail ${r.win.winAvailMB} pgin ${r.win.pagesInPerSec} | gc ${r.gc.minorPerSec}/s ${r.gc.pctTime}% max ${r.gc.maxMs} alloc ${r.gc.allocMBps}MB/s`;
+// gaps between completed days; a stall is a gap of over 150 ms, attributed to the turn that ended it (month or day) and to what the frames in it spent
+function cadence(D, FT) {
+  if (!D || D.length < 2) return null; const g = []; for (let i = 1; i < D.length; i++) g.push(D[i][0] - D[i - 1][0]);
+  // gaps in which a question was on screen are the game waiting for the player, not a stall; they are counted apart
+  const st = []; let modal = 0; for (let i = 1; i < D.length; i++) { const gap = D[i][0] - D[i - 1][0]; if (gap <= 150) continue; const fs = FT.filter(f => f[0] >= D[i - 1][0] && f[0] <= D[i][0]); if (fs.some(f => f[2])) { modal++; continue } st.push({ gap: Math.round(gap), month: !!D[i][2], frames: fs.length, simFrames: fs.filter(f => f[3]).length, js: Math.round(fs.reduce((s, f) => s + f[1], 0)), maxFrame: Math.round(Math.max(0, ...fs.map(f => f[1]))), span: Math.round(fs.length ? fs[fs.length - 1][0] - fs[0][0] : 0) }) }
+  let burst = 0, run = 0; for (let i = 1; i < D.length; i++) { run = D[i][0] - D[i - 1][0] < 1 ? run + 1 : 0; burst = Math.max(burst, run + 1) }
+  const gm = []; for (let i = 1; i < D.length; i++) { const gap = D[i][0] - D[i - 1][0]; const fs = FT.filter(f => f[0] >= D[i - 1][0] && f[0] <= D[i][0]); if (!fs.some(f => f[2])) gm.push(gap) }
+  return { gap: stat(gm), modalWaits: modal, stalls: st.length, monthStalls: st.filter(x => x.month).length, maxBurst: burst, sample: st.slice(0, 8) };
+}
+export const line = r => `${r.name.padEnd(18)} fps ${String(r.fps).padStart(5)} | interval p50 ${r.interval.p50} p95 ${r.interval.p95} p99 ${r.interval.p99} max ${r.interval.max} | js p95 ${r.frameJs.p95} max ${r.frameJs.max} | draws ${r.draw.n}x${r.draw.mean} ov ${r.overlay.n}x${r.overlay.mean} | days/s ${r.daysPerSec} day ${r.day.mean} mon ${r.month.mean}/${r.month.max} | long ${r.long.n} max ${r.long.max} | input p95 ${r.inputDelay.p95} | cpu ${JSON.stringify(r.cpuPct)} gpu3D ${r.win.gpu3dPct}% sys ${r.win.gpuSystemPct}% gmem ${r.win.gpuSharedMB} | priv ${r.privTotalMB} heap ${r.heapMB} avail ${r.win.winAvailMB} pgin ${r.win.pagesInPerSec} | gc ${r.gc.minorPerSec}/s ${r.gc.pctTime}% max ${r.gc.maxMs} alloc ${r.gc.allocMBps}MB/s${r.cadence?` | date gap p50 ${r.cadence.gap.p50} p95 ${r.cadence.gap.p95} max ${r.cadence.gap.max} stalls ${r.cadence.stalls} (month ${r.cadence.monthStalls}) burst ${r.cadence.maxBurst}`:''}`;
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const o = args(process.argv), { srv, port } = await serve(o.builds), out = [], probe = winProbe();

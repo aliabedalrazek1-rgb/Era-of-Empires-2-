@@ -451,7 +451,7 @@ function setSubject(sub,ov,type,peace=false){if(sub===ov)return 'A nation cannot
   }
   if(G&&type!=='tributary'){
     if(n.allies?.has(ov)){n.allies.delete(ov);nations[ov].allies.delete(sub)}
-    n.guar?.clear();nations[ov].guar?.delete(sub);
+    n.guar?.clear();nations[ov].guar?.delete(sub);guarV++;
     if(n.plan?.stage==='prepare')n.plan=null
   }
   n.overlord=ov;n.subType=type;natV++;dirtyOwn=true;politicalChange();return null}
@@ -567,10 +567,15 @@ function frame(){
   if(turn&&(turn.g!==G||turn.n!==nations))turn=parked=null;
   const live=()=>G&&screen==='game'&&running&&!G.over&&$('modal').hidden;
   if(live()||turn){
-    if(live())acc=Math.min(8,acc+dt*SPEEDS[speedI]);
-    // a few milliseconds per frame are enough, fewer while the picture itself takes long; when days pile up (slow device, top speed) the simulation gets more of each frame
-    let k=0;const end=now+(acc>3?12:clamp(14-drawMs,4,7));
-    while(turn||acc>=1&&live()){if(!stepTurn(end))break;acc=Math.max(0,acc-1);k++;if(k>=8||dirtyOwn||performance.now()>=end)break}
+    const rate=live()?SPEEDS[speedI]:0;if(rate)acc=Math.min(8,acc+dt*rate);
+    // a few milliseconds per frame are enough, fewer while the picture itself takes long. When days pile up (slow device, top speed,
+    // a month's turn) the simulation gets what the frame has to spare after drawing, so it does not push the frame past the display's
+    // refresh and lose a whole frame. Days owed after a long turn are caught up at up to 2.5 times the speed, spread over the next frames,
+    // instead of arriving all at once: the days are simulated as before, only not several in one frame.
+    frameMs+=(clamp(now-(frameT||now),5,50)-frameMs)*.1;frameT=now;
+    const spare=clamp(frameMs-drawMs-2.5,4,12),catchUp=Math.max(1,Math.ceil(rate*frameMs/1000*2.5));
+    let k=0;const end=now+(acc>3||turn?spare:clamp(14-drawMs,4,7));
+    while(turn||acc>=1&&live()){if(!stepTurn(end))break;acc=Math.max(0,acc-1);k++;if(k>=Math.min(8,catchUp)||dirtyOwn||performance.now()>=end)break}
     if(k){uiTick();udirty=true}else if(!udirty&&moveSig()!==ovSig)udirty=true}
   if(dirtyOwn&&!turn){rebuildOwnership();dirty=true}
   else if(occupationDirty){occupationDirty=false;if(mode==='political'||mode==='subjects'||mode==='sphere')dirty=true}
@@ -588,7 +593,7 @@ function frame(){
   pumpTiles();
   if(G&&screen==='game'&&now-topT>150){topT=now;updateTop();if(cardId>=0)renderCard();if(mode==='sphere'){const k=sphereSig();if(k!==sphereKey){sphereKey=k;dirty=miniDirty=true;sphereLegend()}}} // keeps gold and other figures current, even while paused
 }
-let topT=0,drawMs=0;
+let topT=0,drawMs=0,frameMs=16.7,frameT=0;
 /* ---- map tiles ----
    mapraster.js paints the map in square tiles, normally in a background worker. A tile stays valid until something inside it
    changes, so panning only paints what comes into view and a captured province only repaints the tiles around it.
@@ -1510,6 +1515,7 @@ function markCtrl(){ctrlDirty=true;if(G)G.ctrlV=(G.ctrlV||0)+1}
 function indexDivs(force){G.at=new Map();for(const d of G.divs){if(d.dead||d.sea)continue;const a=G.at.get(d.prov);if(a)a.push(d);else G.at.set(d.prov,[d])}
   if(force||provsG!==G||provsV!==(G.ctrlV||0)||provsN!==nations.length||!G.provsOf){G.provsOf=nations.map(()=>[]);for(let p=0;p<M.P;p++){const c=G.ctrl[p];if(c>=0&&landP(p))G.provsOf[c].push(p)}provsV=G.ctrlV||0;provsN=nations.length;provsG=G}}
 const divsAt=p=>(G.at.get(p)||[]).filter(d=>!d.dead);
+function garrisoned(p,o){const a=G.at.get(p);if(a)for(const d of a)if(!d.dead&&d.nat===o)return true;return false}
 const edgeKm=(a,b)=>Math.max(15,Math.hypot(M.prov.lx[a]-M.prov.lx[b],M.prov.ly[a]-M.prov.ly[b])*G.kmpx);
 const riverBetween=(a,b)=>M.rivPairs.has(a<b?a*65536+b:b*65536+a);
 function weather(p){const m=monthNow(),lat=Math.abs(M.lat[p]||0);if(lat>40&&(m===11||m<=1))return 'winter';if(lat>35&&(m===2||m===3||m===9||m===10)&&M.terr[p]!==5)return 'mud';return 'clear'}
@@ -1697,7 +1703,7 @@ function* monthSteps(){
   // province morale & output
   const dist=capDist();yield;
   for(let p=0;p<P;p++){const o=owner[p];if(o<0||!landP(p))continue;const n=nations[o];const core=G.coreOf[p]===o;const occ=G.ctrl[p]!==o;
-    const R=RULES;let tg=R.morBase+(core?R.morCore:R.morNonCore)-Math.min(R.morDistMax,(dist[p]||0)*R.morDist)-Math.min(R.morOEMax,n.oe*R.morOE)-n.exh*R.morExh-(n.food<=0&&n.fbal<0?R.morStarve:0)-(n.gold<-Math.max(30,n.inc*4)?R.morDebt:0)+R.taxMor[n.tax]+(n.golden>0?R.morGolden:0)-(n.vac>0?R.morVac:0)+(divsAt(p).some(d=>d.nat===o)?R.morGarrison:0);
+    const R=RULES;let tg=R.morBase+(core?R.morCore:R.morNonCore)-Math.min(R.morDistMax,(dist[p]||0)*R.morDist)-Math.min(R.morOEMax,n.oe*R.morOE)-n.exh*R.morExh-(n.food<=0&&n.fbal<0?R.morStarve:0)-(n.gold<-Math.max(30,n.inc*4)?R.morDebt:0)+R.taxMor[n.tax]+(n.golden>0?R.morGolden:0)-(n.vac>0?R.morVac:0)+(garrisoned(p,o)?R.morGarrison:0);
     if(occ)tg-=R.morOcc;G.mor[p]+=(clamp(tg,.03,1)-G.mor[p])*R.morRate;if(!occ){if(G.mor[p]<.2)G.low[p]=Math.min(250,G.low[p]+1);else G.low[p]=0}
     const m=G.mor[p],pop=G.pop[p];popS[o]+=pop;morS[o]+=m*pop;
     if(!occ){inc[o]+=pop*R.incPop*(G.auto&&G.auto[p]?SEP.autoInc:1)*R.taxInc[n.tax]*(.35+.65*m)*(core?1:R.nonCoreInc)*R.typeInc[G.type[p]];food[o]+=pop*R.foodPop*TERR[M.terr[p]].food*R.typeFood[G.type[p]]*(.55+m*.45);mpg[o]+=pop*1000*R.mpPop*m*(1+(n.mods?n.mods.mpRec:0))}
@@ -2941,9 +2947,11 @@ function aiAllyCheck(n){const id=n.id;n.aS=n.aS||{};
     const iq=aiIQ(id),v=allyValue(id,y);
     if(rel(id,y)<-25||(v<0&&rnd()<.15+.04*iq)){cutAlliance(id,y,true);if(y===player)addLog(`${cref(n)} ends its alliance with you. It no longer sees a benefit.`,'bad');return}}}
 /* ================= DIPLOMACY+: guarantees, ultimatums, peace conference ================= */
-const guarOf=t=>nations.filter(n=>n.alive&&n.guar&&n.guar.has(t)).map(n=>n.id);
-function giveGuarantee(g,t){const n=nations[g];n.guar=n.guar||new Set();if(n.guar.has(t))return;n.guar.add(t);addRel(g,t,10);addLog(`${cref(n)} guarantees the independence of ${cref(nations[t])}.`,(t===player)?'good':'info',t===player||g===player)}
-function dropGuarantee(g,t,why){const n=nations[g];if(!n.guar||!n.guar.has(t))return;n.guar.delete(t);if(why&&(g===player||t===player))addLog(why,'bad')}
+// who guarantees t, in nation order. Built once for all nations and rebuilt when a guarantee, a nation's life or the game changes (guarV, natV)
+let guarV=0,guC=null;
+function guarOf(t){if(!guC||guC.v!==guarV||guC.nv!==natV||guC.g!==G||guC.n!==nations||guC.len!==nations.length){const m=new Map();for(const n of nations)if(n.alive&&n.guar)for(const x of n.guar){const a=m.get(x);if(a)a.push(n.id);else m.set(x,[n.id])}guC={v:guarV,nv:natV,g:G,n:nations,len:nations.length,m}}const a=guC.m.get(t);return a?a.slice():[]}
+function giveGuarantee(g,t){const n=nations[g];n.guar=n.guar||new Set();if(n.guar.has(t))return;n.guar.add(t);guarV++;addRel(g,t,10);addLog(`${cref(n)} guarantees the independence of ${cref(nations[t])}.`,(t===player)?'good':'info',t===player||g===player)}
+function dropGuarantee(g,t,why){const n=nations[g];if(!n.guar||!n.guar.has(t))return;n.guar.delete(t);guarV++;if(why&&(g===player||t===player))addLog(why,'bad')}
 /* ---- ultimatums: one judgement for every nation ----
    The target compares the threat it believes it faces (the demander's strength as it sees it, scaled by how well the
    demander can actually reach it, and less if the demander is busy in another war) with its own defence (its side,
@@ -3343,13 +3351,16 @@ function sightOf(p0,kind){
   return L[p0]={inn:Int32Array.from(inn),out:Int32Array.from(best.keys())}}
 // sea zones within one (kind 0) or two (kind 1) crossings of z
 function zonesNear(z,kind){supNb();if(sightC?.nb!==supNbC)sightOf(0,0);const L=sightC.zone[kind];if(L[z])return L[z];const seen=new Set([z]);let fr0=[z];for(let h=0;h<=kind;h++){const nx=[];for(const u of fr0)for(const v of M.sea.nb[u])if(!seen.has(v)){seen.add(v);nx.push(v)}fr0=nx}return L[z]=Int32Array.from(seen)}
+// every nation's bloc (itself, or its overlord), rebuilt only when an overlord changes or nations appear or die (natV)
+let blocA=null;function blocArr(){const N=nations.length;if(!blocA||blocA.v!==natV||blocA.n!==nations||blocA.a.length!==N){const a=new Int32Array(N);for(let c=0;c<N;c++)a[c]=blocOf(c);blocA={v:natV,n:nations,a}}return blocA.a}
 function computeVision(nat,missions){const P=M.P,Z=M.Z||0,inner=new Uint8Array(P),outer=new Uint8Array(P),zin=new Uint8Array(Z),zout=new Uint8Array(Z),zasw=new Uint8Array(Z),NB=supNb().nb,{ctrl,port,cbat,fort,abase}=G;
-  const N=nations.length,FR=new Uint8Array(N),bl=blocOf(nat),al=nations[nat].allies;for(let c=0;c<N;c++)if(c===nat||blocOf(c)===bl||al&&al.has(c))FR[c]=1;
+  const N=nations.length,FR=new Uint8Array(N),BL=blocArr(),bl=BL[nat],al=nations[nat].allies,fr=[];for(let c=0;c<N;c++)if(c===nat||BL[c]===bl||al&&al.has(c)){FR[c]=1;fr.push(c)}
   const mark=(a,l)=>{for(let i=0;i<l.length;i++)a[l[i]]=1},ring=(p,k)=>{const r=sightOf(p,k);mark(inner,r.inn);mark(outer,r.out)};
   for(let p=0;p<P;p++){const c=ctrl[p];if(c<0||!FR[c])continue;inner[p]=1;outer[p]=1;mark(outer,NB[p]);
     if(Z){const pz=M.pz[p];if(pz.length){mark(zout,pz);if(port[p]||(cbat&&cbat[p])){mark(zin,pz);if(cbat&&cbat[p])for(const z of pz)mark(zout,zonesNear(z,0))}}}
     if(fort[p])mark(inner,NB[p]);if(abase&&abase[p])ring(p,2)}
-  for(const d of G.divs){if(d.dead||!FR[d.nat])continue;if(d.sea){const z=d.sea.zone;zin[z]=1;mark(zout,zonesNear(z,0));const co=M.sea.coast[z];if(co)for(const p of co)outer[p]=1;continue}
+  // only friendly armies give sight; marking is order-free, so they are visited nation by nation
+  for(const c of fr)for(const d of divsOfNat(c)){if(d.dead||!FR[d.nat])continue;if(d.sea){const z=d.sea.zone;zin[z]=1;mark(zout,zonesNear(z,0));const co=M.sea.coast[z];if(co)for(const p of co)outer[p]=1;continue}
     const c=d.comp;ring(d.prov,c.cav>0||c.mot>0||c.car>0?1:0)}
   if(Z)for(const f of G.fleets){if(f.dead||!FR[f.nat])continue;const scout=(f.ships.dd||0)+(f.ships.cr||0)+(f.ships.cv||0)>0;
     if(scout){mark(zin,zonesNear(f.zone,0));mark(zout,zonesNear(f.zone,1))}else{zin[f.zone]=1;mark(zout,zonesNear(f.zone,0))}
