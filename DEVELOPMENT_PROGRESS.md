@@ -394,3 +394,25 @@ Same seeds; 40 years on Europe and Africa (the most fragmented large map), 20 on
 - Province revolts rose on World (7 → 27, 17 → 25) and on Africa 2. Not investigated.
 - Membership is still short on average. Many leagues are pairs that form against a danger and part when it passes.
 - Browser performance, memory over years in Chrome, and a physical phone were not measured in this round.
+
+## Protectorate stripes, one Political map, war-ending audit
+
+### Map (`mapraster.js`, `index.html`, `manual.js`)
+- **Protectorates** keep their own colour under thick diagonal stripes in the protector's colour: 6.6 px wide, 30 px apart, against 2.2 px and 10 px for a tributary, so three times as thick with the same share of land covered. The shield marker stays. A protectorate's fill is no longer a blend, so the four kinds read apart: independent (plain), vassal (lighter tint of the overlord's colour), tributary (thin stripes), protectorate (thick stripes). Tributary stripes are unchanged.
+- The scene carries `prot` beside `trib` (`S.prot[nation]` is the protector's colour, drawn in every mode whose base is the national fill, My Sphere included, where the stripes sit on the muted tone and use the player's or the overlord's colour). Both sit in the per-nation signature, so a change repaints only that nation's provinces.
+- **Political and Organisations are one mode.** Political now draws national colours, subjects, occupation, leader-coloured bands, federation dots, the leader ring and the organisation name together. The Organisations button and mode are gone. My Sphere, Subjects and the other modes are separate and unchanged. The Political legend lists the markings; the encyclopedia (map modes, symbols, organisations) matches.
+- The band painter sorts provinces and arcs by organisation in one pass, so its cost does not grow with the number of organisations. On World with 53 organisations a full repaint took 1.2 s with the new painter and 0.7–1.4 s with the old one (noisy; the laptop's load varied). Tiles are painted in the worker as before.
+
+### War-ending audit
+- **What ends a war.** Only `pruneWar`, reached from `endHostilities` (a peace) and from a nation's destruction. Peace comes from `makePeace`: the AI's `aiPeaceTalks`, capitulation, or the player. There is no timer, and nothing else removes a war, a participant or an occupation.
+- **Instrumented campaigns** (every `pruneWar` end recorded with its call stack, every occupation that vanished while the war went on checked): Europe 15 years seeds 1–3, Africa 10–12 years seeds 1–3, World 4 years. Every war ended by peace through the AI's talks, by capitulation, or by destruction. Durations ran from the day of declaration to 3,715 days. Each occupation that changed hands during a war was an army's capture (traced on two cases).
+- **Two defects found and fixed.**
+  - A revolt or civil war could carry off land an enemy held in a war, ending that occupation without a settlement (Africa seed 3: 6 of 13 provinces). A revolt now leaves enemy-held land with its legal owner, and a civil war's region is grown only over land its country controls.
+  - Annexing a vassal reset control of its land to the overlord even where an enemy held it. It now stays with the enemy while the war lasts, and returns by the peace as before.
+- **Reasons are now stated.** A peace logs how long the war lasted and why the side that gave in did (capital lost, share of people occupied, army worn down, exhaustion, empty treasury, too few men, collapse, or that neither side expected to gain). The player is told when a war they were fighting is over, and a destroyed enemy's log line says the war against it is over.
+- **Left unchanged on purpose.** About 9% of AI peaces (23–28 per 15 years on Europe) come on the day the war is declared: a much stronger side settles for gold before any fighting, because the weaker side's judgement counts paper strength at least 30% on day one. They are agreements the weaker side's own judgement accepts, not a timer or a state fault. No minimum length was added, because the brief forbids prolonging wars arbitrarily.
+- Campaign results with the same seeds were identical before and after the log and annexation changes (Europe seed 1: 74 wars, same causes and lengths).
+
+### Checks
+- `node tools/verify.mjs`: 77 pass (72 earlier, one merged-Political check, one check for a war surviving subject, organisation and leadership changes and a save/load, one for annexation and one for revolts, one for the peace log and the war-over notice).
+- Chrome (in-app browser, Europe and World): Political showed protectorates, tributaries, vassals, a federation and a confederation together with their legend; My Sphere showed the player's protectorate with thick stripes and its legend; fog on; no console errors.

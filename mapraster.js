@@ -75,6 +75,13 @@
       if (!t) { t = newCanvas(10, 10); const x = t.getContext('2d', { willReadFrequently: true }); x.strokeStyle = col; x.globalAlpha = col.startsWith('#') ? .7 : 1; x.lineWidth = dense ? 1.2 : 2.2; for (const o of [-10, 0, 10]) { x.beginPath(); x.moveTo(o, 10); x.lineTo(o + 10, 0); x.stroke() } images.set(key, t) }
       const pat = c.createPattern(t, 'repeat'); pat.setTransform(new DOMMatrix([1 / s, 0, 0, 1 / s, 0, 0])); return pat;
     }
+    // Protectorate: stripes three times as thick as a tributary's (6.6 against 2.2 pixels) and as far apart (30 against 10),
+    // so the share of the land they cover is the same but the pattern reads as a different one at any zoom.
+    function bold(c, col, s) {
+      const key = 'bold' + col; let t = images.get(key);
+      if (!t) { t = newCanvas(30, 30); const x = t.getContext('2d', { willReadFrequently: true }); x.strokeStyle = col; x.globalAlpha = col.startsWith('#') ? .8 : 1; x.lineWidth = 6.6; for (const o of [-30, 0, 30]) { x.beginPath(); x.moveTo(o, 30); x.lineTo(o + 30, 0); x.stroke() } images.set(key, t) }
+      const pat = c.createPattern(t, 'repeat'); pat.setTransform(new DOMMatrix([1 / s, 0, 0, 1 / s, 0, 0])); return pat;
+    }
     function dots(c, col, s, z) {
       const key = 'dots' + col; let t = images.get(key);
       if (!t) { t = newCanvas(12, 24); const x = t.getContext('2d', { willReadFrequently: true }); x.fillStyle = col; for (const [a, b] of [[3, 6], [9, 18]]) { x.beginPath(); x.arc(a, b, 2, 0, Math.PI * 2); x.fill() } images.set(key, t) }
@@ -123,7 +130,7 @@
       else {
         const by = new Map(); for (const p of dry) { const o = S.own[p]; by.has(o) ? by.get(o).push(p) : by.set(o, [p]) }
         for (const [o, l] of by) fill(c, l, o < 0 ? '#cec4a8' : S.fill[o]);
-        if (!r.mini) for (const [o, l] of by) if (o >= 0 && S.trib[o]) fill(c, l, stripes(c, S.trib[o], s, false));
+        if (!r.mini) for (const [o, l] of by) if (o >= 0) { if (S.trib[o]) fill(c, l, stripes(c, S.trib[o], s, false)); else if (S.prot && S.prot[o]) fill(c, l, bold(c, S.prot[o], s)) }
       }
       if (r.mini) {
         fill(c, waste, '#a29d91'); fill(c, flood, '#2a5a70');
@@ -160,14 +167,19 @@
       return cv;
     }
     // Organisations: a solid inner band in the leader's colour, and dots over the federal members the leader does not own.
+    // One pass sorts the provinces and the arcs by organisation, so the cost does not grow with the number of organisations.
     function bands(c, provs, arcs, s, z) {
+      const mask = new Map(), edge = new Map(), add = (m, k, v) => { const l = m.get(k); l ? l.push(v) : m.set(k, [v]) };
+      for (const p of provs) if (S.waste[p] === 0) { const n = orgAt(S, p); if (n >= 0) add(mask, n, p) }
+      if (!mask.size) return;
+      for (const i of arcs) { const a = orgAt(S, M.A[i]), b = orgAt(S, M.B[i]); if (a === b) continue; if (a >= 0) add(edge, a, i); if (b >= 0) add(edge, b, i) }
       const width = Math.min(10, Math.max(3.6, 4.5 * Math.sqrt(z)));
-      S.orgs.forEach((o, n) => {
-        const mask = provs.filter(p => S.waste[p] === 0 && orgAt(S, p) === n); if (!mask.length) return;
-        if (o.fed) fill(c, mask.filter(p => S.own[p] !== o.lead), dots(c, o.col, s, z));
-        const edge = arcs.filter(i => (orgAt(S, M.A[i]) === n) !== (orgAt(S, M.B[i]) === n)); if (!edge.length) return;
-        c.save(); c.beginPath(); for (const p of mask) province(c, p); c.clip('evenodd'); strokes(c, edge, o.col, 2 * width / s); c.restore();
-      });
+      for (const n of [...mask.keys()].sort((x, y) => x - y)) {
+        const o = S.orgs[n], list = mask.get(n);
+        if (o.fed) fill(c, list.filter(p => S.own[p] !== o.lead), dots(c, o.col, s, z));
+        const e = edge.get(n); if (!e) continue;
+        c.save(); c.beginPath(); for (const p of list) province(c, p); c.clip('evenodd'); strokes(c, e, o.col, 2 * width / s); c.restore();
+      }
     }
 
     // The fog over the whole map, small, kept between calls: after the first time only the patches around provinces whose

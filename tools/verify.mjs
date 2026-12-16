@@ -276,7 +276,7 @@ scenario('cession of all land cannot also create a subject',`
 scenario('organisation bands exclude shared edges and update after annexation or withdrawal',`
   const id=name=>nations.find(n=>n.name===name).id;
   const fr=id('France'),es=id('Spain'),se=id('Sweden'),de=id('Germany');
-  const o=makeOrg('conf',fr,[es,se]),old=mode;mode='orgs';rebuildOwnership();
+  const o=makeOrg('conf',fr,[es,se]),old=mode;mode='political';rebuildOwnership();
   try{
     const edge=(S,i)=>{const n=G.orgs.indexOf(o);return (MapRaster.orgAt(S,M.A[i])===n)!==(MapRaster.orgAt(S,M.B[i])===n)};
     const first=buildScene();if(sceneDiff(first,buildScene()).length)return false;
@@ -288,7 +288,7 @@ scenario('organisation bands exclude shared edges and update after annexation or
       if(edge(first,i)&&(left===se||right===se))coast++
     }
     const p=nations[es].cap;G.ctrl[p]=de;
-    if(!shared||!coast||sceneDiff(first,buildScene()).length)return false;
+    if(!shared||!coast||sceneDiff(first,buildScene()).join()!==String(p))return false; // occupation is drawn in this mode, and only in that province
     owner[p]=de;rebuildOwnership();const second=buildScene();
     if(sceneDiff(first,second).join()!==String(p)||MapRaster.orgAt(second,p)>=0)return false;
     leaveOrg(se,o);const third=buildScene(),left=sceneDiff(second,third);
@@ -296,7 +296,7 @@ scenario('organisation bands exclude shared edges and update after annexation or
     dissolveOrg(o);return buildScene().org.every(k=>k<0)
   }finally{mode=old}`);
 scenario('leader colours and federal stippling follow leadership and repaint only that organisation',`
-  const fed=makeOrg('fed',a,[b,c]),league=makeOrg('conf',d,[f]),old=mode;mode='orgs';rebuildOwnership();
+  const fed=makeOrg('fed',a,[b,c]),league=makeOrg('conf',d,[f]),old=mode;mode='political';rebuildOwnership();
   try{
     const dotted=S=>{const n=G.orgs.indexOf(fed),o=S.orgs[n],set=new Set();for(let p=0;p<M.P;p++)if(o.fed&&MapRaster.orgAt(S,p)===n&&S.own[p]!==o.lead)set.add(S.own[p]);return [...set].sort((x,y)=>x-y).join()};
     const sorted=(...l)=>l.sort((x,y)=>x-y).join(),S1=buildScene();
@@ -388,22 +388,78 @@ scenario('the unit layer is redrawn when a visible unit moves a pixel, and only 
     u.prog=edgeKm(p,q)*.5;return moveSig()!==start
   }finally{screen=old;cam.s=os;tgt.s=ot;acc=0}`);
 scenario('separate organisation and subject data survive graph serialisation',`
-  setSubject(b,a,'protectorate');makeOrg('fed',a,[c,d]);mode='orgs';buildScene();mode='political';
+  setSubject(b,a,'protectorate');makeOrg('fed',a,[c,d]);buildScene();
   const restored=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G}))));
   return restored.nations[b].subType==='protectorate'&&restored.nations[b].overlord===a&&
     restored.G.orgs[0].members.has(c)&&restored.G.orgs[0].lead===a&&!restored.G.orgs[0].paths`);
+// War resolution: only a settlement, a collapse or the destruction of a nation ends a war, whatever else changes around it.
+scenario('a war and its occupations survive subject, organisation and leadership changes and a save/load',`
+  const w=declareWar(a,b,true,true);w.att.add(c);recomputeEnemies();
+  const pv=G.provsOf[b].filter(p=>landP(p)&&p!==B.cap).slice(0,3);for(const p of pv)G.ctrl[p]=a;markCtrl();indexDivs(true);
+  const snap=()=>{const x=G.wars[0];return [G.wars.length,atWar(a,b),atWar(c,b),pv.every(p=>G.ctrl[p]===a&&owner[p]===b),x.lead.join(),x.att.size,x.def.size,x.sep?x.sep.size:0].join()};
+  const s0=snap();
+  setSubject(f,d,'tributary');freeSubject(f);setSubject(f,d,'protectorate');freeSubject(f);
+  const o=makeOrg('conf',d,[f]);if(o){o.lead=f;leaveOrg(d,o);dissolveOrg(o)}
+  const o2=makeOrg('conf',c,[d]);if(o2){o2.lead=d;leaveOrg(c,o2,'test');if(G.orgs.includes(o2))dissolveOrg(o2)}
+  setSubject(d,c,'vassal');freeSubject(d);
+  checkCapitulation();recomputeEnemies();pruneWar(G.wars[0],'check');
+  if(snap()!==s0)return false;
+  // a separate peace leaves the rest of the war running, and so does saving and loading
+  const w0=G.wars[0];const r0=makePeace(c,b,{});if(!r0||atWar(c,b)||!atWar(a,b)||G.wars[0]!==w0)return false;
+  const s1=snap(),tr=truceOn(c,b),lead=w0.lead.join();
+  const r=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G,owner,waste}))));nations=r.nations;G=r.G;owner=r.owner;waste=r.waste;migrateSave();indexDivs();
+  recomputeEnemies();checkCapitulation();
+  const w1=G.wars[0];return G.wars.length===1&&snap()===s1&&truceOn(c,b)===tr&&w1.lead.join()===lead&&w1.sep.has(rk(c,b))&&w1.att instanceof Set&&!atWar(c,b)&&atWar(a,b)&&G.enemies[a].has(b)`);
+scenario('annexing a vassal does not reverse an enemy occupation of its land',`
+  setSubject(c,a,'vassal');const w=declareWar(a,b,true,true);if(!w.att.has(c)||!atWar(c,b))return false;
+  const q=G.provsOf[c].find(p=>p!==C.cap&&landP(p)),q2=G.provsOf[c].find(p=>p!==C.cap&&p!==q&&landP(p));G.ctrl[q]=b;markCtrl();indexDivs(true);
+  annex(a,c);
+  if(owner[q]!==a||G.ctrl[q]!==b||owner[q2]!==a||G.ctrl[q2]!==a||!atWar(a,b))return false;
+  makePeace(a,b,{});return G.ctrl[q]===a`);
+scenario('a revolt cannot break away land that an enemy holds in a war',`
+  const w=declareWar(b,a,true,true);const ps=G.provsOf[a].filter(p=>landP(p)&&p!==A.cap).slice(0,6);if(ps.length<5)return false;
+  const held=ps.slice(0,2),free=ps.slice(2);for(const p of held)G.ctrl[p]=b;markCtrl();indexDivs(true);
+  G.sep=G.sep||new Float32Array(M.P);G.auto=G.auto||new Uint8Array(M.P);G.sepCool=G.sepCool||new Int32Array(M.P);const mv={id:900,nat:a,ident:-1,provs:[...ps],stage:'revolt',t:G.day,name:'Test'};G.moves=G.moves||[];G.moves.push(mv);
+  revolt(mv);
+  return held.every(p=>owner[p]===a&&G.ctrl[p]===b)&&free.every(p=>owner[p]!==a)&&atWar(b,a)&&G.wars.includes(w)`);
+scenario('a peace says how long the war lasted and why, and the player is told the war is over',`
+  const old=player;player=a;try{
+    const w=declareWar(a,b,true,true);G.day+=40;for(const p of G.provsOf[b].slice(0,6))G.ctrl[p]=a;B.exh=.8;markCtrl();indexDivs(true);
+    makePeace(a,b,{gold:20});const t=G.log.slice(0,3).map(x=>x.text).join(' | ');
+    return !G.wars.includes(w)&&/Peace between/.test(t)&&/The war lasted 40 days/.test(t)&&/gave in because/.test(t)&&/war exhaustion/.test(t)&&/The war you were fighting since/.test(t)&&/after 40 days/.test(t)
+  }finally{player=old}`);
+scenario('political map: ownership, every subject kind and both organisation kinds are drawn together',`
+  const old=mode;mode='political';
+  try{const big=nations.filter(n=>n.alive&&n.overlord<0&&G.provsOf[n.id].length>5),e=big[5],g=big[6].id,h=big[7].id;
+    setSubject(b,a,'vassal');setSubject(c,a,'protectorate');setSubject(d,a,'tributary');makeOrg('fed',e.id,[f]);makeOrg('conf',g,[h]);rebuildOwnership();
+    const S=buildScene(),look=i=>[S.fill[i],S.trib[i],S.prot[i]].join('/');
+    // vassal tinted, protectorate: own colour + protector stripes, tributary: own colour + overlord stripes, independent: plain
+    if(S.fill[c]!==C.hex||S.prot[c]!==A.hex||S.trib[c]!==null||S.fill[d]!==D.hex||S.trib[d]!==A.hex||S.prot[d]!==null)return false;
+    if(S.prot[a]!==null||S.trib[a]!==null||S.prot[b]!==null||S.fill[b]===B.hex||S.fill[b]!==nations[b].fill)return false;
+    if(new Set([b,c,d,f].map(look)).size!==4)return false;
+    // both organisation kinds present in the same scene as the subjects
+    if(S.orgs.length!==2||!S.orgs.some(o=>o.fed&&o.lead===e.id)||!S.orgs.some(o=>!o.fed&&o.lead===g)||S.org[f]<0||S.org[e.id]<0||S.org[g]<0||S.org[h]<0)return false;
+    // leaders carry their ring and the legend names every marking
+    if(!orgIndex().get(g)||orgIndex().get(g).lead!==g)return false;
+    const html=politicalLegend();if(!/Vassal/.test(html)||!/tributary/.test(html)||!/protectorate/.test(html)||!/Confederation/.test(html)||!/Federation/.test(html)||!/leader/.test(html))return false;
+    // other modes keep their own look: no organisation bands, but protectorate and tributary markings stay
+    mode='subjects';const T=buildScene();if(T.orgs!==null||T.prot[c]!==A.hex||T.trib[d]!==A.hex)return false;
+    mode='physical';const Y=buildScene();if(Y.orgs!==null||Y.prot[c]!==null)return false;
+    return !MODES.some(m=>m[0]==='orgs')
+  }finally{mode=old;G.orgs=[]}`);
 // My Sphere: what each relationship looks like from the player's side.
 const SPHERE=`
   const old=mode;mode='sphere';player=a;for(const n of nations)n.allies.clear();rebuildOwnership();
-  const neu=SPH.neutral,others=(S,keep)=>nations.every(n=>!n.alive||keep.includes(n.id)||S.fill[n.id]===neu&&S.trib[n.id]===null);
-  const vas=n=>toHex(mix(n.rgb,SPH.cream,.42)),pro=n=>toHex(mix(fromHex(SPH.neutral),n.rgb,.34));
+  const neu=SPH.neutral,others=(S,keep)=>nations.every(n=>!n.alive||keep.includes(n.id)||S.fill[n.id]===neu&&S.trib[n.id]===null&&S.prot[n.id]===null);
+  const vas=n=>toHex(mix(n.rgb,SPH.cream,.42));
   const scene=()=>{rebuildOwnership();return buildScene()};`;
 scenario('my sphere: an independent player is the only country in colour',SPHERE+`
   try{const S=scene();return S.fill[a]===A.hex&&S.me===a&&S.orgs.length===0&&others(S,[a])}finally{mode=old}`);
 scenario('my sphere: vassal, protectorate and tributary of the player',SPHERE+`
   try{setSubject(b,a,'vassal');setSubject(c,a,'protectorate');setSubject(d,a,'tributary');const S=scene();
-    return S.fill[a]===A.hex&&S.fill[b]===vas(A)&&S.fill[c]===pro(A)&&S.fill[d]===neu&&S.trib[d]===A.hex&&S.trib[b]===null&&
-      new Set([S.fill[a],S.fill[b],S.fill[c],S.fill[d]]).size===4&&others(S,[a,b,c,d])}finally{mode=old}`);
+    const look=i=>[S.fill[i],S.trib[i],S.prot[i]].join('/');
+    return S.fill[a]===A.hex&&S.fill[b]===vas(A)&&S.fill[c]===neu&&S.prot[c]===A.hex&&S.trib[c]===null&&S.fill[d]===neu&&S.trib[d]===A.hex&&S.prot[d]===null&&S.trib[b]===null&&S.prot[b]===null&&
+      new Set([a,b,c,d].map(look)).size===4&&others(S,[a,b,c,d])}finally{mode=old}`);
 scenario('my sphere: confederation and federation, as leader and as member, show only the player organisation',SPHERE+`
   try{for(const [kind,lead,rest] of [['conf',a,[b,c]],['conf',b,[a,c]],['fed',a,[b,c]],['fed',b,[a,c]]]){
       G.orgs=[];makeOrg(kind,lead,rest);makeOrg('conf',d,[f]);const S=scene(),L=nations[lead];
@@ -415,7 +471,7 @@ scenario('my sphere: confederation and federation, as leader and as member, show
 scenario('my sphere: a vassal, protectorate or tributary player sees its overlord without owning it',SPHERE+`
   try{for(const kind of ['vassal','protectorate','tributary']){freeSubject(a);freeSubject(c);
       setSubject(a,b,kind);setSubject(c,b,'protectorate');const S=scene();
-      if(S.fill[a]!==A.hex||S.trib[a]!==null||S.fill[b]!==B.hex||S.fill[c]!==pro(B)||S.fill[d]!==neu||S.me!==a||!others(S,[a,b,c]))return false}
+      if(S.fill[a]!==A.hex||S.trib[a]!==null||S.prot[a]!==null||S.fill[b]!==B.hex||S.fill[c]!==neu||S.prot[c]!==B.hex||S.trib[c]!==null||S.fill[d]!==neu||S.me!==a||!others(S,[a,b,c]))return false}
     return true}finally{mode=old}`);
 scenario('my sphere: overlapping ties and changes are picked up',SPHERE+`
   try{setSubject(d,a,'tributary');makeOrg('conf',a,[d,b]);formAlliance(a,b);let S=scene();
@@ -433,7 +489,7 @@ scenario('my sphere: overlapping ties and changes are picked up',SPHERE+`
 scenario('my sphere: the same picture after saving and loading',SPHERE+`
   try{setSubject(b,a,'protectorate');makeOrg('fed',c,[a,d]);const S0=scene(),k0=sphereSig();
     const r=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G,owner,waste}))));nations=r.nations;G=r.G;owner=r.owner;waste=r.waste;migrateSave();indexDivs();
-    const S1=scene();return sphereSig()===k0&&S1.fill.join()===S0.fill.join()&&S1.trib.join()===S0.trib.join()&&S1.org.join()===S0.org.join()&&S1.orgs[0].lead===c}finally{mode=old}`);
+    const S1=scene();return sphereSig()===k0&&S1.fill.join()===S0.fill.join()&&S1.trib.join()===S0.trib.join()&&S1.prot.join()===S0.prot.join()&&S1.org.join()===S0.org.join()&&S1.orgs[0].lead===c}finally{mode=old}`);
 // Organisations and subjects: decisions weigh need, cost and character; the player meets the same judgements.
 const DIPLO=`
   G.divs=[];G.fleets=[];indexDivs(true);for(const n of nations){n.allies.clear();n.mem={};n.ae=0;n.coerce=0}G.orgs=[];
