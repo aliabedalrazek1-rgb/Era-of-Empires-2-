@@ -5095,7 +5095,7 @@ function peaceModal(e,opt){const P=player;opt=opt||{};
     if(!give)acts.append(btn('Suggest settlement',()=>{load(normTerms(g,l,openingTerms(P,e,true)));render()},'',false,'A starting point from your own reading of the war. They may see it differently.'));
     if(!give){const cd=peaceWait(e);acts.append(btn('Formal proposal'+(cd>0?` (wait ${cd}d)`:''),()=>{if(!validGold())return toast('Use a whole amount of gold, zero or more.','bad');const t=cur();
       if(peaceAccepts(P,e,t)){closeModal();makePeace(P,e,t)}else{G.peaceNo=G.peaceNo||{};G.peaceNo[e]=G.day;addRel(P,e,-5);closeModal();toast(`${cref(E)} rejects your formal proposal. Try again in 30 days.`,'bad')}renderInfo()},'danger',cd>0||!!bad,'Skip the talks and put the terms to them for a final answer. A refusal costs 5 relations and 30 days.'))}
-    acts.append(btn('Surrender…',()=>modal('Surrender?',`<p>${esc(cref(E))} would take all the land it holds of yours.</p>`,[['Cancel',null],['Surrender',()=>{makePeace(e,P,{prov:true});renderInfo()}]]),'danger'));
+    acts.append(btn('Surrender…',()=>modal('Offer to surrender?',`<p>You tell ${esc(cref(E))} you will yield what it holds of yours. That is only an offer: it decides whether to accept it, name harder terms, or fight on.</p>`,[['Cancel',null],['Offer surrender',()=>surrenderTo(e)]]),'danger',false,'Offer to end the war on their terms. They may accept, demand more or refuse.'));
     actBox.append(acts)}
   setUI();render()}
 function conferenceModal(){const P=player;const en=[...G.enemies[P]].filter(e=>nations[e].alive&&e!==P&&!followerIn(P,e)&&!followerIn(e,P));if(en.length<2)return toast('You need two independent negotiating partners.','bad');
@@ -5106,6 +5106,15 @@ function conferenceModal(){const P=player;const en=[...G.enemies[P]].filter(e=>n
     toast(`Peace conference: ${ok} made peace, ${no} refused.`,ok?'good':'bad');renderInfo()};
   modal('Peace conference',`<p>Offer a formal peace to every enemy at once. Each decides for itself, and a refusal costs relations and 30 days. For bargaining, open talks with one enemy.</p><ul class="muted small">${rows}</ul>`,
     [['Cancel',null],['White peace with all',()=>run(false)],['Keep what I hold',()=>run(true)]])}
+// A surrender is an offer of the occupied land put through the ordinary talks: the winner's own reading of the war decides to accept, to name its own terms (more land, gold, a subject tie) or to fight on.
+function surrenderTo(e){const P=player;if(!atWar(P,e))return;
+  const done=r=>{if(r.k!=='accept')return false;const c=concludeAgreement(r.T);if(!c.ok){toast(c.why,'bad');return false}renderInfo();return true};
+  const r=talkAsk(e,P,{prov:true},P);
+  if(done(r)){toast(`${nations[e].name} accepts your surrender.`,'info');return}
+  if(r.k==='counter'&&r.counter){const t=r.counter;
+    modal('Their terms for peace',`<p>${esc(cref(e))} will not take that alone. It would end the war on these terms:</p><p><b>${esc(describeTerms(e,P,t))}</b></p><p class="small muted">${esc(r.why.join('; '))}.</p>`,
+      [['Fight on',null],['Accept their terms',()=>{const q=talkAsk(e,P,t,P);if(!done(q))toast('They no longer agree to those terms.','bad')}]]);return}
+  toast(`${nations[e].name} refuses to end the war${r.why&&r.why.length?': '+r.why.join('; '):''}.`,'bad')}
 function peaceWait(e){G.peaceNo=G.peaceNo||{};const d=G.peaceNo[e];return d==null?0:Math.max(0,Math.ceil(d+30-G.day))}
 // The top bar is cheap to refresh: per-day figures (units, provinces) are cached, and the DOM is only rewritten when a value changes.
 let topCache={day:-1,units:0,prov:0},topSig='';

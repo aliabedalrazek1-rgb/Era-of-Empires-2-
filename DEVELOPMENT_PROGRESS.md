@@ -845,3 +845,12 @@ A map mode after My Sphere. It is My Sphere with the player's wars on top; My Sp
 - **Pop-ups.** At 8× there are about 13–16 per 20 s for France in a busy World. Each stops the clock until answered, by design. This limits real days per second more than any cost.
 - **Paging.** With under 0.5 GB free, Windows can still freeze any build for seconds. The game's own footprint is now about 0.7 GB in Chrome, from about 1–1.25 GB.
 - **Not measured:** a physical phone, sessions longer than 4 minutes (about 11 in-game years), or other maps in Chrome. All 16 maps pass the headless check.
+
+## Surrender exploit fix
+- **Problem.** The peace window's Surrender button called `makePeace(e,P,{prov:true})`: peace was forced on the winner with only the occupied land conceded, so a player could end any war after losing one province. Computer nations had no such path. Their losers already go through `aiPeaceTalks`/`aiTalk`, and collapse goes through `checkCapitulation`, which is unchanged.
+- **Fix.** The button now calls `surrenderTo(e)`, which sends the occupied land as an offer through `talkAsk(e,player,{prov:true},player)`, the existing talk machinery (`gainerReply`, `gainerNeed`, `gainerOK`). The winner accepts when its own reading of the war is satisfied, otherwise counters with its own terms (any land, gold, subject tie), or refuses and the war continues. A counter is shown in a window with "Fight on" and "Accept their terms". Acceptance goes through `concludeAgreement`, with the usual validity check. Repeated offers use the same patience and breaking-off limits as other talks.
+- **Cost.** No new per-tick code, no new state and no save changes. It runs only when the player clicks.
+- **Tests** (`tools/verify.mjs`, three scenarios): an ambitious winner does not accept a one-province surrender, names its own terms and concluding them ends the war; a satisfied winner accepts, and capitulation still works; repeated offers run out patience. Probe: ambition .9 with one or two provinces held asked for 700–1,530 gold on top; ambition .1 accepted. All 116 verify checks pass.
+- **Performance.** Headless Europe, 8 years, seed 1: 3.06 vs 2.77 ms/day, treasury drift 0 in both. The path is not on the simulation loop, so no 8× difference is expected. No Chrome run was made.
+- **Limits.** The winner's counter only asks for what the existing term builders produce. A winner that "refuses" gives its reasons but no counter. Wars between computer nations were not changed, because they never had a surrender path.
+

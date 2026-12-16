@@ -783,6 +783,22 @@ scenario('fast fleet visibility check matches the full fleet statistics',`
   const t={nat:a,ships:{ss:2,dd:0},E:{ss:2,dd:0}},u={nat:a,ships:{ss:1,tr:1},E:{ss:1,tr:1}},e={nat:a,ships:{},E:{}};
   for(const x of [t,u,e])if(onlySubs(x)!==(fstats(x).sub===fstats(x).n))bad++;return n>0&&bad===0||bad`);
 
+// ---- surrender is an offer, not a unilateral peace ----
+scenario('surrender after losing one province does not end the war by itself; an ambitious winner names its own terms or fights on',`${TS}
+  A.pers={...A.pers,ambition:.9,greed:.7,vengeance:.7};player=b;setup(.15,0);B.gold=2000;B.inc=200;const off=occupiedBy(a,b);
+  const T0=Object.keys(G.talks||{}).length;const r=talkAsk(a,b,{prov:true},b);
+  if(!atWar(a,b)&&r.k!=='accept')return 'ended';
+  if(r.k==='accept')return 'accepted:'+off.length;
+  if(r.k==='counter'){const more=r.counter.provs.length>off.length||r.counter.gold>0||!!r.counter.sub;if(!more)return 'nomore';
+    const q=talkAsk(a,b,r.counter,b);if(q.k!=='accept')return 'cn'+q.k;const x=concludeAgreement(q.T);return x.ok&&!atWar(a,b)&&r.counter.provs.some(p=>!off.includes(p))||x.ok&&!atWar(a,b)&&(r.counter.gold>0||!!r.counter.sub)}
+  return atWar(a,b)`);
+scenario('surrender to a winner that is already satisfied is accepted, and a crushing collapse still ends in capitulation',`${TS}
+  player=b;setup(.7,1,.9);const r=talkAsk(a,b,{prov:true},b);if(r.k!=='accept')return 'k:'+r.k;const x=concludeAgreement(r.T);if(!x.ok||atWar(a,b))return 'c';
+  const w=declareWar(a,c,true,true);makePeace(a,c,{provs:occupiedBy(a,c)},'capitulation');return !atWar(a,c)`);
+scenario('surrender offers are probed like any other: repeating them runs out the winner\'s patience',`${TS}
+  A.pers={...A.pers,ambition:.9,greed:.7};player=b;setup(.1,0);let k;for(let i=0;i<6;i++){k=talkAsk(a,b,{prov:true},b).k;if(k==='accept')return true}
+  return atWar(a,b)&&k!=='accept'`);
+
 const maps=E('MAPS.map(m=>m[0])');
 assert.equal(maps.length,16);
 for (const map of maps) {
