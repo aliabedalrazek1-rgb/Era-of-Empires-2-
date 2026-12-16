@@ -727,3 +727,27 @@ The machine has 7.9 GB, with about 0.45–0.5 GB free, and other programs open. 
 - **RAM** (sum of the browser's own processes, sampled every 2.5 s): reference peak working set 669 MB and private 421 MB, late 516 MB and 320 MB; new peak 691 MB and 444 MB, late 523 MB and 336 MB. That is about 3% more working set and 5% (16–23 MB) more private memory. The builds' campaigns diverge in a year (240 against 238 nations, a different number of wars), so this cannot be attributed to talks. JS heap was 19–51 MB (reference) and 25–33 MB (new), mostly noise. A repeat pair was lost to memory pressure.
 - **Conclusion.** No sign of a slower date, longer month freezes or worse responsiveness. A small memory increase is possible but is within the run-to-run spread on this machine and is not separable from the divergent campaign.
 - **Limits.** The sample is small (3–4 clean runs per build, one map, one nation); the machine's free memory was low, so paired runs were taken one browser at a time and the paged ones dropped; "priv" in the tool's own line read 0 in most runs (the process query failed), so total RAM comes from the separate sampler above.
+
+
+## Two-sided peace treaties
+
+### Why
+When the player opened peace talks they could only demand; offering something (land, gold, submission) was possible only when answering an AI demand.
+
+### Mechanics (`index.html`)
+- **Terms.** `{provs,sub,gold}` is what the giver `b` gives the gainer `a`; new `{rprovs,rsub,rgold}` is what `a` gives `b`. `normTerms` always fills both; old saved terms and talk history without them read as empty (`hasRev`, `sameLand`).
+- **Valuation, not a new model.** `peaceCost` is now the cost to `b` net of `recvValue` (land weighted by its own `provValue`, claims and ports; gold by its income and `goldUtil`; a subject tie by its ambition). `gainOf` is the gainer's gain net of `lossCost` (its loss, with a sovereignty premium). `peaceVerdict`, `peaceReply`, `gainerOK`, `gainerReply`, `talkAsk`, `agreementCheck` use them, so the military, strategic, geographic and personality assessments are unchanged.
+- **Validity (`validTerms`).** Both sides subjects of each other, an overlord already present, offered land not held by the other side or all of the offerer's land, gold above the payer's means, or subject ties the map does not allow: refused, with a reason. `makePeace` validates before changing anything and returns null otherwise.
+- **Execution (`makePeace`).** Land both ways, subject tie, and one net gold payment (shortfall becomes reparations from the actual payer). Log and memories cover both sides.
+- **AI.** A giver short of room may ask for compensation (`compTerms`: keep the land if the player makes up the difference in gold) or keep a held province for conceding more (`composeTerms` swap). Land it would not simply give can be bought for a premium (`stanceOf.cross`). A computer gainer trims what it is asked to give (`gainerReply`) and may offer gold for refused land (`aiBuy`). Capital and subject red lines cannot be bought. Mixed deals are conditional on character and means (about 1% of computer peaces); one-sided and white peace are unchanged.
+- **Interface (`peaceModal`).** Two sections, *You offer* and *You demand*, each with provinces, subject tie and gold (presets and custom). Subject choices are exclusive across sections. Invalid combinations are explained and the send buttons are disabled. All earlier buttons and history are kept.
+
+### Checks
+- `node tools/verify.mjs`: all 100 earlier scenarios pass, plus 9 new (treasuries, net payment and reparations, invalid combinations changing nothing, valuation, buying land, compensation counters, trimming, save/load with an old structure, one-sided still works).
+- Campaigns (Europe, 15 y, seeds 1–3): no errors; 2, 3 and 4 mixed peaces among about 280–380 computer peaces.
+- Browser (throwaway game, France–Germany): *You offer* Lille and 100 gold, *You demand* Munich → agreed in principle → concluded: provinces swapped, gold 900→800, no console errors.
+- 8× (`tools/perf.mjs`, World, fog, 20 s, one browser at a time): reference 40.7 fps, 11.1 days/s, one 2.8 s gap (paging); new 57.5 fps, 14.0 days/s, max gap 0.2 s. Heap 31 vs 47 MB, a single sample, not separable from noise. Nothing on the frame path changed.
+
+### Limits
+- Mixed deals between computer nations are rare by design. The AI does not yet open a war ask with an offer of its own. It offers only in answer to a refusal.
+- Provinces offered must be land the other side already holds, as for demands.

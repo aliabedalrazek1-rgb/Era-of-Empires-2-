@@ -708,6 +708,52 @@ scenario('capitulation and white peace still end wars, and clear their talks',`$
   const w2=declareWar(a,c,true,true);talkAsk(a,c,{},a);makePeace(a,c,{});
   return !atWar(a,b)&&!atWar(a,c)&&Object.keys(G.talks||{}).length===0&&pv.every(p=>owner[p]===a)`);
 
+// ---- two-sided treaties ----
+const TS2=`${TS}
+  const back=(n)=>{const ap=G.provsOf[a].filter(p=>landP(p)&&owner[p]===a&&p!==A.cap).slice(0,n);for(const p of ap)G.ctrl[p]=b;markCtrl();indexDivs(true);return ap};`;
+scenario('two-sided treaty: land both ways and gold settled as one payment, with exact treasuries',`${TS2}
+  setup(.6,1);const ap=back(2),pv=occupiedBy(a,b).slice(0,2);A.gold=1000;B.gold=1000;const g0=A.gold,b0=B.gold;
+  const r=makePeace(a,b,{provs:pv,gold:300,rprovs:ap.slice(0,1),rgold:120});
+  return r&&r.taken===pv.length&&r.takenR===1&&pv.every(p=>owner[p]===a)&&owner[ap[0]]===b&&Math.abs(A.gold-g0-180)<1e-6&&Math.abs(b0-B.gold-180)<1e-6&&!atWar(a,b)&&!(G.debts||[]).length`);
+scenario('two-sided treaty: a payer short of gold owes only the net amount as reparations, and a net payment can run to the gainer',`${TS2}
+  setup(.6,1);A.gold=50;A.inc=100;B.gold=1000;makePeace(a,b,{rgold:400,gold:100});const db=(G.debts||[]).find(x=>x.from===a&&x.to===b);
+  return Math.abs(A.gold)<1e-6&&Math.abs(B.gold-1050)<1e-6&&db&&Math.abs(db.left-250)<1e-6&&G.debts.length===1`);
+scenario('two-sided treaty: contradictory, impossible or unaffordable terms are refused whole and change nothing',`${TS2}
+  setup(.6,1);const ap=back(1),pv=occupiedBy(a,b);const snap=()=>JSON.stringify([owner.slice(0,M.P),A.gold,B.gold,nations[a].overlord,nations[b].overlord,G.wars.length]);const s0=snap();
+  const bad=[{provs:pv,sub:'vassal',rsub:'vassal'},{rprovs:[pv[0]]},{rgold:goldCap(a)+500},{rprovs:G.provsOf[a].filter(p=>owner[p]===a)}];
+  for(const t of bad){const n=normTerms(a,b,t);if(!t.rprovs||t.rprovs[0]!==pv[0]){if(!validTerms(a,b,n))return 'valid '+JSON.stringify(t).slice(0,60);if(peaceReply(a,b,t).k==='accept')return 'accepted'}if(makePeace(a,b,t)!==null)return 'made'}
+  return snap()===s0&&atWar(a,b)&&!validTerms(a,b,normTerms(a,b,{rprovs:ap,rgold:10}))`);
+scenario('two-sided treaty: what the giver receives lowers its cost and what the gainer gives lowers its gain; land it holds is valued above gold',`${TS2}
+  setup(.6,1);const ap=back(2),pv=occupiedBy(a,b);A.gold=3000;A.inc=300;const base=normTerms(a,b,{provs:pv});
+  const c0=peaceCost(a,b,base),cG=peaceCost(a,b,normTerms(a,b,{provs:pv,rgold:300})),cL=peaceCost(a,b,normTerms(a,b,{provs:pv,rprovs:ap}));
+  const g0=gainOf(a,b,base),g1=gainOf(a,b,normTerms(a,b,{provs:pv,rgold:300}));
+  return cG<c0&&cL<c0&&g1<g0&&peaceVerdict(a,b,normTerms(a,b,{provs:pv,rgold:300})).margin>peaceVerdict(a,b,base).margin`);
+scenario('two-sided treaty: gold can buy land the giver would not simply give, and a refused demand is not forced',`${TS2}
+  setup(.6,1);A.gold=4000;A.inc=400;B.exh=.3;const pv=occupiedBy(a,b);const S=stanceOf(a,b);const red=pv.filter(p=>S.red.has(p)&&p!==B.cap);
+  if(!red.length)return true;const r0=peaceReply(a,b,{provs:red}),big=Math.min(goldCap(a),4000),r1=peaceReply(a,b,{provs:red,rgold:big});
+  return r0.k!=='accept'&&(r1.k!=='accept'||r1.why.length===0)&&(r1.k==='accept'?peaceVerdict(a,b,normTerms(a,b,{provs:red,rgold:big})).ok:true)`);
+scenario('two-sided treaty: a giver short of room sometimes asks for compensation or keeps held land, never forces it, and its counter is acceptable to it',`${TS2}
+  A.gold=3000;A.inc=300;B.gold=300;let mixed=0,plain=0,bad=0;
+  setup(.6,1);back(2);const all=occupiedBy(a,b);for(const [gr,am,ex] of [[.9,.9,.3],[.5,.5,.3],[.1,.9,.6]]){B.pers={...B.pers,greed:gr,ambition:am};B.exh=ex;
+  for(let k=1;k<=all.length;k++)for(let dd=300;dd<1000;dd+=32){G.day=dd;const r=peaceReply(a,b,{provs:all.slice(0,k)});if(r.k!=='counter')continue;
+    if(hasRev(r.counter)){mixed++;if(!peaceVerdict(a,b,r.counter).ok||validTerms(a,b,r.counter))bad++}else plain++}}
+  return bad===0&&mixed>0&&plain>mixed||JSON.stringify({mixed,plain,bad})`);
+scenario('two-sided treaty: a computer gainer trims what the player asks it to give, and never gives more than it accepts',`${TS2}
+  player=b;setup(.6,1);B.gold=2000;B.inc=200;back(1);A.gold=800;A.inc=100;const pv=occupiedBy(a,b);
+  const t={provs:pv.slice(0,1),rgold:400,rprovs:occupiedBy(b,a)};const r=gainerReply(a,b,t);
+  if(r.k==='accept')return gainerOK(a,b,normTerms(a,b,t));if(r.k==='refuse')return true;
+  return gainOf(a,b,r.counter)>gainOf(a,b,normTerms(a,b,t))&&gainerOK(a,b,r.counter)&&(r.counter.rgold||0)<=400&&r.counter.rprovs.length<=1`);
+scenario('two-sided treaty: it concludes through talks, survives save and load, and old structures still read',`${TS2}
+  setup(.6,1);A.gold=2000;B.gold=2000;const ap=back(1),pv=occupiedBy(a,b).slice(0,1);
+  const t0=normTerms(a,b,{provs:pv,rgold:60,rprovs:ap});const T=talkGet(a,b,true);T.agr={g:a,l:b,t:t0,by:a,d:G.day,u:G.day+90,s:{ca:capCtl(a),cb:capCtl(b)}};
+  const r=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G,owner,waste}))));nations=r.nations;G=r.G;owner=r.owner;waste=r.waste;migrateSave();indexDivs();
+  const T2=talkGet(a,b);if(!T2||!T2.agr||!agreementCheck(T2).ok)return 'load';
+  T2.agr.t={provs:pv,sub:null,gold:0};T2.hist=[{by:a,k:'p',t:{provs:pv,sub:null,gold:0},c:3,why:[],d:G.day}]; // the structure from before two-sided treaties
+  if(!agreementCheck(T2).ok||!describeTerms(a,b,T2.agr.t)||!sameTerms(normTerms(a,b,T2.agr.t),normTerms(a,b,{provs:pv})))return 'old';
+  const x=talkAsk(a,b,{provs:pv},a);return x.k!=='none'&&concludeAgreement(T2).ok&&owner[pv[0]]===a`);
+scenario('two-sided treaty: capitulation and a one-sided settlement still work with the new terms',`${TS2}
+  setup(.6,1);const pv=occupiedBy(a,b);const r=makePeace(a,b,{provs:pv,gold:50});return r&&r.takenR===0&&pv.every(p=>owner[p]===a)&&!atWar(a,b)`);
+
 const maps=E('MAPS.map(m=>m[0])');
 assert.equal(maps.length,16);
 for (const map of maps) {
