@@ -550,6 +550,74 @@ scenario('diplomacy: a protectorate leaves once its danger has passed and stays 
   army(e,220);G.rel.set(rk(t,e),-60);fresh();turn();const stayed=T.overlord===p;
   G.divs=G.divs.filter(d=>d.nat!==e);fresh();let k=0;while(T.overlord===p&&k++<12){G.day+=30;turn()}
   return stayed&&T.overlord<0`);
+// politics inside federations and negotiated independence
+const POL=`
+  G.divs=[];G.fleets=[];indexDivs(true);for(const n of nations){n.allies.clear();n.mem={};n.ae=0;n.coerce=0;n.polQ=null;n.fedNo=null}G.orgs=[];G.wars=[];G.vreq=[];recomputeEnemies();player=-1;
+  const pers=(n,o)=>{n.pers={ambition:.5,caution:.5,honour:.5,greed:.5,navalism:.5,vengeance:.5,...o}};
+  const army=(id,k)=>mkArmy(id,nations[id].cap,{inf:k});const fresh=()=>{indexDivs(true);G.day+=1};
+  const e=nations.find(n=>n.alive&&n.overlord<0&&![a,b,c,d,f].includes(n.id)&&G.provsOf[n.id].length>3).id;
+  for(const x of [a,b,c,d,e,f])pers(nations[x],{});
+  const o=makeOrg('fed',a,[b,c,d]);if(!o||o.members.size!==4)return 'org';`;
+scenario('federation permission: a computer leader allows or refuses a member’s own war; the leader stays out, outsiders still face the federation; reconsideration only after a change',POL+`
+  pers(A,{ambition:.6,caution:.3,honour:.3});army(a,60);army(b,120);army(f,4);fresh();memo(a,f,'x',-80);G.rel.set(rk(a,f),-40);
+  if(!vGate(b,'war',f))return 'permit';const w=declareWar(b,f);if(!w||w.att.has(a)||w.att.has(c)||!w.att.has(b))return 'limited';
+  const w2=declareWar(e,b);if(!w2||!w2.def.has(a)||!w2.def.has(b)||!w2.def.has(c))return 'collective';if(warInvariants().length)return 'inv';
+  G.wars=[];recomputeEnemies();G.rel.set(rk(a,e),60);if(vGate(c,'war',e))return 'friend';G.rel.set(rk(a,e),-60);memo(a,e,'x',-80);
+  if(vGate(c,'war',e))return 'spam';G.day+=200;if(vGate(c,'war',e))return 'nochange';army(c,300);fresh();
+  return vGate(c,'war',e)===true||'changed'`);
+scenario('federation permission: the player as leader answers in the Diplomacy tab; refusals are remembered; alliances need leave',POL+`
+  player=a;army(b,80);army(f,4);fresh();if(vGate(b,'war',f)!==false||G.vreq.length!==1||!G.vreq[0].fed)return 'ask';
+  vResolve(G.vreq[0],true);if(!atWar(b,f)||atWar(a,f))return 'approve';G.wars=[];recomputeEnemies();
+  G.day+=400;army(b,200);fresh();vGate(b,'war',e);vResolve(G.vreq[0],false);if(!(B.fedNo[e]>G.day)||vGateCheck(b,'war',e))return 'deny';
+  G.rel.set(rk(b,f),80);if(allyAccepts(b,f))return 'ally without leave';player=-1;return true`);
+scenario('federal wars bind members; autonomy excuses one; defiance has consequences and no one fights on both sides',POL+`
+  for(const x of [b,c,d])pers(nations[x],{honour:.6});army(a,100);army(b,30);army(c,30);army(d,30);fresh();
+  let w=declareWar(a,f);if(!w||!w.att.has(b)||!w.att.has(c)||!w.att.has(d))return 'binding';G.wars=[];recomputeEnemies();
+  o.excuse={[b]:G.day+365};w=declareWar(a,f);if(!w||w.att.has(b)||!w.att.has(c))return 'excuse';G.wars=[];recomputeEnemies();delete o.excuse[b];
+  pers(D,{honour:0});formAlliance(d,e);D.exh=.9;const coh=o.coh;w=declareWar(a,e);
+  if(!w||w.att.has(d)||o.coh>=coh||grievance(a,d)<=0)return 'defy';if(!w.att.has(b)||nations[b].allies.has(e))return 'stay';
+  return warInvariants().length===0||'inv'`);
+scenario('leadership: a rich, trusted smaller member can win; a weak bid lapses unseen; autonomy and succession by standing',POL+`
+  army(a,200);army(b,60);army(c,40);army(d,40);fresh();B.inc=A.inc*4;A.ae=14;o.rec={[a]:-4,[b]:3};
+  for(const x of [c,d]){memo(x,b,'x',60);G.rel.set(rk(x,b),70);G.rel.set(rk(x,a),-30)}pers(A,{ambition:.1,caution:.9,honour:.5});
+  const cb=leadCred(o,b,fedTotals(o)).v,ca=leadCred(o,a,fedTotals(o)).v;if(!(cb>ca))return 'cred';
+  startBid(o,b,'lead');if(o.lead!==b)return 'won';
+  for(const x of [c,d])G.rel.set(rk(x,b),70);G.rel.set(rk(c,b),0);G.rel.set(rk(a,b),0);G.rel.set(rk(c,d),-50);memo(c,d,'x',-80);memo(b,d,'x',-80);
+  const g0=grievance(b,d);startBid(o,d,'lead');if(o.lead!==b||o.bid)return 'lapse';if(grievance(b,d)!==g0)return 'leak';
+  bidOutcome(o,{by:c,kind:'free'},[c],'compromise');if(!fedExcused(o,c))return 'autonomy';
+  leaveOrg(b,o,null,false);return o.lead===pickFedLeader(o)&&o.members.size===3||'succession'`);
+scenario('departures: the player and a computer member get the same answer; in a reunification war each member chooses; leavers defend each other',POL+`
+  army(a,300);army(b,20);army(c,20);army(d,20);fresh();pers(A,{ambition:.9,vengeance:.9,honour:0,caution:0});
+  const j1=secessionJudge(o,a,[b],'withdrawal');player=b;const j2=secessionJudge(o,a,[b],'withdrawal');player=-1;if(JSON.stringify(j1)!==JSON.stringify(j2))return 'same';
+  o.ev={[c]:-2,[d]:.5};const r=fedDeparture(o,b,{});if(r!=='left'&&r!=='negotiated')return 'left '+r;if(o.members.has(b)||o.members.has(c))return 'together';
+  if(!o.members.has(d))return 'd stays';
+  o.members.add(b);o.members.add(c);for(const x of [b,c])for(const w of G.wars.slice())if(w.att.has(a)&&w.def.has(x))G.wars.splice(G.wars.indexOf(w),1);recomputeEnemies();
+  o.members.delete(b);o.members.delete(c);reunifyWar(o,a,[b,c]);const w=G.wars.find(w=>w.goal?.type==='reunify');
+  if(!w||!w.goal.internal||!w.def.has(b)||!w.def.has(c))return 'reunify';if(w.att.has(d)&&w.def.has(d))return 'both';
+  return warInvariants().length===0||'inv'`);
+scenario('independence by agreement: paid and free release, counters, refusals, invalid amounts, re-checks and an exact treasury',POL+`
+  G.orgs=[];setSubject(b,a,'vassal');army(a,80);army(b,10);fresh();const tot=()=>nations.reduce((s,n)=>s+n.gold,0),t0=tot();
+  B.gold=5000;A.gold=100;for(const g of [-5,NaN,1.5,6000,Infinity])if(executeRelease(a,b,'vassal',g))return 'invalid '+g;if(B.overlord!==a)return 'kept';
+  const k=keepValue(a,b,'vassal');if(k.hard)return 'hard';const need=Math.ceil(Math.max(0,k.v/goldUtil(a)));
+  const lo=releaseReply(a,b,'vassal',Math.max(0,need-500),'request');if(lo.ok||need>500&&lo.counter==null&&!lo.why)return 'counter';
+  const pay=Math.min(4990,Math.ceil(need/10)*10+10),hi=releaseReply(a,b,'vassal',pay,'request');if(!hi.ok)return 'accept '+need;
+  const g=A.gold,t1=tot();if(!executeRelease(a,b,'vassal',pay)||B.overlord>=0||Math.abs(A.gold-g-pay)>1e-9||B.gold!==5000-pay||A.led.release!==pay)return 'paid';
+  if(Math.abs(tot()-t1)>1e-6)return 'treasury';if(executeRelease(a,b,'vassal',0))return 'recheck';
+  setSubject(c,a,'tributary');formAlliance(c,e);declareWar(a,e,true,true);if(!keepValue(a,c,'tributary').hard)return 'enemy';G.wars=[];recomputeEnemies();cutAlliance(c,e,true);
+  const L2=makeOrg('conf',d,[f]);if(relKind(d,f))return 'conf fee';const gf=nations[f].gold;player=f;playerLeaveOrg(L2);player=-1;return nations[f].gold===gf||'conf'`);
+scenario('independence by agreement: a computer leader offers a paid release even when keeping the member is worth something',POL+`
+  army(a,150);army(b,20);fresh();B.gold=20000;B.inc=Math.max(B.inc,60);o.ev={[b]:-1.5};pers(B,{ambition:.9});pers(A,{greed:1,ambition:0});
+  const k=keepValue(a,b,'fed');if(!(k.v>0)||k.hard)return 'keep '+k.v;const g=A.gold;aiReleaseOffers(A);
+  return !o.members.has(b)&&A.gold>g||'offer'`);
+scenario('a federation of sixty members: leadership, defiance, challenges and departures stay linear and fast; saved mid-initiative',`
+  G.divs=[];indexDivs(true);for(const n of nations){n.allies.clear();n.mem={}}G.orgs=[];player=-1;
+  const ms=nations.filter(n=>n.alive&&n.overlord<0&&n.id!==a).map(n=>n.id).slice(0,59);for(const m of ms)mkArmy(m,nations[m].cap,{inf:3});mkArmy(a,A.cap,{inf:40});indexDivs(true);G.day+=1;
+  const o=makeOrg('fed',a,ms);if(!o||o.members.size<40)return 'size '+o?.members.size;const t0=performance.now();
+  for(let i=0;i<5;i++){pickFedLeader(o);fedRecord(o);fedAllianceCheck(o)}const x=ms[3];startBid(o,x,'free');
+  const t1=performance.now();if(t1-t0>250)return 'slow '+(t1-t0);
+  o.bid={by:ms[5],kind:'lead',sup:[ms[5]],opp:[],neu:[],day:G.day,due:G.day+30,pub:false,ask:true};
+  const r=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G,owner,waste}))));nations=r.nations;G=r.G;owner=r.owner;waste=r.waste;migrateSave();indexDivs();
+  const o2=G.orgs[0];if(!o2.bid||o2.bid.by!==ms[5])return 'save';G.day+=31;fedPolitics(o2,[...o2.members],new Map());return !o2.bid&&warInvariants().length===0||'resolve'`);
 scenario('manual links and generated values',`
   manual();const ids=new Set(MSEC.map(s=>s.id));
   return ids.size===MSEC.length&&ids.size>=45&&MSEC.every(s=>

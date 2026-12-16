@@ -416,3 +416,205 @@ Same seeds; 40 years on Europe and Africa (the most fragmented large map), 20 on
 ### Checks
 - `node tools/verify.mjs`: 77 pass (72 earlier, one merged-Political check, one check for a war surviving subject, organisation and leadership changes and a save/load, one for annexation and one for revolts, one for the peace log and the war-over notice).
 - Chrome (in-app browser, Europe and World): Political showed protectorates, tributaries, vassals, a federation and a confederation together with their legend; My Sphere showed the player's protectorate with thick stripes and its legend; fog on; no console errors.
+
+## Federation politics, negotiated independence and an even 8× date
+
+Two commits on `overhaul/13-pitches`:
+- **A, performance only.** It is identical to `c00a36f` in a seeded replay.
+- **B, the political mechanics.**
+
+### Why the date moved unevenly at 8× (measured, `c00a36f`)
+- **Real Chrome** (World, fog, France, 8×, 20 s, `tools/perf.mjs` cadence report):
+  - 15.3 days/s instead of 25;
+  - 14 pauses waiting on pop-ups;
+  - three month-turn stalls of 318–469 ms, with 237–391 ms of script inside each.
+- **What happens in a month turn.** It is a resumable job that the frame loop spreads over 12–18 frames. The date cannot advance until it ends, so the days owed pile up. At most 8 of them were then released in a single frame. The result is several days, a pause, then a burst.
+- **Profile of the month under fog.** Most of the time is AI vision: `computeVision` calls `blocOf` for every nation pair, and scans every division of every friendly nation. `seenArmyPower`/`perceivedSide` come next. Without fog the month is spread over many functions (`aiSteps` ≈ 73 ms).
+
+### Commit A (no change in outcome)
+- `frame()` scheduler:
+  - while a turn is pending, the simulation gets the frame's spare time (the measured frame period, minus drawing, minus 2.5 ms; 4–12 ms) instead of a flat 12 ms;
+  - days owed after a turn are released at up to 2.5× the speed over the following frames, not 8 at once.
+
+  No day is skipped and the speed is not lowered.
+- `computeVision`:
+  - the bloc of every nation is built once per change in nations (`blocArr`);
+  - the friendly set is a byte array;
+  - only friendly nations' divisions are visited.
+- `guarOf`: one guarantor map, rebuilt when a guarantee or a nation changes (`guarV`, `natV`).
+- Monthly morale: the garrison test reads the province's division list directly.
+- **Proof.** `tools/trace.mjs` was run against `c00a36f` on Europe and World, 3 years each, seeds 1–2, fog on and off. All 8 campaigns are identical: 8,768 days, 539,448 logged decisions, the full state and random-number count.
+
+### Commit B: politics inside federations (`index.html`, `manual.js`, `tools/EQUALITY.md`)
+These mechanics apply only to federations. Confederation code paths are unchanged, apart from the shared war-entry guard below.
+
+Every decision goes through the same functions for the player and for computer nations. It is taken on the nation's own diplomatic turn, or when something happens.
+
+**Permission (`fedPermit`, `fedGate`, `vGate`).**
+- A member may ask its leader for leave for:
+  - a war of its own;
+  - an alliance with an outsider;
+  - a federal campaign (`joint`).
+- A computer leader weighs:
+  - its grievance and plans against the target;
+  - its own security need;
+  - the odds of both sides, counting the target's likely helpers (`ultDefenders`, `aiOutlook`);
+  - its own wars and commitments;
+  - trust in the member;
+  - its character.
+- It never allows a war on its ally or friend, nor an alliance with a nation hostile to it.
+- A player leader answers in the Diplomacy tab within 60 days; silence means no. A refusal is remembered by the member (`fedNo`) and counts against the leader's record.
+- **Obligations in a permitted war.** The member fights it alone: the leader and the other members are not added. Anyone else who attacks the member still faces the whole federation, because `declareWar` redirects the attack to the leader.
+- Computer members now plan their own wars and seek allies through the existing planners. They ask first; the player is asked as leader, and the plan waits for the answer.
+
+**Federal wars stay binding.**
+- Followers are added to the leader's wars as before.
+- A member may defy only for grave reasons (`defyValue`):
+  - the war is against its ally or kin;
+  - its homeland is in danger elsewhere;
+  - it is exhausted;
+  - it has long been dissatisfied.
+
+  These must outweigh an honour-, trust- and fear-scaled bar of about 1. A second pass lets several members refuse together at a slightly lower cost each.
+- Defiance costs up to 12 cohesion, a grievance and a mark in the record. The leader then answers through `secessionResponse(…,'defiance')`: let it pass, denounce, or expel. Members that stay lose their alliance with the target.
+- Autonomy won in a compromise (`o.excuse`, 10 years) exempts a member from wars the leader starts. Collective defence still holds.
+
+**Leadership (`leadCred`, `startBid`, `resolveBid`).**
+- Standing is built from:
+  - army share and readiness;
+  - income share;
+  - navy;
+  - the core members' trust;
+  - reputation (infamy, coercion);
+  - the record `o.rec`: help when members were attacked, members left alone, wars that wore them out, refused requests.
+- A member starts a challenge or an autonomy bid when ambition, its standing against the leader, and the federation's discontent make it worthwhile. The other members answer in confidence by their own interests.
+- The leader learns of it only when it is declared, or when a loyal member warns it.
+- With enough support (more than the opposition and at least 40% of the weighted federation) the leader concedes, compromises (autonomy) or resists. Resisting worsens the supporters' view of the federation. A challenge never starts a war.
+- Succession, when a leader leaves or dies, goes to the member with the most standing among the three strongest.
+
+**Leaving (`fedDeparture`, `secessionResponse`, `reunifyWar`).**
+- The old rule let only a computer member's departure trigger a war, on a 40% roll. It is replaced by one judgement for every leaver, the player included. It weighs:
+  - the power and income lost;
+  - whether the leaver borders the leader;
+  - a departure during the federation's war;
+  - the leaver's justified grievances;
+  - the odds and the leader's other commitments;
+  - character.
+- Outcomes: peace, hostility, compensation demanded by ultimatum, or a war to restore the union.
+- In that war (`internal`) no member is added automatically. Each decides for itself whether to join, stay out, or leave and defend the leavers. Leavers defend each other.
+- A member that fears war first tries to negotiate its release.
+- Members already at their own point of leaving go together.
+- No war is ever declared between members of one federation, except that internal war against those who have left. The reference allowed this through ordinary conquest plans (Saudi Arabia/Marbraia, Tanzania/Malawi, Mexico in the seeded runs).
+
+**Independence by agreement (`keepValue`, `freeValue`, `releaseReply`, `executeRelease`).**
+- Federation members, vassals, protectorates and tributaries can negotiate the end of the tie, from either side, for nothing or for a whole amount of gold that the player names.
+- **The leader or overlord** weighs:
+  - dues;
+  - the member's army against its own danger;
+  - land;
+  - for a federation, the member's share of what the union is worth to the leader (all of it for the last partner);
+  - less the cost of defending the member and the risk that it turns away anyway;
+  - how badly it needs gold (`goldUtil`).
+
+  It refuses at any price if the member would side with its enemies.
+- **The member** weighs:
+  - sovereignty and grievances;
+  - the protection it loses;
+  - what leaving alone would cost (free for tributaries and protectorates; for vassals, its revolt odds; for members, the expected `secessionResponse`);
+  - the gold it actually holds.
+- One counter-offer is made per round, never above the earlier ask. A failed round can be retried only after a real change, or after years.
+- A computer leader or overlord offers release itself when the estimated payment exceeds `keepValue` by a margin, even when keeping the member is worth something. It offers release for nothing when keeping the member costs more than it gives.
+- **Execution** re-checks that:
+  - the tie still stands;
+  - the two are not at war;
+  - the amount is a whole number of at least 0;
+  - the payer can afford it.
+
+  It then pays through `payGold(…,'release')` (ledger *Independence settlements*) and ends the tie, both in the same step. Land, wars and treaties are untouched. Leaving a league stays free.
+
+**Reconsideration without fixed cooldowns (`polSig`, `polAllowed`).** A request, bid or negotiation records a signature of the situation:
+- the leader;
+- the member count;
+- the power-ratio bucket;
+- the trust bucket;
+- both sides' wars;
+- overlords;
+- exhaustion.
+
+It may be raised again after 150 days if the signature has changed. Otherwise it waits 730 + 1100 × caution days. Each nation has a 60-day gap between initiatives.
+
+**Interface.**
+- **Diplomacy panel.**
+  - For a member: "Ask leave to declare war…", "Propose alliance" (sent to the leader), and "Propose a federal campaign".
+  - For the player as leader, on a member's panel: its requests with Approve/Deny, its autonomy status, and "Offer independence…".
+  - "Negotiate independence…" toward one's own leader or overlord.
+  - "Offer independence for gold…" on a subject's panel.
+- **Subject panel:** "Negotiate independence…".
+- **Organisation panel:** "Challenge for the leadership", "Seek autonomy", "Propose leaving together…", "Negotiate independence…" and "Leave organisation". Leaving a federation goes through the leader's answer.
+- Pop-ups cover the leader's answer to a challenge, departure or defiance; a fellow member's confidential approach; an invitation to leave together; and a release offer with a counter-offer.
+
+**Size.**
+- Every new decision is linear in the number of members:
+  - totals are computed once per decision;
+  - trust is taken over the 12 strongest members;
+  - each member is compared only between challenger and incumbent;
+  - no per-pair tables are added.
+- The monthly organisation turn now also yields within a very large body: every 800 member pairs, every 40 member judgements, and before federation politics. These yields only split the work across frames.
+- A 139-member federation now does its month in chunks of at most 18 ms, against a single 54–64 ms block before.
+
+### Seeded campaigns, `c00a36f` → final (`camp.mjs` in the session scratchpad: spectator campaigns, war sides checked every 30 days)
+
+| Campaign | Errors | Treasury drift | Federation members at war with each other / nation on both sides | Federations (median years, largest) | Leagues | Political events (final build) |
+|---|---|---|---|---|---|---|
+| Europe 1, 40 y | 0 / 0 | 0 / 0 | 3 checks (Saudi Arabia–Marbraia) / 0 | 1 (1.3 y, 2) / 0 | 35 / 43 | 380 release offers weighed, 29 releases (12 paid) |
+| Europe 2, 40 y | 0 / 0 | 0 / 0 | 0 / 0 | 3 (4.2 y, 3) / 3 (7.8 y, 5) | 32 / 28 | 25 permission requests (13 granted: 6 alliances, 7 campaigns), 11 bids (1 declared → autonomy), 2 joint exits, 26 vassal releases |
+| Africa 1, 40 y | 0 / 0 | 0 / 0 | 3 checks (Tanzania–Malawi) / 0 | 4 (15.5 y, 6) / 5 (5.7 y, 6) | 40 / 51 | 52 permission requests (21 granted), 1 declared bid, 1 reunification war, 44 releases (20 paid) |
+| World 1, 20 y | 0 / 0 | 0 / 0 | 1 check (Mexico–Free Mexico) / 0 | 2 (1.6 y, 3) / 4 (1.4 y, 4) | 45 / 45 | 18 permission requests, 3 bids, 1 succession, 51 releases (21 paid) |
+
+Figures in the four columns before the last are reference / final.
+
+- An earlier final-build run showed one overlord at war with its own vassal (Botswana–Angola), with the vassal pulled onto both sides. `declareWar` now refuses a war between an overlord and its own subject. It also checks `sideOK` for every vassal and protectorate it adds.
+- **Founded-federation test.** Three federations of a power and three to four friendly neighbours were founded on day 1 (`fedstab.mjs`, Europe seed 1, 30 years).
+  - The first version of these mechanics dissolved them within months, through members leaving together and leaders selling members for gold. The cause was found and corrected: co-leavers must already be at their own point of leaving, and `keepValue` counts the union.
+  - After the correction: 5.7 y, still open after 30 y, and 0.2 y, against 19.7 y, 21 y and 1 y on `c00a36f`. The members that leave at once were forced into a federation they value at about −1 (lost sovereignty), and they leave the reference federation too.
+
+### Real Chrome, 8× (`tools/perf.mjs`, World, fog on, France, 1 year in, 20 s; throwaway profile, one browser at a time, ref/new/ref/new)
+
+| Build | fps | days/s | date gap p50 / p95 / max (ms) | month stalls > 150 ms | pop-up waits | frame JS p95 |
+|---|---|---|---|---|---|---|
+| `c00a36f` run 1 | 52.3 | 14.6 | 32 / 79 / 733 | 3 | 13 | 22.9 |
+| final run 1 | 56.3 | 14.1 | 33 / 67 / 541 | 2 | 15 | 20.3 |
+| `c00a36f` run 2 | 58.9 | 15.6 | 34 / 68 / 399 | 3 | 14 | 16.5 |
+| final run 2 | 55.7 | 14.0 | 34 / 59 / 360 | 2 | 15 | 18.9 |
+
+- No multi-day burst was seen in either build in this scenario. The visible unevenness is the month-turn pause.
+- The final build shortened the long gaps and had one month stall fewer per 20 s.
+- Days per second were about 5% lower. Both builds are held well below 25 days/s by pop-up waits (13–15 in 20 s, each stopping the clock), and the final build had one or two more of them. This is not separated from noise.
+- **Memory.** JS heap at the end was 19–28 MB (reference) and 30–36 MB (final).
+- **Limits of this measurement.**
+  - Free memory was only 0.4–0.55 GB during the runs (other browsers open), with heavy paging on the first pair (5–7 k page-ins). These are indications, not precise figures.
+  - Commit A alone was not measured in Chrome, only proven identical in outcome.
+  - A long Chrome run over several in-game years was not made.
+
+### Checks
+- `node tools/verify.mjs`: 85 pass, the 77 earlier checks and 8 new ones:
+  - **permission from a computer leader:** granted and refused; the leader stays out; outsiders still face the federation; reconsideration only after a change;
+  - **the player as leader:** approve, deny with memory, an alliance needing leave;
+  - **binding federal wars:** autonomy excuses a member; defiance has its consequences; no one sits on both sides;
+  - **leadership:** a rich, trusted smaller member wins; a weak bid lapses unseen; autonomy; succession by standing;
+  - **departures:** player and computer members get the same judgement; a joint exit; a reunification war with each member's own choice;
+  - **release by agreement:** paid and refused offers, counter-offers, invalid amounts (−5, NaN, 1.5, more than the treasury, Infinity), a re-check after the tie ends, an exact treasury, the hard refusal, a confederation leaving for free;
+  - **a computer leader's paid offer** while keeping the member is worth something;
+  - **a 60-member federation:** fast; saved and loaded in the middle of a bid; resolved after loading.
+- **In-app browser**, Europe as Belgium in a federation led by France:
+  - the member's Diplomacy and organisation buttons;
+  - a release negotiated at 100 gold, countered at 230 and accepted: exactly 230 gold moved, booked as *Independence settlements*, relations +15;
+  - as France, the leader: a member's war request approved (it fought alone, France stayed out), a member's departure with the leader's four answers, a leadership challenge conceded;
+  - no console errors.
+- No saved game was written. Tests run in the game closure, on a separate local port and with throwaway Chrome profiles.
+
+### Limits
+- Federations remain rare in spectator campaigns (0–5 per run), so most of the internal politics was exercised by tests and by founded federations rather than by organic ones.
+- Leaders now negotiate the release of vassals more often (25–51 releases per campaign, about 40% paid). The change in the number of subjects over a campaign was not measured.
+- The monthly organisation review is still quadratic in membership (pairwise affinity, existing code). It is now split across frames, but a 139-member federation still costs about 47 ms per month in total.
+- The Chrome comparison was taken under memory pressure; see above.
