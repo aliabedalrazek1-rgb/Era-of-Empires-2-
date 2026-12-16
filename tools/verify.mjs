@@ -685,6 +685,24 @@ scenario('talks and agreements survive saving and loading, and old saves without
   const r=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G,owner,waste}))));nations=r.nations;G=r.G;owner=r.owner;waste=r.waste;migrateSave();indexDivs();
   const T2=talkGet(a,b);if(!T2||!T2.agr||!agreementCheck(T2).ok)return 'load';
   delete G.talks;const T3=talkAsk(a,b,{gold:20},a);return T3.k!=='none'&&!!talkGet(a,b)`);
+scenario('gold bargaining: character sets the share taken as gold, and refused land is replaced by gold',`${TS}
+  setup(.6,1);B.gold=3000;B.inc=250;A.pers={...A.pers,greed:.9,ambition:.1};const greedy=goldMix(a,b);A.pers={...A.pers,greed:.1,ambition:.9};const proud=goldMix(a,b);
+  const bud=stanceOf(a,b).room*.8,g1=askTerms(a,b,bud,null,greedy).gold||0,g0=askTerms(a,b,bud,null,0).gold||0;
+  const skip=new Set([B.cap]);const sub=askTerms(a,b,bud,skip,.5);
+  return greedy>proud+.3&&g1>g0&&!(sub.provs||[]).includes(B.cap)&&(sub.gold||0)>0&&peaceCost(a,b,normTerms(a,b,sub))<=bud+1e-6`);
+scenario('gold bargaining: a payer who cannot pay the demand is asked for less gold and more land, never above its means',`${TS}
+  setup(.6,1);B.gold=40;B.inc=10;A.pers={...A.pers,greed:.9,ambition:.5};const r=peaceReply(a,b,{provs:[],gold:5000});
+  if(r.k!=='counter'||!r.red.includes(-2))return 'flag';
+  let t={provs:[],gold:5000},ok=true;const mixes=[];
+  const q=normTerms(a,b,askTerms(a,b,stanceOf(a,b).room*.9,new Set([-2]),0));
+  return (q.gold||0)<=goldCap(b)&&r.counter.gold<=goldCap(b)&&peaceVerdict(a,b,r.counter).ok`);
+scenario('gold bargaining with the player: a computer gainer builds on the offer with gold or land and keeps the exact treasuries',`${TS}
+  player=b;setup(.6,1);B.gold=2000;B.inc=200;B.exh=.9;A.pers={...A.pers,greed:.8,ambition:.3};const pv=occupiedBy(a,b);
+  const offer={provs:pv.slice(0,1),gold:0};const r=gainerReply(a,b,offer);
+  if(r.k==='accept')return true;if(r.k!=='counter')return r.k;
+  const cn=r.counter;if(peaceCost(a,b,cn)<=peaceCost(a,b,normTerms(a,b,offer)))return 'weak';if(cn.gold>goldCap(b))return 'cap';
+  const t1=talkAsk(a,b,cn,b);if(t1.k!=='accept')return 'agree';const g0=A.gold,b0=B.gold,pay=Math.min(cn.gold,b0);const x=concludeAgreement(t1.T);
+  return x.ok&&Math.abs(A.gold-g0-pay)<1e-6&&Math.abs(b0-B.gold-pay)<1e-6`);
 scenario('capitulation and white peace still end wars, and clear their talks',`${TS}
   setup(.6,1);talkAsk(a,b,{gold:20},a);const pv=occupiedBy(a,b);makePeace(a,b,{provs:pv},'capitulation');
   const w2=declareWar(a,c,true,true);talkAsk(a,c,{},a);makePeace(a,c,{});

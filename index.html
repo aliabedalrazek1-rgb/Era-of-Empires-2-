@@ -3178,14 +3178,22 @@ function peaceVerdict(a,b,terms){if(!warOf(a,b))return {ok:false,why:'notwar',ma
 function aiAccepts(a,b,terms){return peaceVerdict(a,b,terms).ok}
 function aiRefusal(a,b,terms){return peaceVerdict(a,b,terms).why}
 // what a asks of b when it is willing to spend `budget` war-score points: the provinces it wants most, a subject tie, then gold
-function askTerms(a,b,budget,skip){const t={};
-  const B=nations[b];let left=budget;
+const goldCostOf=(b,g)=>g/Math.max(20,nations[b].inc*12)*40,goldFromCost=(b,c)=>Math.floor(c/40*Math.max(20,nations[b].inc*12)/10)*10;
+// how much of what a asks it would take as gold: a greedy government, one short of money or with little use for the land at stake, and one whose
+// refused land has to be replaced, lean to gold; an ambitious one wants land. The giver's means limit it (goldCap).
+function goldMix(a,b,skip){if(goldCap(b)<30)return 0;const P=persona(a);let m=.1+.35*P.greed+.3*(goldUtil(a)-1)-.2*P.ambition;
+  const occ=occupiedBy(a,b);if(occ.length){let v=0;for(const p of occ)v+=provValue(a,p);m+=clamp(1-v/occ.length/12,-.1,.2)}
+  if(skip&&skip.size)m+=.3;return clamp(m,0,.8)}
+// what a asks of b when it is willing to spend `budget` war-score points: gold in the share it prefers (mix), the provinces it wants most, a subject tie, then gold
+function askTerms(a,b,budget,skip,mix){const t={};
+  const B=nations[b],cap=goldCap(b);let left=budget;
+  if(mix>0&&cap>=30&&B.inc>0){const g=Math.min(cap,goldFromCost(b,Math.min(left*mix,goldCostOf(b,cap))));if(g>=20){t.gold=g;left-=goldCostOf(b,g)}}
   const provs=pickProvinces(a,b,left,skip);if(provs.length){t.provs=provs;left-=peaceCost(a,b,{provs})}
   const survives=survivesTerms(a,b,t)&&!(skip&&skip.has(-1));
   if(survives&&left>=60&&B.overlord<0&&!subjectsOf(b).length&&subjectFits(a,b,'vassal')){t.sub='vassal';left-=60}
   else if(survives&&left>=40&&B.overlord<0&&!subjectsOf(b).length&&subjectFits(a,b,'protectorate')){t.sub='protectorate';left-=40}
   else if(survives&&left>=30&&B.overlord<0&&subjectFits(a,b,'tributary')){t.sub='tributary';left-=30}
-  if(left>4&&B.inc>0){const g=Math.floor(Math.min(left,skip?60:30)/40*Math.max(20,B.inc*12)/10)*10;const cap=Math.round(Math.max(0,B.gold)*.6+Math.max(0,B.inc)*6);if(g>=20)t.gold=Math.min(g,cap)}
+  if(left>4&&B.inc>0){const room=cap-(t.gold||0),g=Math.min(room,Math.floor(Math.min(left,skip||mix?left:30)/40*Math.max(20,B.inc*12)/10)*10);if(g>=20)t.gold=(t.gold||0)+g}
   return t}
 // the most a can get from b right now (what b would accept at its limit). Only the computer's own planning uses this; it is never shown to the player.
 function bestTerms(a,b){const v=warAssess(b,a);const will=v.will+3;if(will<0)return null;return askTerms(a,b,will)}
@@ -3255,11 +3263,11 @@ function peaceReply(a,b,terms){const t=normTerms(a,b,terms),S=stanceOf(a,b),B=na
   if(badSub&&!crossed.some(x=>x.k==='sub'))why.push(`it cannot become your ${t.sub}`);
   const over=cost>S.room+1e-9;
   if(over)why.push(S.winning?'it believes it is still winning':S.recover?'it expects to recover the land it lost':S.young?'it is too early in the war to concede so much':'that asks more than it will give to end the war');
-  if(t.gold>goldCap(b)&&over)why.push('it cannot pay that much');
+  const tooMuch=t.gold>goldCap(b)&&over;if(tooMuch)why.push('it cannot pay that much');
   const budget=over?Math.min(S.room*S.shade,cost):Math.min(cost,S.room);
   const counter=composeTerms(a,b,budget,t,S);
   if(counter.gold>t.gold&&counter.provs.length<t.provs.length)why.push('it would rather pay in gold than give up that land');
-  const red=[];for(const x of crossed)if(x.k==='cap')red.push(B.cap);else if(x.k==='prov')red.push(...x.p);else red.push(-1);if(badSub&&!red.includes(-1))red.push(-1);
+  const red=[];for(const x of crossed)if(x.k==='cap')red.push(B.cap);else if(x.k==='prov')red.push(...x.p);else red.push(-1);if(badSub&&!red.includes(-1))red.push(-1);if(tooMuch)red.push(-2);
   return {k:'counter',counter,why,red,unr:over&&cost>S.room*2+30?1:0}}
 // the gainer a answers a concession by b: it accepts when the terms are worth what it wants from the war, otherwise it asks for what it needs
 let needC=null;
@@ -3272,15 +3280,21 @@ function gainerOK(a,b,t,N){N=N||gainerNeed(a,b);const gain=peaceCost(a,b,t);retu
 function gainerReply(a,b,terms){const t=normTerms(a,b,terms),N=gainerNeed(a,b),P=persona(a),gain=peaceCost(a,b,t);
   if(gainerOK(a,b,t,N))return {k:'accept',why:[]};
   const full=-N.me.will,B0=clamp(N.need+(full-N.need)*(.15+.35*P.ambition),N.need*1.05,full*.95);
-  const c=normTerms(a,b,restrainTerms(a,b,askTerms(a,b,B0)));
+  // it builds on what was offered: more gold in the share it prefers, the rest as further land
+  const short=B0-gain,mix=goldMix(a,b),room=goldCap(b)-t.gold;let c=normTerms(a,b,t);
+  if(short>0){const g=Math.min(Math.max(0,room),goldFromCost(b,short*mix));const rest=short-goldCostOf(b,g);const more=rest>3?pickProvinces(a,b,rest,new Set(t.provs)):[];
+    c=normTerms(a,b,restrainTerms(a,b,{provs:[...t.provs,...more],sub:t.sub,gold:t.gold+(g>=20?g:0)}));
+    if(peaceCost(a,b,c)<=gain+.5||!gainerOK(a,b,c,N))c=normTerms(a,b,restrainTerms(a,b,askTerms(a,b,B0,null,mix)));
+    if(!gainerOK(a,b,c,N))c=normTerms(a,b,restrainTerms(a,b,askTerms(a,b,B0)))}
   const why=[N.me.ratio>1.1?'it is winning and wants more for ending the war':'it wants more from this war than that'];
-  if(termsEmpty(c)||peaceCost(a,b,c)<=gain+.5)return {k:'refuse',why,unr:0};
+  if(c.gold>t.gold&&c.provs.length<=t.provs.length)why.push('it wants more compensation in gold');else if(c.provs.length>t.provs.length&&c.gold<=t.gold)why.push('it also wants land');
+  if(termsEmpty(c)||peaceCost(a,b,c)<=gain+.5||!gainerOK(a,b,c,N))return {k:'refuse',why,unr:0};
   return {k:'counter',counter:c,why,unr:0}}
 // a's opening position, from its own reading of the war (a deterministic read error that shrinks with intelligence); the player's "suggested settlement" is the same estimate
 function openingTerms(a,b,forPlayer){const me=warAssess(a,b),P=persona(a),iq=forPlayer?3:aiIQ(a),urg=clamp(me.pressure/40,0,1);
   const est=-me.will+3+(hash01(a*31+b,G.day>>6,11)-.5)*(6-iq)*3;if(est<=3)return {};
   const scale=forPlayer?.85:clamp(.75+.5*P.ambition+.2*P.greed-.3*urg,.6,1.3);
-  return askTerms(a,b,forPlayer?est*scale:Math.max(est*scale,gainerNeed(a,b).need*1.05))}
+  return askTerms(a,b,forPlayer?est*scale:Math.max(est*scale,gainerNeed(a,b).need*1.05),null,forPlayer?0:goldMix(a,b))}
 // the pre-talk read: only what the proposer can see
 function diploRead(a,b){const A=nations[a],B=nations[b],s=warStats(),L=[],sc=pairScore(a,b);
   if(B.cap>=0)L.push(G.ctrl[B.cap]===a?`Their capital, ${M.prov.n[B.cap]}, is in your hands.`:G.ctrl[B.cap]===b?'Their capital is still in their hands.':`Their capital is held by a third power.`);
@@ -3325,14 +3339,14 @@ function concludeAgreement(T){const c=agreementCheck(T);if(!c.ok){const A=T.agr;
 // formal proposal: no talks first; the hidden judgement answers, and a refusal costs relations and time
 function peaceAccepts(a,b,t){return peaceReply(a,b,t).k==='accept'}
 // computer nations: a negotiation between two of them, as many exchanges as it keeps moving. true when peace was made.
-function aiTalk(a,b,t,by){tally('talk');const skip=new Set();let N0=null;if(by===a){N0=gainerNeed(a,b);N0={...N0,need:Math.min(N0.need,peaceCost(a,b,normTerms(a,b,t))*.95)}}
+function aiTalk(a,b,t,by){tally('talk');const skip=new Set();let mix=by===a?goldMix(a,b):0,N0=null;if(by===a){N0=gainerNeed(a,b);N0={...N0,need:Math.min(N0.need,peaceCost(a,b,normTerms(a,b,t))*.95)}}
   for(let i=0;i<10;i++){const r=talkAsk(a,b,t,by);
     if(r.k==='accept'){const c=concludeAgreement(r.T);tally(c.ok?'talkPeace':'talkLapse');return c.ok}
     if(r.k!=='counter'||!r.counter){tally('talk_'+r.k+(i?'_late':''));return false}
     const cost=peaceCost(a,b,t),cc=peaceCost(a,b,r.counter);
     if(by===a?gainerOK(a,b,r.counter,N0):peaceReply(a,b,r.counter).k==='accept'){const q=talkAsk(a,b,r.counter,by);if(q.k==='accept'){const c=concludeAgreement(q.T);tally(c.ok?'talkPeace':'talkLapse');return c.ok}tally('talkStallC');return false}
     let nx;
-    if(by===a){const N=N0;for(const p of r.red||[])skip.add(p);const bud=skip.size?Math.max(N.need,cc,Math.min(cost,(cost+cc)/2)):Math.max(N.need,(cost+cc)/2);if(!skip.size&&bud>=cost-.5){tally('talkStallA');return false}nx=normTerms(a,b,restrainTerms(a,b,askTerms(a,b,bud,skip)))}
+    if(by===a){const N=N0;for(const p of r.red||[])skip.add(p);const rd=r.red||[];if(rd.includes(-2))mix=Math.max(0,mix-.4);else if(r.counter.gold>normTerms(a,b,t).gold)mix=Math.min(.8,mix+.25);else if(rd.length)mix=Math.min(.8,mix+.2);const bud=skip.size?Math.max(N.need,cc,Math.min(cost,(cost+cc)/2)):Math.max(N.need,(cost+cc)/2);if(!skip.size&&bud>=cost-.5){tally('talkStallA');return false}nx=normTerms(a,b,restrainTerms(a,b,askTerms(a,b,bud,skip,mix)))}
     else{const S=stanceOf(a,b),bud=Math.min(S.room,(cost+cc)/2);if(bud<=cost+.5){tally('talkStallB');return false}nx=composeTerms(a,b,bud,r.counter,S)}
     if(sameTerms(nx,normTerms(a,b,t))){tally('talkStallD');return false}t=nx}
   tally('talkStallE');return false}

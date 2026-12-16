@@ -692,3 +692,38 @@ The peace window printed "They will accept / refuse" for every combination of te
 - A player-as-giver counter from a computer winner can equal its own first demand ("stands by its terms").
 - Only one agreement per pair; a subject nation's own talks go through its leader as before.
 - The AI reads reasons only for provinces and subject status. It does not re-bargain gold.
+
+
+## Gold bargaining and a paired 8× browser comparison
+
+### Gold in the talks (`index.html`)
+- **Preference for gold (`goldMix`).** A gainer takes part of what it asks as gold according to character and need. A greedy government, one short of money, or one with little use for the land at stake leans to gold; an ambitious one wants land. Land the other side has refused raises it. The payer's means (`goldCap`) limit it.
+- **Asking (`askTerms(…, skip, mix)`).** Takes the gold share first, then land, then a subject tie, then tops up with gold. Without `skip` or `mix` it behaves as before, so `bestTerms` and the planner are unchanged.
+- **Computer–computer (`aiTalk`).** A refused province or subject tie is replaced by gold (the share rises), a counter that offers more gold in place of land raises it further, and "it cannot pay that much" lowers the gold share and moves the rest to land. Asks never exceed what the payer can hold.
+- **Giver side (`peaceReply`, `composeTerms`).** Already put gold in place of refused land. It now also flags a demand beyond its means so the gainer reduces gold.
+- **Computer gainer answering the player (`gainerReply`).** It builds on the player's offer. It adds gold in the share it prefers (limited by the player's treasury), then further land. The reply says "wants more compensation in gold" or "also wants land". The counter must itself satisfy the gainer's rule, and otherwise the reply is a refusal. (A first version returned counters it would not accept itself; `talkStallC` rose from about 15 to about 100 per campaign, and was found by that counter and fixed.)
+- **Checks.** 100 pass, 97 earlier + 3 new:
+  - character sets the gold share, and refused land is replaced by gold within the budget;
+  - a payer that cannot pay is asked for less gold, never above its means;
+  - a computer gainer builds on the player's offer with gold or land, and the treasuries stay exact.
+- **Campaigns** (Europe, 20 y, three seeds): 0 errors and 0 drift. Peace/capitulation: seed 1 103/29, seed 2 101/39. Median war length is 62–91 days, as before the change. Computer talks: about 800–1000 per campaign, with about 40–45% ending in peace.
+
+### 8× in real Chrome, `a8d3c64` against this build (`tools/perf.mjs`, World, fog on, France, 1 year in, 20 s, 1280×720, throwaway profile, one browser at a time)
+The machine has 7.9 GB, with about 0.45–0.5 GB free, and other programs open. Runs that paged heavily (page-ins above ~15 000/s, fps 10–31, stalls of 12–15 s) were set aside, whichever build they hit. They hit both builds in a way that did not depend on the build.
+
+| Run (clean only) | fps | days/s | date gap p50 / p95 / max (ms) | stalls > 150 ms (month) |
+|---|---|---|---|---|
+| `a8d3c64` 1 | 45.7 | 12.6 | 33 / 70 / 576 (a 1450 ms max in run 2) | 3 (2) |
+| `a8d3c64` 2 | 44.6 | 12.4 | 33 / 65 / 1451 | 8 (2) |
+| `a8d3c64` 3 | 45.8 | 12.4 | 31 / 82 / 550 | 7 (2) |
+| `a8d3c64` 4 | 38.3 | 10.8 | 33 / 57 / 2009 | 3 (2) |
+| new 1 | 51.3 | 13.5 | 33 / 67 / 390 | 3 (1) |
+| new 2 | 56.1 | 14.0 | 34 / 61 / 350 | 2 (1) |
+| new 3 | 48.1 | 12.3 | 33 / 61 / 1857 | 4 (1) |
+
+- **Date progression.** 10.8–12.6 days/s for the reference and 12.3–14.0 for the new build. No burst in either. Both are held under 25 days/s by pop-up waits, as before.
+- **Month-end freezes.** The p95 date gap was 57–82 ms for the reference and 61–67 ms for the new build. Month stalls above 150 ms were 1–2 per 20 s in both. The largest single gaps (up to ~2 s) occurred in both builds, mostly in runs with some paging.
+- **Responsiveness.** Frame p95 interval 33 ms in both, with p99 of 34–167 ms for the reference and 34–67 ms for the new build. Frame JS p95 was 19–22 ms in both.
+- **RAM** (sum of the browser's own processes, sampled every 2.5 s): reference peak working set 669 MB and private 421 MB, late 516 MB and 320 MB; new peak 691 MB and 444 MB, late 523 MB and 336 MB. That is about 3% more working set and 5% (16–23 MB) more private memory. The builds' campaigns diverge in a year (240 against 238 nations, a different number of wars), so this cannot be attributed to talks. JS heap was 19–51 MB (reference) and 25–33 MB (new), mostly noise. A repeat pair was lost to memory pressure.
+- **Conclusion.** No sign of a slower date, longer month freezes or worse responsiveness. A small memory increase is possible but is within the run-to-run spread on this machine and is not separable from the divergent campaign.
+- **Limits.** The sample is small (3–4 clean runs per build, one map, one nation); the machine's free memory was low, so paired runs were taken one browser at a time and the paged ones dropped; "priv" in the tool's own line read 0 in most runs (the process query failed), so total RAM comes from the separate sampler above.
