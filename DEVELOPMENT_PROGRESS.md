@@ -282,3 +282,115 @@ At 8× the new build simulates 24–25 days per second on World, the speed's des
 - Speed was the same within noise. Zooming averaged 57.5 fps against 57.3 over four alternating runs each; panning and 8× were level.
 - Memory over 4 years on Europe was also level.
 - `tools/verify.mjs` passes all 59 checks. The simulation is untouched.
+
+## My Sphere map mode and organic diplomacy
+
+Baseline: `2545607`. My Sphere was committed alone in `8136aad`. `tools/trace.mjs` found that commit plays exactly like the baseline.
+
+### My Sphere
+A map mode after Political that shows only the player's own political world. It reuses the scene → worker tile pipeline: only the per-nation fill, stripes and organisation list differ, so `sceneDiff` repaints only the nations whose look changed.
+
+| Who | Look |
+|---|---|
+| You | Your national colour and a thin cream outline (`S.me` in `mapraster.js`) |
+| Your vassals / protectorates / tributaries | Light tint of your colour / pale neutral-and-your-colour tint / neutral with your stripes |
+| Your overlord, and its other subjects | The overlord's full colour; fellow subjects tinted in the overlord's colour, never yours |
+| Allies | A cool grey-green, never a tint of your colour |
+| Your organisation | Neutral interiors with the existing leader band (and federal dots); only your organisation is drawn, and the legend names its leader |
+| Everyone else | One muted neutral; borders, names, capitals, occupation stripes and fog are unchanged |
+
+- A compact legend lists only the entries that apply.
+- `sphereSig()` covers only the nations tied to the player. It is checked every 150 ms and repaints when a tie, leader or colour changes, including after load.
+- Fog is untouched, and the mode shows only relationships already public in the Subjects and Organisations modes.
+- Headless on World at year 2, the scene builds in 0.17 ms (Political 0.27 ms) and `sphereSig()` costs about 0.001 ms.
+
+### What made blocs form too fast (measured on the baseline)
+On Europe seed 1, 63 of 74 countries were in an organisation or subordinate within 3 years; on World, 106 of 235 were in organisations by year 2. The causes:
+1. **Affinity alone decided membership.** Shared identity plus similar temperament already passed the confederation bar, so neighbours joined on their first diplomatic turn and then churned.
+2. **Leaving was nearly a coin toss.** The test was low affinity, low cohesion and a 25% chance, not a judgement of value.
+3. **Every larger neighbour counted as a threat.** A fixed hostility floor of 0.3 gave a small state next to any large one a security need of about 1.5, enough to choose tribute.
+4. **Protectorates and tributaries almost never left.** Loyalty dominated the exit test.
+5. **A confederation could never become a federation.**
+
+### Changes (`index.html`)
+- **One judgement for organisations.** `orgValue` weighs:
+  - for: real help against the nation's own danger beyond what its side already covers, trade, kinship and trust (down-weighted), and influence for an ambitious leader;
+  - against: lost sovereignty (much more in a federation), the dangers and current wars of partners it may have to defend (shared across the league's strength), fear of a dominant or untrusted member, and small personality-scaled noise.
+- **Where the judgement is used.**
+  - Founding grows a partner set one at a time while the founder gains and every partner gains.
+  - A joiner must gain, and `admissionVote` has each member weigh what the newcomer adds and brings (`admitValue`). A federation leader must also agree.
+  - The same functions answer the player's proposals and requests.
+  - A change of status needs a clear gain (`ORG_GAIN`).
+- **Staying and leaving.**
+  - Each member's judgement is a slow moving average, and honour raises the bar for leaving.
+  - What was given up weighs less with years of membership (`o.jd`, `orgYears`), and an honourable member discounts a partner's current war.
+  - Walking out is remembered by the members left behind (`memo` `deserted`, stronger if one was at war). Computer nations and the player are treated alike.
+  - The player is never removed automatically.
+- **Confederation → federation.**
+  - On its own diplomatic turn, a computer-led league's leader may propose it when it judges a federation clearly better.
+  - Every member votes by the same judgement, both forms evaluated as fresh commitments, so age alone never tips it. Unanimity converts the league; any refusal leaves it as it was, with nothing else following.
+  - The question returns only after the league changes or after 10 years (at least 3).
+  - A player member gets a modal and may refuse. A player leader can propose it from a member's panel.
+  - Members who want a federation can still leave and found one through the normal reviews.
+- **Threat perception.** The hostility floor is `0.12 + 0.22 × caution` of the observer. Conduct, coercion, grievances and relations still add to it.
+- **Subjects.**
+  - Protectorates and tributaries re-judge their ties with the same terms used to enter them, so a protected state leaves once its danger passes and stays while it lasts.
+  - An overlord's record with its subjects (`subRep`: help given, land lost, revolts) and its current commitments enter the trust and willingness terms.
+  - A vassal revolt counts help from the overlord's current enemies.
+- **Speed.** Army and side strengths are held for the length of one judgement (`judging`), and nothing changes armies during one. `tools/trace.mjs` showed the change exact on 8 campaigns (371,864 decisions).
+- **Harness.** `G.dipLog` records decisions with their components when the harness creates it. `sim.mjs` and `compare.mjs` report organisation timing and sizes, federation conversions, voluntary departures, war peak sizes and outcomes by political category.
+
+### Campaigns, baseline → new
+Same seeds; 40 years on Europe and Africa (the most fragmented large map), 20 on World. Two processes at a time.
+
+| Run | In org at year 3 | Subjects at end | Unaffiliated at end | Largest war | Wars of 10+ nations |
+|---|---:|---:|---:|---:|---:|
+| Europe 1 | 31 → 19 | 80 → 58 | 8 → 22 | 37 → 19 | 31 → 19 |
+| Europe 2 | 35 → 24 | 73 → 67 | 11 → 10 | 23 → 24 | 13 → 26 |
+| Europe 3 | 32 → 21 | 75 → 56 | 11 → 16 | 26 → 18 | 22 → 24 |
+| Africa 1 | 34 → 14 | 89 → 82 | 18 → 27 | 21 → 30 | 34 → 34 |
+| Africa 2 | 34 → 22 | 79 → 68 | 16 → 30 | 23 → 19 | 24 → 29 |
+| Africa 3 | 34 → 27 | 78 → 58 | 12 → 24 | 29 → 19 | 34 → 21 |
+| World 1 | 110 → 46 | 112 → 76 | 65 → 86 | 17 → 12 | 17 → 13 |
+| World 2 | 101 → 54 | 110 → 79 | 69 → 84 | 14 → 15 | 10 → 16 |
+
+- **Organisations** form gradually and grow by admission: 11–59 members at year 10, 18–52 at the end. The largest reached 12 members (Europe 3).
+- **Departures.** 55–108 voluntary departures per campaign. The components were evenly split between sovereignty, partners' burdens and fear of domination (Europe 3).
+- **Conversions.** A league became a federation in 3 of 8 campaigns. Federations founded directly fell to 0–4 (baseline 1–10).
+- **Independence stays viable.** Countries never in a bloc or subordinate survived at 11/15, 13/14, 61/73 and similar rates, and at least one reached the top ten incomes in 4 campaigns. Overlords remain the richest group in every campaign.
+- **Every run** has zero treasury drift and no errors.
+- **Decision traces** read plausibly. Examples:
+  - Czechia founds a league with Germany for security against a real threat (security 1.08 against sovereignty 0.50).
+  - Lebanon declines Iraq out of fear of domination.
+  - In a Romanian-led league, Bulgaria refuses federation because it would cost 1.57 in sovereignty, so the league stays as it is.
+  - Ireland leaves British protection once it faces no danger.
+  - Armenia leaves a league with Azerbaijan out of fear.
+
+### Checks
+- **`node tools/verify.mjs`: 72 pass.** These are the 59 earlier checks plus:
+  - six My Sphere checks: independent player, subjects, both organisation kinds as leader and member, player as each kind of subject, overlaps and changes, save/load;
+  - seven diplomacy checks: proud versus threatened state, player proposals judged like computer ones, a newcomer at war, leaving with hysteresis, tenure and desertion, federation trust and fear, unanimous deepening with a refusal changing nothing and a player modal, and protectorate exit.
+- **Old saves.** A save written by `2545607` loads, plays 3 more years without error, and My Sphere builds on it. New fields are lazy, so `SAVE_VER` is unchanged.
+- **Chrome.** Checked in the in-app browser on Europe: independent France, vassal/protectorate/tributary/ally/league, France as a tributary inside a federation, and fog while panning at 8×. No console errors.
+
+### Performance
+- **Headless.** Timings varied up to threefold between identical runs on the test laptop as its load changed, so only back-to-back pairs are comparable.
+  - Function profile, World 3 years, alternating builds:
+    - whole run 9.7–10.1 s (new) against 12.6–15.7 s (baseline);
+    - organisation decisions 439–445 ms against 398–494 ms;
+    - security decisions 491–540 ms against 611–820 ms;
+    - monthly organisation review 113–120 ms against 232–380 ms.
+  - The quietest paired campaign: World 5 years 8.11 against 8.30 ms/day; Europe 10 years 3.95 against 3.41 ms/day.
+- **Memory.** After garbage collection the game state after 10 years on Europe is 35 MB in both builds. The higher heap figure the simulation prints is a reading taken without collection, and it varied between runs.
+- **Browser.** Paired Chrome runs (`tools/perf.mjs`) could not be completed. Free memory on the laptop was 0.1–1 GB because of other applications, and the profiler aborted for lack of memory twice. One World pass finished before the abort, under paging:
+  - 8×: new 58 fps against 52;
+  - drag at 8×: 38 against 43;
+  - zoom at 8×: 27 against 42, with a 1.1 s paging stall.
+
+  These figures are not reliable. Rendering in Political mode is unchanged code; My Sphere differs only in the scene's fills and one outline.
+
+### Limits
+- Wars reaching 10+ nations rose in 4 campaigns and fell in 3. The cause of each participant's entry was not measured, so discretionary war joins were left unchanged.
+- Province revolts rose on World (7 → 27, 17 → 25) and on Africa 2. Not investigated.
+- Membership is still short on average. Many leagues are pairs that form against a danger and part when it passes.
+- Browser performance, memory over years in Chrome, and a physical phone were not measured in this round.

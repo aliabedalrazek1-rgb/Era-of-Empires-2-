@@ -1735,8 +1735,15 @@ let pcC=null;function protectorCands(id){const k=G.day/30|0;if(!pcC||pcC.g!==G||
 // the most dangerous nation t sees around it, and how much stronger than t's own side it is
 let snC=null;function securityNeed(t,except){if(!snC||snC.g!==G||snC.d!==G.day)snC={g:G,d:G.day,m:new Map()};const key=t*4096+(except??-1)+1;let r=snC.m.get(key);if(!r){r=securityCalc(t,except);snC.m.set(key,r)}return r}
 function securityCalc(t,except){const me=Math.max(1,sidePower(t));let worst=0,who=-1;const seen=new Set([...neighbours(t),...G.enemies[t]]);const mem=nations[t].mem;if(mem)for(const k in mem)if(mem[k].g>20)seen.add(+k);
-  for(const x of seen){if(x===except||x===t||!nations[x].alive||allied(t,x)||sameBloc(t,x))continue;let host=.3+Math.min(1,grievance(t,x)/80)+(rel(t,x)<-20?.4:rel(t,x)<0?.15:0)+(remembers(t,x,'coerced',1825)?.6:0)+(atWar(t,x)?1.2:0)+Math.min(.6,(nations[x].ae||0)/20+coercion(x)/15)+(rel(t,x)>40?-.25:0);
+  const wary=.12+.22*persona(t).caution; // a bold government does not see every larger neighbour as a menace; a cautious one does
+  for(const x of seen){if(x===except||x===t||!nations[x].alive||allied(t,x)||sameBloc(t,x))continue;let host=hostility(t,x,wary);
     const v=Math.min(5,projPower(x,t,t)/me)*Math.max(.2,host);if(v>worst){worst=v;who=x}}return {need:worst,who}}
+// what is known of how an overlord treats its subjects: falls when it leaves one to lose land alone or one rises against it, rises when it fights for them
+const subRepOf=ov=>clamp((nations[ov]?.subRep||0)/12,-.6,.25);
+// how much an overlord has already promised: each protected or vassal subject counts by the danger it faces (cached per day)
+let cmC=null;function commitments(ov){if(!cmC||cmC.g!==G||cmC.d!==G.day)cmC={g:G,d:G.day,m:new Map()};let v=cmC.m.get(ov);if(v==null){v=0;for(const s of subjectsOf(ov))if(s.subType!=='tributary')v+=Math.min(1,securityNeed(s.id,ov).need/3);cmC.m.set(ov,v)}return v}
+// how hostile x looks to t: its record towards t and towards everyone, and the relations between them
+function hostility(t,x,wary=.12+.22*persona(t).caution){return wary+Math.min(1,grievance(t,x)/80)+(rel(t,x)<-20?.4:rel(t,x)<0?.15:0)+(remembers(t,x,'coerced',1825)?.6:0)+(atWar(t,x)?1.2:0)+Math.min(.6,(nations[x].ae||0)/20+coercion(x)/15)+(rel(t,x)>40?-.25:0)}
 function independence(t){const n=nations[t],pr=persona(t);return .3+pr.honour*.5+pr.ambition*.4+Math.log2(1+(G.provsOf[t]||[]).length)*.12+(n.overlord<0?0:-.2)}
 // can and will ov stand up to the threat w on behalf of t?
 function protectorValue(ov,t,w){if(reach(ov,t,t)<.3)return 0;const p=projPower(ov,t,t);const th=w>=0?projPower(w,t,t):1;return clamp(p/Math.max(1,th),0,4)}
@@ -1744,7 +1751,7 @@ function protectorValue(ov,t,w){if(reach(ov,t,t)<.3)return 0;const p=projPower(o
 function subjectScore(sub,ov,kind,how){if(sub===ov||!nations[sub].alive||!nations[ov].alive||atWar(sub,ov))return -9;if(nations[ov].overlord===sub)return -9;
   const sec=securityNeed(sub,ov),trust=clamp(rel(sub,ov)/50+trustOf(sub,ov)/60-grievance(sub,ov)/80,-2,2),indep=independence(sub)+remembers(sub,ov,'subjugated',7300)*.4;
   let backing=sidePower(sub);for(const [g,w] of ultDefenders(sub,ov))backing+=aiOutlook(sub,g)*w*.8;const pressure=Math.log2(Math.max(.25,projPower(ov,sub,sub)/Math.max(1,backing)));const prot=protectorValue(ov,sub,sec.who);
-  let s=trust*.4-indep-SUB_COST[kind];if(routeBetween(sub,ov))s+=.25;if(orgDefenders(sub).includes(ov))s+=.25;
+  let s=(trust+subRepOf(ov))*.4-indep-SUB_COST[kind];if(routeBetween(sub,ov))s+=.25;if(orgDefenders(sub).includes(ov))s+=.25;
   if(how==='demand')s+=pressure*.6+Math.min(sec.need,3)*.25*Math.min(1,prot);else s+=Math.min(sec.need,3)*.7*Math.min(1.2,prot)+(prot>1?.3:-.5)+Math.max(0,pressure)*.2;
   return s+(hash01(sub*7+ov,G.day>>6,11)-.5)*(1.2-.2*aiIQ(sub))}
 // would ov (AI) take sub under its wing? weighs the obligation (facing sub's enemy) against the fee and influence
@@ -1822,6 +1829,7 @@ function patronWilling(ov,sub,kind){
     for(const x of w.att)if(fighting(w,sub,x))opponents.add(x);
   let burden=0;
   for(const x of opponents)burden+=projPower(x,sub,ov)/Math.max(1,strength)*(x===danger?1:.5);
+  burden*=1+commitments(ov)*.2;
   const price=SUBJECT_RATE[kind]*Math.max(0,nations[sub].inc)/Math.max(1,p.inc);
   const cost=kind==='vassal'?p.oe+(G.provsOf[sub]?.length||0)*G.provNorm*RULES.vassalSize/RULES.capEff:0;
   if(danger>=0&&allied(ov,danger))return false;
@@ -1870,29 +1878,41 @@ function subjectMonth(n){const ov=nations[n.overlord];if(!ov||!ov.alive)return;c
   if(n.subType!=='tributary'&&isAI(o))for(const x of [...n.allies])if(nations[x].alive&&(atWar(o,x)||rel(o,x)<-30))cutAlliance(id,x,true);
   const r=reach(o,id,id),pr=perceivedSide(id,o)*r/Math.max(1,armyPower(id));const pc=(G.provsOf[id]||[]).length;
   // protection owed: a subject at war that loses land while its overlord stays out of the fight
-  let prot=0;if(G.enemies[id].size){const helped=[...G.enemies[id]].some(e=>atWar(o,e));const lost=n.provM!=null&&pc<n.provM;prot=helped?1.5:lost?-8:-1.5}n.provM=pc;
+  let prot=0;if(G.enemies[id].size){const helped=[...G.enemies[id]].some(e=>atWar(o,e));const lost=n.provM!=null&&pc<n.provM;prot=helped?1.5:lost?-8:-1.5;ov.subRep=clamp((ov.subRep||0)+(helped?.15:lost?-2:0),-20,8)}n.provM=pc;
   const target=50+14*clamp(Math.log2(Math.max(.1,pr)),-2,2.5)+rel(id,o)/4-SUBJECT_RATE[n.subType]*60-Math.max(0,ov.ae-6)*1.2-coercion(o)*1.5-(G.enemies[o].size?ov.exh*20:0)-(n.subType==='protectorate'?0:independence(id)*8);
   n.loy=clamp((n.loy??50)+(target-(n.loy??50))*.08+prot,0,100);n.loyM=n.loy>80?(n.loyM||0)+1:0;if(!n.loyM)n.annexWarn=0;
   if(!isAI(id))return;
   // a disloyal subject looks for a better protector first (no more than once a decade), then for the door
   if(diploTurn(n)&&considerSecurity(n))return;
-  const odds=armyPower(id)/Math.max(1,perceivedSide(id,o)*r);
-  if(n.subType==='vassal'){if(n.loy<18&&odds>.45+persona(id).caution*.4){freeSubject(id);tally('subRevolt');addLog(`${cref(n)} rises up against ${cref(ov)} and declares independence!`,o===player?'bad':'info',o===player);declareWar(id,o,true,false,'force')}}
+  if(n.subType==='vassal'){let help=0;for(const e of G.enemies[o])if(e!==id&&!atWar(id,e))help+=perceivedSide(id,e)*reach(e,id,id)*.35;
+    const odds=(armyPower(id)+help)/Math.max(1,perceivedSide(id,o)*r*(G.enemies[o].size?.7:1));
+    if(n.loy<22&&odds>.45+persona(id).caution*.4){freeSubject(id);tally('subRevolt');ov.subRep=clamp((ov.subRep||0)-1.5,-20,8);addLog(`${cref(n)} rises up against ${cref(ov)} and declares independence!`,o===player?'bad':'info',o===player);declareWar(id,o,true,false,'force')}}
   else if(diploTurn(n)){
     // Even a smaller protector can deter a local rival. Tribute buys peace
     // with the patron itself, not intervention against a third country.
     const threat=securityNeed(id,o),cover=pr/(1+pr);
-    const security=n.subType==='tributary'
-      ?cover*(.45+clamp(-rel(id,o)/80+coercion(o)/10,0,1))
-      :cover*Math.min(2,threat.need)*(prot<0?.2:1);
-    const burden=SUBJECT_RATE[n.subType]*(1+clamp((n.exp-n.inc)/Math.max(1,n.inc),0,2));
-    const freedom=independence(id)*(n.subType==='tributary'?.2:.4)+burden;
-    if(freedom>security+n.loy/100+cover*.2)leaveProtection(id)
+    if(n.subType==='protectorate'){
+      // the same weighing as securityChoice: what this protector's cover is worth against the danger, against pride and cost
+      const pa=persona(id),enemy=threat.who,danger=Math.max(1,enemy>=0?projPower(enemy,id,id):1),home=Math.max(1,sidePower(id));
+      const pressure=enemy<0?0:Math.log1p(threat.need)*(1+pa.caution*.5)+occShare(id)*3+n.exh*.6;
+      const pride=independence(id)+Math.log1p(home/danger)*.5,power=projPower(o,id,id)/(1+commitments(o)*.15),coverP=Math.min(1.3,power/danger),scale=power/(home+power);
+      const trust=clamp(rel(id,o)/85+trustOf(id,o)/100-grievance(id,o)/65+subRepOf(o),-1,1),cost=1+Math.max(0,n.exp-n.inc)/Math.max(1,n.inc);
+      const stay=pressure*coverP*scale*(prot<0?.3:1)+trust*.45-.72*pride-.15*cost+(n.loy-50)/200+.15;
+      if(stay<.45){dlog(n.name,'leaveProtection',ov.name,'protectorate',{stay:r2(stay),pressure:r2(pressure),pride:r2(pride),cover:r2(coverP),need:r2(threat.need),loy:Math.round(n.loy)});leaveProtection(id)}
+      return}
+    // tribute is re-judged as it was chosen (securityChoice): the peace it buys from a patron that would otherwise menace,
+    // against pride, cost and resentment
+    {const pa=persona(id),home=Math.max(1,sidePower(id)),danger=Math.max(1,projPower(o,id,id)),menace=Math.min(5,danger/home)*Math.max(.2,hostility(id,o));
+      const pressure=Math.log1p(menace)*(1+pa.caution*.5)+n.exh*.6,pride=independence(id)+Math.log1p(home/danger)*.5,scale=danger/(home+danger);
+      const route=routeBetween(id,o),trade=route&&!route.blk?.2:0,cost=1+Math.max(0,n.exp-n.inc)/Math.max(1,n.inc);
+      const stay=pressure*scale+trade-.45*pride-.24*cost-.3*pa.vengeance+(n.loy-50)/200+.15;
+      if(stay<.45){dlog(n.name,'leaveProtection',ov.name,'tributary',{stay:r2(stay),menace:r2(menace),pride:r2(pride),loy:Math.round(n.loy)});leaveProtection(id)}}
   }}
 // AI: dependency as a course of action, from both sides
 // Compare the security gained from each offer with the cost of surrendering
 // autonomy. The current arrangement (or independence) wins ties.
-function securityChoice(n){
+function securityChoice(n){return judging(()=>securityChoiceNow(n))}
+function securityChoiceNow(n){
   const id=n.id,old=n.overlord,sec=securityNeed(id,old),enemy=sec.who;
   if(enemy<0||subjectsOf(id).length||isFedFollower(id))return null;
   const pa=persona(id),home=Math.max(1,sidePower(id)),wars=defensiveWars(id);
@@ -1905,14 +1925,14 @@ function securityChoice(n){
   const incumbent=old>=0&&n.subType!=='tributary'?projPower(old,id,id)*(invaded&&!atWar(old,enemy)?.15:1):0;
   let high=Math.min(1,(guaranteed+incumbent)/danger)*pressure+(old>=0?n.loy/100:.45),best=null;
   function consider(x,kind,value){
-    if(value>high){high=value;best={x,kind,value}}
+    if(value>high){best={x,kind,value,high:best?best.high:high};high=value}
   }
   const candidates=new Set([enemy,...protectorCands(id)]);if(old>=0)candidates.add(old);
   for(const x of candidates){
     const p=nations[x];if(!p?.alive||x===id||p.overlord>=0||isFedFollower(x)||atWar(id,x)||subAskAllowed(id,x)||x===player&&G.pending)continue;
     if(old>=0&&x!==old&&!switchAllowed(n))continue;
-    const power=projPower(x,id,id),cover=Math.min(1.3,power/danger),scale=power/(home+power);
-    const trust=clamp(rel(id,x)/85+trustOf(id,x)/100-grievance(id,x)/65,-1,1);
+    const power=projPower(x,id,id)/(x===enemy?1:1+commitments(x)*.15),cover=Math.min(1.3,power/danger),scale=power/(home+power);
+    const trust=clamp(rel(id,x)/85+trustOf(id,x)/100-grievance(id,x)/65+subRepOf(x),-1,1);
     const route=routeBetween(id,x),trade=route&&!route.blk?.2:0;
     const cost=1+Math.max(0,n.exp-n.inc)/Math.max(1,n.inc);
     if(x===enemy){
@@ -1940,7 +1960,7 @@ function securityChoice(n){
   return best
 }
 function considerSecurity(n){
-  const c=securityChoice(n);if(!c)return false;
+  const c=securityChoice(n);if(!c)return false;if(G.dipLog)dlog(n.name,'security',c.kind,nations[c.x].name,{v:r2(c.value),high:r2(c.high),need:r2(securityNeed(n.id,n.overlord).need),threat:nations[securityNeed(n.id,n.overlord).who]?.name,prov:(G.provsOf[n.id]||[]).length,old:n.overlord>=0?n.subType:'-'});
   const {x,kind}=c,id=n.id;
   if(kind==='ally'){
     if(x===player)return allianceOfferModal(id);
@@ -2025,6 +2045,7 @@ function giveLandModal(p){const P=player,n=nations[P];const adj=new Set();for(co
    leader's ambition. Cohesion rises and falls with that; low cohesion means members leave and the body dissolves. */
 const ORG={confMin:1.1,fedMin:1.7,levy:.05,grantBack:.8,unifyYears:10,unifyCoh:85,dissolve:15};
 const ORG_NAME={conf:'Confederation',fed:'Federation'};
+const ORG_GAIN=.15; // what a change of status must be expected to gain before a government bothers: the pull of the status quo
 const orgOf=id=>(G?.orgs||[]).find(o=>o.members.has(id));
 const fedOf=id=>{const o=orgOf(id);return o&&o.kind==='fed'?o:null};
 function fedFollowers(x){const o=fedOf(x);return o&&o.lead===x?[...o.members].filter(m=>m!==x&&nations[m].alive):[]}
@@ -2044,13 +2065,59 @@ function makeOrg(kind,lead,others){
   if(!canOrganise(lead))return null;
   others=[...new Set(others)].filter(m=>m!==lead&&canOrganise(m)&&!atWar(lead,m));
   if(!others.length)return null;
-  G.orgs=G.orgs||[];const o={id:(G.orgNo=(G.orgNo||0)+1),kind,lead,members:new Set([lead,...others]),coh:55,since:G.day,hi:0,name:orgName(kind,lead,others)};
+  G.orgs=G.orgs||[];const o={id:(G.orgNo=(G.orgNo||0)+1),kind,lead,members:new Set([lead,...others]),coh:55,since:G.day,hi:0,jd:{},name:orgName(kind,lead,others)};
   G.orgs.push(o);politicalChange();tally('org_'+kind);const pl=o.members.has(player);addLog(`${[...o.members].map(m=>cref(nations[m])).join(', ')} found the ${o.name} (${kind==='fed'?'a federation':'a confederation'}).`,pl?'good':'info',pl);return o}
-function leaveOrg(id,o,why){o.members.delete(id);politicalChange();if(o.lead===id)o.lead=[...o.members].sort((a,b)=>armyPower(b)-armyPower(a))[0]??-1;tally('orgLeave');
+function leaveOrg(id,o,why,desert){if(desert){tally('orgQuit');const fight=[...o.members].some(m=>m!==id&&G.wars.some(w=>w.def.has(m)));for(const m of o.members)if(m!==id)memo(m,id,'deserted',fight?-8:-4)}
+  if(o.jd)delete o.jd[id];o.members.delete(id);politicalChange();if(o.lead===id)o.lead=[...o.members].sort((a,b)=>armyPower(b)-armyPower(a))[0]??-1;tally('orgLeave');
   if(why)addLog(`${cref(nations[id])} leaves the ${o.name}${why===true?'':': '+why}.`,id===player||o.members.has(player)?'info':'info',id===player||o.members.has(player));if(o.members.size<2)dissolveOrg(o)}
 function dissolveOrg(o,why){const i=(G.orgs||[]).indexOf(o);if(i<0)return;G.orgs.splice(i,1);politicalChange();tally('orgEnd');addLog(`The ${o.name} is dissolved${why?': '+why:''}.`,'info',[...o.members].includes(player))}
-// would t join org o (t's view) and do the members want t (their view, averaged)?
-function joinWanted(t,o){const need=o.kind==='fed'?ORG.fedMin:ORG.confMin;return orgAffinity(t,o)>need&&[...o.members].reduce((s,m)=>s+affinity(m,t),0)/o.members.size>need-.3}
+/* ---- judging membership ----
+   Every nation, computer or player, is judged by the same weighing of what a body gives and what it takes:
+   real help against the danger it actually faces (beyond what its own side already covers), shared trade, kinship and trust,
+   and for an ambitious leader influence; against lost sovereignty (much more in a federation), the dangers and wars of the
+   other members it may be called to answer, and fear of a dominant or untrusted partner. Character weighs each part. */
+function dlog(...a){if(G.dipLog&&G.dipLog.length<1500)G.dipLog.push([G.day,...a])}
+const orgYears=(o,m)=>(G.day-(o.jd?.[m]??o.since))/365,r2=x=>Math.round(x*100)/100,orgParts=r=>r?Object.fromEntries(Object.entries(r).map(([k,v])=>[k,r2(v)])):null;
+function orgTrust(a,b){return clamp(rel(a,b)/80+trustOf(a,b)/80-grievance(a,b)/60-coercion(b)/8,-1,1)}
+const strongestOf=l=>l.reduce((b,x)=>armyPower(x)>armyPower(b)?x:b,l[0]);
+// the burden of standing by m: its own danger x, and the wars it is fighting now that would call on id (a league is called
+// only to defend; a federation follows its leader everywhere), as id sees their strength against `home`: the strength that
+// would answer, its own side and the partners who share the duty
+function orgDuty(id,m,inside,home,mine,fed,wm=1){let d=0;const s=securityNeed(m),x=s.who;
+  if(x>=0&&x!==id&&x!==mine&&!inside.has(x)&&!allied(id,x))d+=Math.min(1.5,s.need)/1.5*Math.min(1.5,aiOutlook(id,x)/home)*.5;
+  for(const e of G.enemies[m]){if(e===id||atWar(id,e)||inside.has(e))continue;if(!fed){const w=warOf(m,e);if(!w||!w.def.has(m))continue}d+=Math.min(1.5,aiOutlook(id,e)/home)*.3*wm}return d}
+// what id expects from one body with `others` (id excluded), of this kind, led by lead. aff may supply affinities already computed.
+// yrs: how long id has belonged to it (a member judging whether to stay); shared institutions grow familiar, so what was given up
+// weighs less as the years pass, and a member true to its word does not walk out while a partner is fighting a war
+function orgValue(id,others,kind,lead,aff=affinity,yrs=-1){
+  const k=others.length;if(!k)return{v:0};
+  const pa=persona(id),fed=kind==='fed',sec=securityNeed(id),who=sec.who,home=Math.max(1,sidePower(id)),T=who>=0?Math.max(1,projPower(who,id,id)):0,inside=new Set(others),mine=armyPower(id);
+  let help=0,duty=0,trade=0,compat=0,tot=mine,dom=-1,domP=mine;const habit=yrs<0?0:Math.min(1,yrs/15),wm=yrs<0?1:1-.75*pa.honour;
+  for(const m of others){const p=armyPower(m);tot+=p;if(p>domP){domP=p;dom=m}
+    compat+=aff(id,m);if(routeBetween(id,m))trade+=.15;
+    if(T&&m!==who)help+=(fed?Math.min(1,.4+.6*reach(m,id,id)):willDefend(m,id,who,id))*projPower(m,id,id)*(allied(id,m)?.5:1);
+  }
+  {const share=home+(tot-mine)*.6;for(const m of others)duty+=orgDuty(id,m,inside,share,who,fed,wm)}
+  const r={};
+  r.security=T?(Math.min(1,(home+help)/T)-Math.min(1,home/T))*Math.min(3,sec.need)*(.6+.7*pa.caution):0;
+  r.compat=compat/k*.18+habit*.12;r.trade=Math.min(.45,trade);
+  r.prestige=lead===id?pa.ambition*(fed?1.1:.6)*Math.min(1,mine/Math.max(1,tot)*1.5)*Math.min(1,.34+k/3):0;
+  r.sovereignty=(independence(id)*(fed?(lead===id?.3:1.05):(lead===id?.2:.38))+(fed&&lead!==id?.12:0))*(1-.4*habit);
+  r.duty=duty*(fed?1:.6)*(.35+.4*pa.caution+.25*pa.honour);
+  const d=fed?lead:dom;r.fear=0;if(d>=0&&d!==id){const sh=(fed?armyPower(lead):domP)/Math.max(1,tot);r.fear=Math.max(0,sh-(fed?.25:.45))*(1.1-orgTrust(id,d))*(fed?1:1.3)}
+  r.noise=(hash01(id*131+Math.max(0,lead),G.day>>7,29)-.5)*(.9-.15*aiIQ(id))*.4;
+  r.v=r.security+r.compat+r.trade+r.prestige-r.sovereignty-r.duty-r.fear+r.noise;return r}
+// what admitting t means to member m: help against m's own danger, t's dangers and wars, kinship and trade, a shift in power
+function admitValue(m,t,o,tot){const pa=persona(m),fed=o.kind==='fed',sec=securityNeed(m),who=sec.who,home=Math.max(1,sidePower(m));
+  let v=affinity(m,t)*.18+(routeBetween(m,t)?.15:0)+(hash01(m*131+t,G.day>>7,31)-.5)*(.9-.15*aiIQ(m))*.3;
+  if(who===t)v-=1.5;else if(who>=0)v+=Math.min(1,(fed?Math.min(1,.4+.6*reach(t,m,m)):willDefend(t,m,who,m))*projPower(t,m,m)/Math.max(1,projPower(who,m,m)))*Math.min(3,sec.need)*(.4+.5*pa.caution);
+  v-=orgDuty(m,t,o.members,home+(tot-armyPower(m))*.6,who,fed)*(fed?1:.6)*(.35+.4*pa.caution+.25*pa.honour);
+  const sh=armyPower(t)/Math.max(1,tot+armyPower(t));if(!(fed&&m===o.lead)&&sh>.45)v-=(sh-.45)*(1.1-orgTrust(m,t))*1.3;
+  if(fed&&m===o.lead)v+=pa.ambition*.25;return v}
+// the members vote; in a federation the leader, who will answer for the newcomer's foreign policy, must agree
+function admissionVote(o,t){const ms=[...o.members].filter(m=>nations[m].alive);if(!ms.length||ms.some(m=>atWar(t,m)))return false;let tot=0;for(const m of ms)tot+=armyPower(m);
+  let sum=0;for(const m of ms){const v=admitValue(m,t,o,tot);if(o.kind==='fed'&&m===o.lead&&v<=0)return false;sum+=v}return sum/ms.length>0}
+function orgWhy(r){const c=[['sovereignty','it values its independence more than what the union offers'],['duty','it fears being drawn into conflicts that are not its own'],['fear','it does not trust the strongest partner not to dominate it']].sort((a,b)=>r[b[0]]-r[a[0]])[0];return r[c[0]]>.3?c[1]:'it would gain too little from it'}
 function orgMonth(){for(const _ of orgSteps());}
 function* orgSteps(){if(!G.orgs||!G.orgs.length)return;
   for(const o of G.orgs.slice()){yield;for(const m of [...o.members])if(!nations[m].alive||nations[m].overlord>=0&&nations[m].subType!=='tributary'){o.members.delete(m);politicalChange()}if(o.members.size<2){dissolveOrg(o);continue}
@@ -2058,15 +2125,40 @@ function* orgSteps(){if(!G.orgs||!G.orgs.length)return;
       const lead=[...o.members].sort((a,b)=>armyPower(b)-armyPower(a))[0];
       if(o.lead!==lead){o.lead=lead;dirty=true}
     }
-    const ms=[...o.members];let aff=0,pairs=0,war=false;for(const a of ms)for(const b of ms)if(a<b){aff+=(affinity(a,b)+affinity(b,a))/2;pairs++;if(atWar(a,b))war=true}aff/=Math.max(1,pairs);
+    const ms=[...o.members],A=new Map();let aff=0,pairs=0,war=false;for(const a of ms)for(const b of ms)if(a<b){const x=affinity(a,b),y=affinity(b,a);A.set(a*8192+b,x);A.set(b*8192+a,y);aff+=(x+y)/2;pairs++;if(atWar(a,b))war=true}aff/=Math.max(1,pairs);
+    const affC=(a,b)=>A.get(a*8192+b)??affinity(a,b),val=new Map();let mv=0;judging(()=>{for(const m of ms){const r=orgValue(m,ms.filter(x=>x!==m),o.kind,o.lead,affC,orgYears(o,m));val.set(m,r);mv+=r.v}});mv/=ms.length;
     const pw=ms.map(m=>armyPower(m)),tot=pw.reduce((s,x)=>s+x,0)||1,dom=Math.max(...pw)/tot;
-    let tg=40+aff*14-(o.kind==='conf'&&dom>.6?(dom-.6)*60:0)-(war?40:0);if(o.kind==='fed'){const k=natIdent(o.lead);tg+=ms.filter(m=>natIdent(m)===k).length/ms.length*12}
+    let tg=40+aff*9+clamp(mv,-2,2)*12-(o.kind==='conf'&&dom>.6?(dom-.6)*60:0)-(war?40:0);if(o.kind==='fed'){const k=natIdent(o.lead);tg+=ms.filter(m=>natIdent(m)===k).length/ms.length*12}
     o.coh=clamp(o.coh+(tg-o.coh)*.06,0,100);
     if(o.kind==='fed'){let pool=0;for(const m of ms){const n=nations[m];const x=Math.max(0,n.inc)*ORG.levy;if(x>0){addGold(n,-x,'levy');pool+=x}}const each=pool*ORG.grantBack/ms.length;for(const m of ms)addGold(nations[m],each,'fed');
       o.hi=o.coh>=ORG.unifyCoh?o.hi+1:0;if(o.hi>=ORG.unifyYears*12&&G.day-o.since>ORG.unifyYears*365&&tryUnify(o))continue}
     if(o.coh<ORG.dissolve){dissolveOrg(o,'it no longer holds together');continue}
-    for(const m of ms){if(!o.members.has(m)||m===player)continue;if(orgAffinity(m,o)<(o.kind==='fed'?.6:.2)&&o.coh<45&&rnd()<.25){const lead=o.lead;leaveOrg(m,o,'its interests lie elsewhere');
-      if(o.kind==='fed'&&lead!==m&&isAI(lead)&&persona(lead).ambition>.6&&sidePower(lead)>seenArmyPower(lead,m)*2.5&&rnd()<.4){tally('secessionWar');declareWar(lead,m,false,true,'force',{type:'reunify'})}break}}}}
+    // a member leaves when the body has stopped paying for what it costs, more readily the worse it is and the weaker the body; honour holds it longer
+    // each member's judgement moves slowly, so a passing crisis does not undo a long partnership but a lasting one does
+    const ev=o.ev||(o.ev={});for(const k in ev)if(!o.members.has(+k))delete ev[k];let gone=false;
+    for(const m of ms){const r=val.get(m);ev[m]=ev[m]==null?r.v:ev[m]*.85+r.v*.15;if(!o.members.has(m)||m===player)continue;const bar=-ORG_GAIN-.3*persona(m).honour;if(ev[m]>=bar)continue;
+      if(rnd()<clamp((bar-ev[m])*.6+(o.coh<45?.15:0),.05,.6)){const lead=o.lead;dlog(nations[m].name,'leave',o.name,orgParts(r),r2(ev[m]));delete ev[m];leaveOrg(m,o,'its interests lie elsewhere',true);gone=true;
+      if(o.kind==='fed'&&lead!==m&&isAI(lead)&&persona(lead).ambition>.6&&sidePower(lead)>seenArmyPower(lead,m)*2.5&&rnd()<.4){tally('secessionWar');declareWar(lead,m,false,true,'force',{type:'reunify'})}break}}
+    if(!gone&&G.orgs.includes(o)&&o.kind==='conf'&&o.lead!==player&&isAI(o.lead)&&diploTurn(nations[o.lead]))tryDeepen(o)}}
+/* ---- a confederation may become a federation ----
+   Only when its leader judges a federation better than the league and every member, weighing the same things for itself,
+   agrees. A refusal changes nothing else; the question returns only once the league has changed or after many years. */
+const deepenSig=o=>o.lead+':'+[...o.members].sort((a,b)=>a-b).join(',');
+// both forms are judged as fresh commitments, so a league's age alone never tips the answer
+function deepenGain(o,m){const ms=[...o.members].filter(x=>x!==m),f=orgValue(m,ms,'fed',o.lead),c=orgValue(m,ms,'conf',o.lead);return{d:f.v-c.v,f,c}}
+function deepenAllowed(o){const since=G.day-(o.deepenAt??-1e9);return since>=1095&&(o.deepenSig!==deepenSig(o)||since>=3650)}
+function tryDeepen(o){if(!deepenAllowed(o))return false;const L=deepenGain(o,o.lead);if(L.d<=.25)return false;return proposeDeepen(o)}
+function proposeDeepen(o){const sig=deepenSig(o);if(o.members.has(player)&&o.lead!==player&&G.pending)return false;o.deepenAt=G.day;o.deepenSig=sig;tally('orgDeepenAsk');
+  const no=[];for(const m of o.members){if(m===o.lead||m===player)continue;const g=deepenGain(o,m);dlog(nations[m].name,'deepenVote',o.name,g.d>ORG_GAIN*.5,{fed:orgParts(g.f),conf:orgParts(g.c)});if(g.d<=ORG_GAIN*.5)no.push(m)}
+  const mine=o.members.has(player);
+  if(no.length){addLog(`${cref(nations[o.lead])} proposes turning the ${o.name} into a federation. ${no.map(m=>cref(nations[m])).join(', ')} ${no.length>1?'refuse':'refuses'}, so it remains a confederation.`,'info',mine);if(o.lead===player)toast('Not every member agrees. The league remains a confederation.','bad');return false}
+  if(mine&&o.lead!==player){G.pending=true;running=false;syncSpeed();
+    modal('Become a federation?',`<p>${esc(cref(nations[o.lead]))} proposes turning the ${esc(o.name)} into a federation under its leadership. The other members agree.</p><p class="muted small">A federation has one foreign policy, set by its leader, and a ${Math.round(ORG.levy*100)}% levy shared back as grants. After long, high cohesion it may unify into one nation. If you refuse, it remains a confederation.</p>`,
+      [['Remain a confederation',()=>{G.pending=false;addLog(`You refuse to turn the ${o.name} into a federation. It remains a confederation.`,'info')}],['Agree',()=>{G.pending=false;if(G.orgs.includes(o)&&o.kind==='conf'&&deepenSig(o)===sig)deepenOrg(o)}]]);return true}
+  deepenOrg(o);return true}
+function deepenOrg(o){o.kind='fed';o.name=orgName('fed',o.lead,[...o.members].filter(m=>m!==o.lead));o.since=G.day;o.hi=0;politicalChange();tally('orgDeepen');
+  addLog(`The members of the league agree on a common foreign policy: it becomes the ${o.name}, led by ${cref(nations[o.lead])}.`,o.members.has(player)?'good':'info',o.members.has(player))}
+function playerDeepen(o){if(o.lead!==player||o.kind!=='conf')return;const since=G.day-(o.deepenAt??-1e9);if(since<365)return toast(`You proposed this recently. Wait ${Math.ceil((365-since)/30)} more months.`,'bad');proposeDeepen(o)}
 function tryUnify(o){const ms=[...o.members].filter(m=>m!==o.lead);if(ms.some(m=>m!==player&&affinity(m,o.lead)<ORG.fedMin+.3))return false;
   if(ms.includes(player)){
     if(!G.pending&&G.day-(o.voteAt??-1e9)>=365){
@@ -2081,14 +2173,24 @@ function tryUnify(o){const ms=[...o.members].filter(m=>m!==o.lead);if(ms.some(m=
 function unifyOrg(o){const ms=[...o.members].filter(m=>m!==o.lead);tally('unify');const L=nations[o.lead];
   addLog(`The ${o.name} unifies: ${ms.map(m=>cref(nations[m])).join(', ')} join ${cref(L)} as one nation.`,'info',true);dissolveOrg(o);for(const m of ms){const ae=L.ae;annex(o.lead,m,true);L.ae=ae}}
 // AI: found, join or invite, as one course of action among others
-function aiOrgs(n){const id=n.id;if(!diploTurn(n)||n.overlord>=0&&n.subType!=='tributary'||G.enemies[id].size)return;const pa=persona(id);const mine=orgOf(id);if(mine)return;
-  const cands=protectorCands(id).filter(c=>nations[c].alive&&nations[c].overlord<0&&!atWar(id,c));
-  // an existing body nearby
-  const near=new Set();for(const c of cands){const o=orgOf(c);if(o)near.add(o)}for(const o of near)if(joinWanted(id,o)&&rnd()<.5){admitMember(o,id);return}
+function aiOrgs(n){return judging(()=>aiOrgsNow(n))}
+function aiOrgsNow(n){const id=n.id;if(!diploTurn(n)||n.overlord>=0&&n.subType!=='tributary'||G.enemies[id].size)return;const pa=persona(id);if(orgOf(id))return;
+  const cands=protectorCands(id).filter(c=>nations[c].alive&&nations[c].overlord<0&&!atWar(id,c));n.orgAsk=n.orgAsk||{};
+  // an existing body nearby: worth joining, and would its members have us?
+  const near=new Set();for(const c of cands){const o=orgOf(c);if(o&&G.day-(n.orgAsk['o'+o.id]??-9999)>=365)near.add(o)}
+  let best=null;for(const o of near){const ms=[...o.members].filter(m=>nations[m].alive);if(!ms.length)continue;const r=orgValue(id,ms,o.kind,o.kind==='fed'?o.lead:strongestOf([...ms,id]));if(r.v>ORG_GAIN&&(!best||r.v>best.r.v))best={o,r}}
+  if(best){n.orgAsk['o'+best.o.id]=G.day;const ok=admissionVote(best.o,id);dlog(n.name,'askJoin',best.o.name,ok,orgParts(best.r));if(ok){admitMember(best.o,id);return}}
   const drive=pa.honour*.4+pa.ambition*.35+(securityNeed(id).need>1?.4:0);if(rnd()>.18*drive)return;
-  const free=cands.filter(c=>!orgOf(c)&&G.day-(n.orgAsk?.[c]??-9999)>=365).map(c=>[c,affinity(id,c),c===player?Infinity:affinity(c,id)]);
-  if(pa.ambition>.5){const me=armyPower(id);const part=free.filter(x=>seenArmyPower(id,x[0])<me&&x[1]>ORG.fedMin&&x[2]>ORG.fedMin+(coercion(id)>2?.4:0)).sort((a,b)=>b[2]-a[2]).slice(0,3).map(x=>x[0]);if(part.length>=1){foundOrg('fed',id,part);return}}
-  const part=free.filter(x=>x[1]>ORG.confMin&&x[2]>ORG.confMin).sort((a,b)=>b[2]-a[2]).slice(0,4).map(x=>x[0]);if(part.length>=1)foundOrg('conf',id,part)}
+  // a new body: partners added one at a time while the founder gains and every partner gains as well
+  const free=cands.filter(c=>canOrganise(c)&&G.day-(n.orgAsk[c]??-9999)>=365).map(c=>[c,affinity(id,c)]).sort((a,b)=>b[1]-a[1]).slice(0,6).map(x=>x[0]);if(!free.length)return;
+  const me=armyPower(id);let plan=null,tried=null;
+  for(const kind of pa.ambition>.45?['conf','fed']:['conf']){
+    const pool=kind==='fed'?free.filter(c=>seenArmyPower(id,c)<me):free;let set=[],cur=0,last=null;
+    for(const c of pool){const t=[...set,c],lead=kind==='fed'?id:strongestOf([id,...t]),r=orgValue(id,t,kind,lead);if(!tried||r.v>tried.v)tried={kind,c,...r};if(r.v<=cur+.05)continue;
+      if(!t.every(x=>x===player||orgValue(x,[id,...t.filter(y=>y!==x)],kind,lead).v>ORG_GAIN))continue;set=t;cur=r.v;last=r;if(set.length>=4)break}
+    if(set.length&&cur>ORG_GAIN&&(!plan||cur>plan.v))plan={kind,set,v:cur,r:last}}
+  if(!plan){if(tried)dlog(n.name,'noFound',tried.kind,nations[tried.c].name,orgParts(tried));return}
+  for(const c of plan.set)n.orgAsk[c]=G.day;dlog(n.name,'found',plan.kind,plan.set.map(c=>nations[c].name),orgParts(plan.r));foundOrg(plan.kind,id,plan.set)}
 function foundOrg(kind,id,part){
   if(!part.includes(player))return makeOrg(kind,id,part);
   const n=nations[id];n.orgAsk=n.orgAsk||{};n.orgAsk[player]=G.day;
@@ -2104,15 +2206,15 @@ function foundOrg(kind,id,part){
 }
 // player actions (same tests as the AI)
 function proposeOrg(kind,P,t){const me=nations[P];me.orgAsk=me.orgAsk||{};if(G.day-(me.orgAsk[t]??-9999)<365)return toast('You proposed recently. Wait a year.','bad');me.orgAsk[t]=G.day;
-  const need=kind==='fed'?ORG.fedMin:ORG.confMin;if(kind==='fed'&&seenArmyPower(P,t)>armyPower(P))return toast(`${cref(nations[t])} would lead such a federation, not you. Ask to join or propose a league instead.`,'bad');
-  if(affinity(t,P)>need){makeOrg(kind,P,[t])}else toast(`${cref(nations[t])} declines: it does not share enough with you (trade, identity, threats, trust).`,'bad')}
+  if(kind==='fed'&&seenArmyPower(P,t)>armyPower(P))return toast(`${cref(nations[t])} would lead such a federation, not you. Ask to join or propose a league instead.`,'bad');
+  const r=orgValue(t,[P],kind,kind==='fed'?P:strongestOf([P,t]));if(r.v>ORG_GAIN){makeOrg(kind,P,[t])}else toast(`${cref(nations[t])} declines: ${orgWhy(r)}.`,'bad')}
 function admitMember(o,id){
   if(!canOrganise(id)||!G.orgs.includes(o)||[...o.members].some(m=>atWar(id,m)))return false;
-  o.members.add(id);politicalChange();o.coh=Math.max(0,o.coh-3);tally('orgJoin');
+  o.members.add(id);(o.jd||(o.jd={}))[id]=G.day;politicalChange();o.coh=Math.max(0,o.coh-3);tally('orgJoin');
   addLog(`${cref(nations[id])} joins the ${o.name}.`,'info',o.members.has(player))
 }
 function askJoinOrg(P,o){const me=nations[P];me.orgAsk=me.orgAsk||{};if(G.day-(me.orgAsk['o'+o.id]??-9999)<365)return toast('You asked recently. Wait a year.','bad');me.orgAsk['o'+o.id]=G.day;
-  if([...o.members].reduce((s,m)=>s+affinity(m,P),0)/o.members.size>(o.kind==='fed'?ORG.fedMin:ORG.confMin)-.3){admitMember(o,P)}else toast(`The members of the ${o.name} vote against admitting you.`,'bad')}
+  if(admissionVote(o,P)){admitMember(o,P)}else toast(`The members of the ${o.name} vote against admitting you.`,'bad')}
 // a league member is attacked: each partner decides whether to stand by it (called from declareWar)
 function confCall(w,a,t,called=new Set()){const o=orgOf(t);if(!o||o.kind!=='conf'||o.members.has(a))return;for(const m of o.members){if(m===t||called.has(m)||w.def.has(m)||w.att.has(m)||!nations[m].alive||truceYoung(m,a))continue;
     called.add(m);
@@ -2487,8 +2589,10 @@ function reachCalc(a,b,view=a){const L=v=>({land:v,sea:0});if(a===b)return L(1);
   if(hasSeaAccess(a)&&hasSeaAccess(b)){const np=seenNavy(view,a);let nb=seenNavy(view,b);for(const x of nations[b].allies||[])nb+=seenNavy(view,x)*.5;sea=clamp(np/(np+nb+40),0,1)*.9*clamp(1.15-d/4500,.2,1)}
   return {land,sea}}
 let _bn=null;function divsOfNat(id){if(!_bn||_bn.g!==G||_bn.k!==G.nextDiv||_bn.n!==G.divs.length){const a=nations.map(()=>[]);for(const d of G.divs)(a[d.nat]||(a[d.nat]=[])).push(d);_bn={g:G,k:G.nextDiv,n:G.divs.length,a}}return _bn.a[id]||[]}
-function armyPower(id){let s=0;for(const d of divsOfNat(id))if(!d.dead)s+=(d.st.sa+d.st.ha*2+d.st.def*.5+d.st.bt*.5)*d.str*(.5+d.org/Math.max(1,d.st.org)*.5);return s}
-function sidePower(id){let s=armyPower(id);for(const x of subjectsOf(id))if(x.subType==='vassal')s+=armyPower(x.id);for(const a of nations[id].allies)if(nations[a].alive)s+=armyPower(a)*.5;return s}
+// PM holds strengths for the length of one judgement, in which no army changes; outside one it is null
+let PM=null;const judging=f=>{const o=PM;PM=o||new Map();try{return f()}finally{PM=o}};
+function armyPower(id){if(PM){const v=PM.get(id);if(v!==undefined)return v}let s=0;for(const d of divsOfNat(id))if(!d.dead)s+=(d.st.sa+d.st.ha*2+d.st.def*.5+d.st.bt*.5)*d.str*(.5+d.org/Math.max(1,d.st.org)*.5);if(PM)PM.set(id,s);return s}
+function sidePower(id){if(PM){const v=PM.get(-1-id);if(v!==undefined)return v}let s=armyPower(id);for(const x of subjectsOf(id))if(x.subType==='vassal')s+=armyPower(x.id);for(const a of nations[id].allies)if(nations[a].alive)s+=armyPower(a)*.5;if(PM)PM.set(-1-id,s);return s}
 
 /* ---- wars & peace ---- */
 function callChance(x,partner,enemy,defence,view=x){
@@ -2569,7 +2673,7 @@ function memo(of,about,kind,v){if(of===about||of<0||about<0)return;const n=natio
 const grievance=(of,about)=>{const m=nations[of].mem&&nations[of].mem[about];return m?m.g:0};
 const trustOf=(of,about)=>{const m=nations[of].mem&&nations[of].mem[about];return m?m.t:0};
 const remembers=(of,about,kind,days)=>{const m=nations[of].mem&&nations[of].mem[about];return m?m.ev.filter(e=>e[1]===kind&&G.day-e[0]<=days).length:0};
-function memoryMonth(){for(const n of nations){if(!n.alive)continue;if(n.coerce)n.coerce*=.985;if(!n.mem)continue;const keep=persona(n.id).vengeance;for(const k in n.mem){const m=n.mem[k];m.g*=.985+.01*keep;m.t*=.99;if(m.g<.5&&m.t<.5&&!m.ev.length)delete n.mem[k];else if(m.ev.length&&G.day-m.ev[0][0]>3650)m.ev.shift()}}}
+function memoryMonth(){for(const n of nations){if(!n.alive)continue;if(n.subRep)n.subRep*=.98;if(n.coerce)n.coerce*=.985;if(!n.mem)continue;const keep=persona(n.id).vengeance;for(const k in n.mem){const m=n.mem[k];m.g*=.985+.01*keep;m.t*=.99;if(m.g<.5&&m.t<.5&&!m.ev.length)delete n.mem[k];else if(m.ev.length&&G.day-m.ev[0][0]>3650)m.ev.shift()}}}
 const natPopCached=id=>warStats().pop[id]||0;
 // value of province p to nation nat (does not depend on who owns it now)
 function provValue(nat,p){if(!landP(p))return 0;let v=1+Math.sqrt(G.pop[p])*.25;const ci=M.prov.city[p];if(ci>=0)v+=Math.min(6,M.cities[ci][3]/250000);
@@ -3412,7 +3516,7 @@ function orgPanel(host,id,manage=false){
   panel.append(el('strong','',o.name),el('div','subline',ORG_NAME[o.kind]+' · '+Math.round(o.coh)+'% cohesion'));
   kv(panel,'Leader',cref(nations[o.lead]));
   const links=el('div','chips');for(const m of o.members)links.append(chip(m));panel.append(links);
-  if(manage&&id===player)panel.append(btn('Leave organisation',()=>{leaveOrg(id,o,true);refreshUI()},'danger'));
+  if(manage&&id===player)panel.append(btn('Leave organisation',()=>{leaveOrg(id,o,true,true);refreshUI()},'danger'));
   host.append(panel)
 }
 function politicalStats(host,id,compact=false){
@@ -3587,7 +3691,8 @@ function infoNation(host){
     {const po=orgOf(P),to=orgOf(id);
       if(!po&&!to&&!atWar(P,id)&&!meV&&!isFollower(id))row.append(btn('Propose league',()=>{proposeOrg('conf',P,id);renderInfo()},'',false,'A confederation: members stand by each other when attacked and trade 20% better. Everyone keeps their own diplomacy.'),btn('Propose federation',()=>{proposeOrg('fed',P,id);renderInfo()},'',false,'A federation led by the strongest member: one foreign policy, a 5% levy shared back as grants; after 10 years of very high cohesion it may unify.'));
       if(!po&&to&&!meV&&![...to.members].some(m=>atWar(P,m)))row.append(btn('Ask to join the '+to.name,()=>{askJoinOrg(P,to);renderInfo()}));
-      if(po&&po.members.has(id))row.append(btn('Leave the '+po.name,()=>{leaveOrg(P,po,true);renderInfo()}))}
+      if(po&&po.members.has(id))row.append(btn('Leave the '+po.name,()=>{leaveOrg(P,po,true,true);renderInfo()}));
+      if(po&&po.members.has(id)&&po.kind==='conf'&&po.lead===P&&id!==P)row.append(btn('Propose a federation',()=>{playerDeepen(po);renderInfo()},'',false,'Every member must agree. The league becomes a federation under your leadership: one foreign policy and a shared levy.'))}
     row.append(btn('Send gift (50 gold)',()=>{if(nations[P].gold<50)return toast('Not enough gold.','bad');payGold(P,id,50,'gift');addRel(P,id,15);toast(`Relations with ${cref(n)} improve.`,'good');renderInfo()}));
     if(!meV&&!isFedFollower(P)&&!isFollower(id)&&!sameBloc(P,id)&&!allied(P,id)&&!n.guar?.has(P)){
       const wait=subAskAllowed(P,id);

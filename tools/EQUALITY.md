@@ -22,7 +22,7 @@ The table records the paths found during review. It is an audit of shared mechan
 | Switch overlord | Via protection requests | `subjectMonth` | `SWITCH_GAP` (10 years) for both |
 | Ask overlord for aid | Gold and troop requests for all three types | `aiAskOverlord` (invaded → troops, broke → gold) | `overlordAid` → player choice or `overlordGives` (loyalty, relations, treasury, honour, shared war); 180-day cooldown |
 | Annex a vassal | Button | `aiMonth` (loyal vassals, after a warning to a player vassal) | `annex` (infamy by size) |
-| Confederation / federation | Found, ask to join, leave, vote on unification | `aiOrgs` | `makeOrg`, `admitMember`, `leaveOrg`, `orgMonth`. AI evaluates mutual affinity. The player supplies their own vote. |
+| Confederation / federation | Found, ask to join, leave, propose turning a league you lead into a federation, vote on deepening and unification | `aiOrgs`, `orgSteps` (leaving, `tryDeepen`) | `makeOrg`, `admitMember`, `leaveOrg`, `proposeDeepen`, `orgMonth`. Computer nations answering a proposal use `orgValue`, the same judgement they use for their own decisions. Admission uses `admissionVote` for either controller. The player supplies their own votes and is never moved or removed automatically. |
 | Trade route | Open from Diplomacy | `aiTrade` | `routeWhy`, `routeAccepts`, `openRoute`, paths/tolls in `tradeMonth` |
 | Close borders to a nation's trade | Button | `aiTrade` (bitter enemies) | `toggleTransit` |
 | Fund separatists | Button | `aiSepAid` | `toggleSepAid`, `sepMonth` (cost, discovery chance) |

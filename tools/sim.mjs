@@ -157,12 +157,31 @@ const METRIC_FNS = `
     const gold = alive.map(n=>n.gold).sort((a,b)=>a-b);
     return { year: 1900 + Math.floor(G.day/365.25), alive: alive.length, top: sizes.slice(0,5).map(x=>x.prov), top5share:+top5share.toFixed(3), tiny,
       wars: G.wars.length, subjects: subs, divs: G.divs.length, liveDivs: G.divs.filter(d=>!d.dead).length, fleets:(G.fleets||[]).length,
-      medianGold: gold.length? Math.round(gold[gold.length>>1]):0, coherence: S.coherence(), orgs: (G.orgs||[]).length };
+      medianGold: gold.length? Math.round(gold[gold.length>>1]):0, coherence: S.coherence(), orgs: (G.orgs||[]).length,
+      feds: (G.orgs||[]).filter(o=>o.kind==='fed').length, inOrg: alive.filter(n=>orgOf(n.id)).length, orgSizes: (G.orgs||[]).map(o=>o.members.size).sort((a,b)=>b-a),
+      free: alive.filter(n=>n.overlord<0&&!orgOf(n.id)&&!subjectsOf(n.id).length).length, overlords: alive.filter(n=>subjectsOf(n.id).length).length };
   };
   S.trackWars = function(){
     const now = new Set();
-    for(const w of G.wars){ now.add(w.id); if(!S.wars.has(w.id)) S.wars.set(w.id, {start:w.start, size:w.att.size+w.def.size}) }
-    for(const [id,info] of S.wars){ if(!now.has(id)){ S.ended.push({id, dur:G.day-info.start, size:info.size}); S.wars.delete(id) } }
+    for(const w of G.wars){ now.add(w.id); const n=w.att.size+w.def.size; const x=S.wars.get(w.id); if(!x) S.wars.set(w.id, {start:w.start, size:n, peak:n}); else if(n>x.peak) x.peak=n }
+    for(const [id,info] of S.wars){ if(!now.has(id)){ S.ended.push({id, dur:G.day-info.start, size:info.size, peak:info.peak}); S.wars.delete(id) } }
+  };
+  // what each nation that existed at the start did politically, sampled monthly
+  S.status = new Map();
+  S.trackStatus = function(){
+    for(const n of nations){ if(!n.alive) continue; let s=S.status.get(n.id); if(!s){ if(G.day>2) continue; s={org:0,fed:0,sub:0,lord:0,months:0,p0:(G.provsOf[n.id]||[]).length,inc0:n.inc||0}; S.status.set(n.id,s) }
+      s.months++; const o=orgOf(n.id); if(o){s.org++; if(o.kind==='fed')s.fed++} if(n.overlord>=0)s.sub++; if(subjectsOf(n.id).length)s.lord++ }
+  };
+  S.politics = function(){
+    const alive=nations.filter(n=>n.alive), inc=alive.map(n=>n.inc||0).sort((a,b)=>a-b), rank=v=>inc.filter(x=>x<=v).length/Math.max(1,inc.length);
+    const cats={independent:[],orgMember:[],subject:[],overlord:[]};
+    for(const [id,s] of S.status){ const n=nations[id]; const share=k=>s[k]/Math.max(1,s.months);
+      const c=share('sub')>.25?'subject':share('lord')>.25?'overlord':share('org')>.25?'orgMember':share('org')+share('sub')+share('lord')<.1?'independent':null; if(!c) continue;
+      cats[c].push({alive:n.alive, prov:(G.provsOf[id]||[]).length, p0:s.p0, inc:n.alive?n.inc||0:0, rank:n.alive?rank(n.inc||0):0}) }
+    const out={}; for(const [k,l] of Object.entries(cats)){ const live=l.filter(x=>x.alive); const med=a=>{const t=[...a].sort((x,y)=>x-y);return t.length?t[t.length>>1]:0};
+      out[k]={n:l.length, survived:live.length, medGrowth:+med(live.map(x=>x.prov/Math.max(1,x.p0))).toFixed(2), medIncRank:+med(live.map(x=>x.rank)).toFixed(2), inTop10Income:live.filter(x=>x.rank>=1-10/Math.max(1,inc.length)).length} }
+    const top=alive.slice().sort((a,b)=>(b.inc||0)-(a.inc||0)).slice(0,10).map(n=>n.name+(n.overlord>=0?'('+n.subType[0]+')':orgOf(n.id)?'(o)':subjectsOf(n.id).length?'(L)':'(i)'));
+    return {cats:out, top10Income:top};
   };
   S.trackBirths = function(){
     for(const n of nations){ if(!S.born.has(n.id)) S.born.set(n.id, {day:G.day, init:(G.provsOf[n.id]||[]).length, max:0, dead:null, initial: G.day<2}) }
@@ -181,6 +200,7 @@ export async function run(opts) {
   flush();
   E(`{const o=addNation("Observer",-1);initNation(o);o.alive=false;G.enemies[o.id]=new Set();player=o.id;running=false;indexDivs();G.planLog=[]}`);
   if(opts.fog) E('G.fog=true');
+  E('G.dipLog=[]');
   const S = E(METRIC_FNS);
   // Capture accepted requests without consuming any random numbers or saving a game log.
   E(`(()=>{
@@ -211,7 +231,7 @@ export async function run(opts) {
     try { E('dayTick()') } catch (e) { err = { day: d, msg: String(e && e.stack || e) }; break }
     timeDay.push(performance.now() - t);
     S.trackWars();
-    if (d % 30 === 0 || d === days - 1) { S.trackBirths(); const drift = Math.abs(goldSum() - g0 - (flow() - f0)); if (drift > maxDrift) maxDrift = drift }
+    if (d % 30 === 0 || d === days - 1) { S.trackBirths(); S.trackStatus(); const drift = Math.abs(goldSum() - g0 - (flow() - f0)); if (drift > maxDrift) maxDrift = drift }
     if (d % 365 === 364) {
       const snap = S.snapshot(); S.yearly.push(snap);
       if (opts.memory) {
@@ -233,10 +253,12 @@ export async function run(opts) {
     error: err,
     treasuryDrift: +maxDrift.toFixed(3),
     perf: { totalMs: Math.round(total), msPerDay: +avg(timeDay).toFixed(3), p95Day: pct(timeDay, .95), maxDay: +Math.max(...timeDay).toFixed(1), msPerMonth: +avg(S.ms.month).toFixed(2), p95Month: pct(S.ms.month, .95), heapMB: Math.round(process.memoryUsage().heapUsed / 1e6) },
-    wars: { ended: durs.length, active: S.wars.size, medianDays: durs[durs.length >> 1] || 0, p90Days: durs[Math.floor(durs.length * .9)] || 0, over900: durs.filter(x => x > 900).length, endReasons: E('JSON.stringify(G.warEndStats||{})') },
+    wars: { peakMedian: pct(S.ended.map(x=>x.peak),.5), peakP90: pct(S.ended.map(x=>x.peak),.9), peakMax: Math.max(0,...S.ended.map(x=>x.peak)), peak10plus: S.ended.filter(x=>x.peak>=10).length, ended: durs.length, active: S.wars.size, medianDays: durs[durs.length >> 1] || 0, p90Days: durs[Math.floor(durs.length * .9)] || 0, over900: durs.filter(x => x > 900).length, endReasons: E('JSON.stringify(G.warEndStats||{})') },
     births: { count: births.length, avgInit: +avg(births.map(b => b.init)).toFixed(1), maxInit: Math.max(0, ...births.map(b => b.init)), survived: births.filter(b => b.dead === null).length, grewTo20: births.filter(b => b.max >= 20).length },
     navy: E('JSON.stringify({landings:G.landN||0,stat:G.navStat||{},transports:G.fleets.filter(f=>!f.dead).reduce((s,f)=>s+(f.ships.tr||0),0)})'),
     pacts: S.pacts,
+    politics: S.politics(),
+    dipLog: E('JSON.stringify(G.dipLog||[])'),
     tally: E('JSON.stringify(G.tally||{})'),
     plans: E('JSON.stringify((G.planLog||[]).slice(0,400).map(x=>[x[0],nations[x[1]].name,x[2],x[3]]))'),
     final: S.yearly[S.yearly.length - 1] || null,

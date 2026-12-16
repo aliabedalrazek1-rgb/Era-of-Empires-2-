@@ -348,8 +348,12 @@ const PLAIN=`
     return ''};`;
 scenario('fast lookups equal plain searches through two years of wars, subjects and collapses',PLAIN+`
   G.fog=true;player=-1;nations.forEach(n=>n.gold+=500);
-  for(let i=0;i<730;i++){dayTick();if(i%11===0){const e=agree();if(e){console.log(e,G.day);return false}}}
-  return nations.some(n=>!n.alive)&&nations.some(n=>n.alive&&n.overlord>=0)`);
+  for(let i=0;i<730;i++){dayTick();
+    // a collapse is part of what is checked; whether one happens by itself depends on the campaign, so one is caused here
+    if(i===400&&!nations.some(n=>!n.alive)){const v=nations.filter(n=>n.alive&&neighbours(n.id).length).sort((x,y)=>G.provsOf[x.id].length-G.provsOf[y.id].length)[0];annex(neighbours(v.id)[0],v.id)}
+    if(i%11===0){const e=agree();if(e){console.log(e,G.day);return false}}}
+  const dead=nations.some(n=>!n.alive),subs=nations.some(n=>n.alive&&n.overlord>=0);if(!dead||!subs)console.log('coverage: dead',dead,'subjects',subs);
+  return dead&&subs`);
 scenario('fast lookups follow single changes at once',PLAIN+`
   const ok=f=>{f();G.day++;const e=agree();if(e)console.log(e,String(f));return !e};
   const pb=G.provsOf[b].find(p=>p!==B.cap),pc=G.provsOf[c][0];
@@ -430,6 +434,66 @@ scenario('my sphere: the same picture after saving and loading',SPHERE+`
   try{setSubject(b,a,'protectorate');makeOrg('fed',c,[a,d]);const S0=scene(),k0=sphereSig();
     const r=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G,owner,waste}))));nations=r.nations;G=r.G;owner=r.owner;waste=r.waste;migrateSave();indexDivs();
     const S1=scene();return sphereSig()===k0&&S1.fill.join()===S0.fill.join()&&S1.trib.join()===S0.trib.join()&&S1.org.join()===S0.org.join()&&S1.orgs[0].lead===c}finally{mode=old}`);
+// Organisations and subjects: decisions weigh need, cost and character; the player meets the same judgements.
+const DIPLO=`
+  G.divs=[];G.fleets=[];indexDivs(true);for(const n of nations){n.allies.clear();n.mem={};n.ae=0;n.coerce=0}G.orgs=[];
+  const pers=(n,o)=>{n.pers={ambition:.5,caution:.5,honour:.5,greed:.5,navalism:.5,vengeance:.5,...o}};
+  const army=(id,k)=>mkArmy(id,nations[id].cap,{inf:k});const fresh=()=>{indexDivs(true);G.day+=1};
+  const [t,e,p]=[a,...neighbours(a).filter(x=>nations[x].alive&&nations[x].overlord<0)].slice(0,3);
+  if(e==null||p==null)return false;const T=nations[t];`;
+scenario('diplomacy: a secure, proud state declines a friendly league; a threatened one with credible partners accepts',DIPLO+`
+  pers(T,{ambition:.8,honour:.8,caution:.2});G.rel.set(rk(t,p),70);army(t,10);army(p,14);fresh(); // p would lead
+  const calm=orgValue(t,[p],'conf',strongestOf([t,p]));
+  player=p;proposeOrg('conf',p,t);const joinedCalm=!!orgOf(t);player=-1;G.orgs=[];
+  pers(T,{ambition:.3,honour:.5,caution:.8});army(e,200);army(p,150);G.rel.set(rk(t,e),-40);fresh();
+  const scared=orgValue(t,[p],'conf',strongestOf([t,p]));
+  return securityNeed(t).who===e&&calm.v<=ORG_GAIN&&!joinedCalm&&scared.v>ORG_GAIN&&scared.security>calm.security&&calm.sovereignty>scared.sovereignty`);
+scenario('diplomacy: the player proposal gets exactly the computer judgement, and admission weighs what a newcomer brings',DIPLO+`
+  army(t,20);army(p,20);army(e,60);fresh();let same=true;
+  for(const r of [-60,0,40,90]){G.orgs=[];T.orgAsk={};nations[p].orgAsk={};G.rel.set(rk(t,p),r);player=p;
+    const want=orgValue(t,[p],'conf',strongestOf([p,t])).v>ORG_GAIN;proposeOrg('conf',p,t);if(!!orgOf(t)!==want)same=false;player=-1}
+  G.orgs=[];const o=makeOrg('conf',t,[p]);if(!o)return false;const q=nations.find(n=>n.alive&&n.overlord<0&&!o.members.has(n.id)&&n.id!==e&&!neighbours(t).includes(n.id))?.id;if(q==null)return false;
+  army(q,20);fresh();let tot=0;for(const m of o.members)tot+=armyPower(m);const peace=admitValue(t,q,o,tot);
+  const big=nations.find(n=>n.alive&&n.id!==q&&!o.members.has(n.id)&&n.id!==e).id;army(big,400);fresh();const w=declareWar(big,q,true,true);if(!w)return false;tot=0;for(const m of o.members)tot+=armyPower(m);
+  const war=admitValue(t,q,o,tot);player=-1;const vote=admissionVote(o,q),plain=[...o.members].reduce((s,m)=>s+admitValue(m,q,o,tot),0)/o.members.size>0;
+  return same&&war<peace&&vote===plain`);
+scenario('diplomacy: a member leaves a body that no longer serves it, but not over one bad month',DIPLO+`
+  const q=neighbours(p).find(x=>x!==t&&nations[x].alive&&nations[x].overlord<0&&x!==e)??e;army(t,20);army(p,20);army(q,20);fresh();
+  const o=makeOrg('conf',p,[t,q]);if(!o||!o.members.has(t))return false;pers(T,{honour:.1,ambition:.9});
+  o.ev={[t]:1.2};G.rel.set(rk(t,p),-100);G.rel.set(rk(t,q),-100);T.mem[p]={g:150,t:0,ev:[]};
+  orgMonth();const stayedOnce=o.members.has(t)&&o.ev[t]>-.2;
+  let months=0;while(o.members.has(t)&&months<60&&G.orgs.includes(o)){G.day+=30;orgMonth();months++}
+  return stayedOnce&&!(G.orgs.includes(o)&&o.members.has(t))&&months>1`);
+scenario('diplomacy: long membership makes what was given up weigh less; a member that walks out is remembered as a deserter',DIPLO+`
+  const q=neighbours(p).find(x=>x!==t&&nations[x].alive&&nations[x].overlord<0&&x!==e)??e;army(t,20);army(p,20);army(q,20);fresh();
+  const fresh0=orgValue(t,[p,q],'conf',p),old=orgValue(t,[p,q],'conf',p,affinity,20);
+  const habit=old.sovereignty<fresh0.sovereignty&&old.compat>fresh0.compat&&old.v>fresh0.v;
+  const o=makeOrg('conf',p,[t,q]);if(!o||orgYears(o,t)!==0)return false;G.day+=400;const yrs=orgYears(o,t);
+  const g0=grievance(p,t);leaveOrg(t,o,'test',true);const rem=grievance(p,t)>g0&&remembers(p,t,'deserted',30)>0&&!(t in o.jd);
+  const g1=grievance(q,p);G.orgs=[];const o2=makeOrg('conf',p,[t,q]);leaveOrg(p,o2,'test');const quiet=grievance(q,p)===g1;
+  return habit&&yrs>1&&rem&&quiet`);
+scenario('diplomacy: a federation needs trust in its leader; fear of domination holds members back',DIPLO+`
+  army(t,15);army(p,90);army(e,90);fresh();G.rel.set(rk(t,p),80);T.mem[p]={g:0,t:120,ev:[]};
+  const trusted=orgValue(t,[p],'fed',p);G.rel.set(rk(t,p),-30);T.mem[p]={g:120,t:0,ev:[]};nations[p].coerce=6;
+  const feared=orgValue(t,[p],'fed',p),league=orgValue(t,[p],'conf',p);
+  return trusted.v>feared.v&&feared.fear>trusted.fear&&feared.v<=ORG_GAIN&&trusted.sovereignty>league.sovereignty`);
+scenario('diplomacy: a league becomes a federation only by unanimous choice; a refusal changes nothing else',DIPLO+`
+  const q=neighbours(p).find(x=>x!==t&&nations[x].alive&&nations[x].overlord<0&&x!==e)??e;army(t,20);army(p,40);army(q,20);fresh();
+  const real=orgValue;try{
+    let o=makeOrg('conf',p,[t,q]);if(!o)return false;orgValue=(id,others,kind)=>({v:kind==='fed'?1:0});
+    if(!proposeDeepen(o)||o.kind!=='fed'||o.members.size!==3||o.lead!==p)return false;
+    G.orgs=[];o=makeOrg('conf',p,[t,q]);orgValue=(id,others,kind)=>({v:kind==='fed'?(id===q?-1:1):0});
+    const before=[...o.members].join();if(proposeDeepen(o)||o.kind!=='conf'||[...o.members].join()!==before)return false;
+    if(tryDeepen(o)!==false||!o.deepenAt)return false;
+    orgValue=(id,others,kind)=>({v:kind==='fed'?1:0});player=q;G.pending=false;
+    const asked=proposeDeepen(Object.assign(o,{deepenAt:null}));const ok=asked&&G.pending&&o.kind==='conf'&&o.members.has(q);G.pending=false;player=-1;return ok
+  }finally{orgValue=real}`);
+scenario('diplomacy: a protectorate leaves once its danger has passed and stays while threatened',DIPLO+`
+  pers(T,{caution:.6});army(t,10);army(p,200);fresh();if(setSubject(t,p,'protectorate'))return false;T.loy=60;T.subSince=G.day;
+  const turn=()=>{let k=0;while(!diploTurn(T)&&k++<200)G.day+=30;subjectMonth(T)};
+  army(e,220);G.rel.set(rk(t,e),-60);fresh();turn();const stayed=T.overlord===p;
+  G.divs=G.divs.filter(d=>d.nat!==e);fresh();let k=0;while(T.overlord===p&&k++<12){G.day+=30;turn()}
+  return stayed&&T.overlord<0`);
 scenario('manual links and generated values',`
   manual();const ids=new Set(MSEC.map(s=>s.id));
   return ids.size===MSEC.length&&ids.size>=45&&MSEC.every(s=>

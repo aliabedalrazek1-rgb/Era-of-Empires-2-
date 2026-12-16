@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 const f = process.argv.slice(2);
 const J = p => JSON.parse(fs.readFileSync(p, 'utf8'));
+const yr = (r, y) => { const s = r.yearly?.[Math.min(r.yearly.length, y) - 1]; if (!s || s.free == null) return undefined; const sub = Object.values(s.subjects || {}).reduce((a, b) => a + b, 0); return `${s.free}/${s.inOrg}/${sub} of ${s.alive}` };
+const cat = r => { const c = r.politics?.cats; if (!c) return {}; const o = {}; for (const [k, v] of Object.entries(c)) o[`${k}: n/survived/growth/income rank/top10`] = `${v.n}/${v.survived}/${v.medGrowth}/${v.medIncRank}/${v.inTop10Income}`; return o };
 const pick = r => {
   const t = r.tally ? JSON.parse(r.tally) : {};
   const fin = r.final || {}, w = r.wars || {};
@@ -18,6 +20,10 @@ const pick = r => {
     'campaigns scouted': t.planScout, 'campaigns narrowed': t.planLimit,
     'mean annual main-share': r.yearly?.length ? (r.yearly.reduce((v,y)=>v+y.coherence.mainShare,0)/r.yearly.length).toFixed(3) : undefined,
     'planned wars': t.planWar, 'ultimatums': Object.keys(t).filter(k => k.startsWith('ult_')).reduce((s, k) => s + t[k], 0),
+    'war peak size median/p90/max': w.peakMax != null ? `${w.peakMedian}/${w.peakP90}/${w.peakMax}` : undefined, 'wars reaching 10+ nations': w.peak10plus,
+    'leagues/federations founded': t.org_conf != null || t.org_fed != null ? `${t.org_conf || 0}/${t.org_fed || 0}` : undefined, 'conf→fed conversions': t.orgDeepen, 'joins/leaves/dissolved': `${t.orgJoin || 0}/${t.orgLeave || 0}/${t.orgEnd || 0}`, 'voluntary departures': t.orgQuit,
+    'year 3: unaffiliated/in org/subjects': yr(r, 3), 'year 10': yr(r, 10), 'final': yr(r, 1e9), 'final org sizes': JSON.stringify(fin.orgSizes),
+    ...cat(r),
     'civil wars': t.civilWar, 'revolts': t.revolt, 'organisations': (t.org_conf || 0) + (t.org_fed || 0), 'trade reroutes/cuts': t.tradeReroute != null ? t.tradeReroute + '/' + (t.tradeCut || 0) : undefined,
   };
 };
