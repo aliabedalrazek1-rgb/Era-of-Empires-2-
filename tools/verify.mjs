@@ -917,6 +917,56 @@ scenario('specialisation: a commercial district needs a port, junction or passin
   const g1=A.gold;owner[q]=b;G.ctrl[q]=b;rebuildOwnership();dayTick();
   return !G.builds.some(x=>x.p===q)&&A.gold>g1&&A.gold<g1+BCOST.ind&&G.type[q]!==2||JSON.stringify({g1,g:A.gold,t:G.type[q]})`);
 
+// ---- stateless nations: exile, restoration, and no reset through extinction ----
+const EX=`const take=(x,y,how)=>{const l=ownedProvs(x);if(how){giveMove(x,y,l,how)}else{for(const p of l){owner[p]=y;G.ctrl[p]=y}markCtrl();indexDivs(true);fixNations();fallen()}return l};
+  const small=nations.find(n=>n.alive&&n.overlord<0&&ownedProvs(n.id).length>=2&&ownedProvs(n.id).length<=5&&![a,b].includes(n.id)&&ownedProvs(n.id).some(p=>[...M.nb[p]].some(q=>owner[q]===a||owner[q]===b)));
+  G.wars=[];recomputeEnemies();G.sep=G.sep||new Float32Array(M.P);G.sepCool=G.sepCool||new Int32Array(M.P);G.auto=G.auto||new Uint8Array(M.P);G.moves=G.moves||[];`;
+scenario('exile: a conquered nation goes into exile with its treasury and its debts suspended, not erased; without a following it simply ends',`${EX}
+  C.gold=-200;addDebt(c,a,300);addDebt(b,c,90);take(c,a);
+  if(!exiled(c)||C.alive)return 'no exile';const e=C.exile;if(!e.home.length||e.sup<EXILE.min)return 'home';
+  const d1=G.debts.find(x=>x.from===c&&x.to===a),d2=G.debts.find(x=>x.from===b&&x.to===c);debtMonth();debtMonth();
+  if(!d1||!d2||d1.left!==300||d2.left!==90||!G.debts.includes(d1)||C.gold!==-200)return 'debts '+JSON.stringify([d1,d2,C.gold]);
+  D.falls=4;addDebt(d,a,100);take(d,a,'gifted');
+  return !exiled(d)&&!D.alive&&!G.debts.some(x=>x.from===d)&&isAI(c)||JSON.stringify(D.exile||null)`);
+scenario('exile: sell everything, buy land back, sell again: the same nation returns with its debts, aggression and weariness, gets nothing free, and support falls with each fall',`${EX}
+  const X=small,x=X.id;X.ae=30;X.exh=.5;X.gold=50;addDebt(x,b,400);const g0=a===player?b:a;const pv=ownedProvs(x);
+  take(x,g0,'sold');if(!exiled(x))return 'no exile after sale '+JSON.stringify({falls:X.falls});const s1=X.exile.sup0;if(X.exile.how!=='sold')return 'how';
+  X.gold=5000;const p=pv[0],gb=X.gold,G0=nations[g0].gold;if(landDeal(g0,x,[p],600))return 'deal '+landDeal(g0,x,[p],600);
+  if(!X.alive||X.gone||owner[p]!==x||X.cap!==p||exiled(x))return 'not restored';
+  if(Math.abs(X.gold-(gb-600))>1e-6||Math.abs(nations[g0].gold-G0-600)>1e-6)return 'gold '+[X.gold,gb];
+  if(X.ae!==30||X.exh<.4||!G.debts.some(q=>q.from===x&&q.to===b&&q.left===400)||X.restored!==1)return 'penalties '+JSON.stringify([X.ae,X.exh,X.restored]);
+  debtMonth();if(!G.debts.some(q=>q.from===x&&q.left<400))return 'debt not resumed';
+  take(x,g0,'sold');if(X.alive||X.falls!==2)return 'falls';const s2=X.exile?X.exile.sup0:0;
+  return s2<s1&&G.debts.some(q=>q.from===x&&q.to===b)===!!X.exile||JSON.stringify({s1,s2})`);
+scenario('exile: an uprising needs a movement at home; a premature call is far riskier than a ready one, a failure costs support and cools the region, and success restores the same nation at war with the holder',`${EX}
+  take(c,a);if(!exiled(c))return 'no exile';const e=C.exile;if(!uprisingWhy(c))return 'no movement needed';
+  const reg=e.home.filter(p=>owner[p]===a&&G.ctrl[p]===a&&p!==A.cap).slice(0,4);for(const dv of G.divs)if(reg.includes(dv.prov)&&dv.nat===a)dv.dead=true;indexDivs(true);
+  const mv={id:900,nat:a,ident:-1,provs:reg,stage:'unrest',t:G.day,name:'Test'};G.moves=[mv];for(const p of reg)G.sep[p]=.45;
+  if(uprisingWhy(c))return uprisingWhy(c);const early=uprisingRisk(c);for(const p of reg)G.sep[p]=1;const ready=uprisingRisk(c);
+  if(!(early>.7&&ready<.2))return JSON.stringify({early,ready});
+  for(const p of reg)G.sep[p]=.45;const s0=e.sup;let tries=0;while(exiled(c)&&G.moves.includes(mv)&&tries++<5){e.upAt=-1e9;callUprising(c)}
+  if(exiled(c)){if(!(e.sup<s0)||!reg.every(p=>G.sepCool[p]>G.day))return 'failure cost';}
+  else return 'premature uprising succeeded '+tries;
+  const mv2={id:901,nat:a,ident:-1,provs:reg,stage:'demand',t:G.day,name:'Test'};G.moves=[mv2];for(const p of reg){G.sep[p]=1;G.sepCool[p]=0}e.upAt=-1e9;callUprising(c);
+  return C.alive&&!exiled(c)&&reg.every(p=>owner[p]===c)&&atWar(c,a)&&C.restored===1&&C.name===nations[c].name||JSON.stringify({alive:C.alive,sup:e.sup})`);
+scenario('exile: a revolt in the homeland restores the exiled nation; without a strong enough claim it founds a new one',`${EX}
+  C.gold=0;take(c,a);const e=C.exile;e.sup=.5;exileMonth();const reg=e.home.filter(p=>owner[p]===a&&G.ctrl[p]===a&&p!==A.cap).slice(0,3);
+  if(exileFor(reg,a)!==c)return 'claim';e.sup=.15;exileMonth();if(exileFor(reg,a)!==-1)return 'weak claim';e.sup=.5;exileMonth();
+  const n0=nations.length;revolt({id:902,nat:a,ident:-1,provs:reg,stage:'demand',t:G.day,name:'Test'});
+  return C.alive&&nations.length===n0&&reg.every(p=>owner[p]===c)||JSON.stringify({alive:C.alive,n:nations.length-n0})`);
+scenario('exile: support fades as the homeland settles until the movement dissolves and its debts go; an exile survives save and load',`${EX}
+  C.gold=0;addDebt(c,b,200);take(c,a);if(!exiled(c))return 'no exile';
+  const r=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G,owner,waste}))));nations=r.nations;G=r.G;owner=r.owner;waste=r.waste;migrateSave();indexDivs();
+  const X=nations[c];if(!exiled(c)||!X.exile.home.length||!G.exiles.includes(c))return 'load';
+  for(const p of X.exile.home){if(owner[p]<0)continue;G.coreOf[p]=owner[p];G.mor[p]=.9;G.sep[p]=0}
+  let k=0;while(exiled(c)&&k++<200)exileQuarter(X);
+  return !exiled(c)&&!X.alive&&!G.exiles.includes(c)&&!G.debts.some(d=>d.from===c)&&X.exile.end>0||JSON.stringify({k,sup:X.exile.sup})`);
+scenario('exile: the player may lead the movement in exile as a human government, and governs again when it is restored',`${EX}
+  player=c;take(c,a);if(!exiled(c)||!G.over)return 'over';G.exileP=c;player=-1;
+  if(isAI(c))return 'isAI';exileMonth();for(let i=0;i<6;i++)exileMonth();if(G.exileP!==c)return 'ai acted';
+  const p=C.exile.home.find(q=>owner[q]===a&&G.ctrl[q]===a&&q!==A.cap);C.gold=3000;const w=landDeal(a,c,[p],500);
+  return !w&&player===c&&G.exileP===-1&&!G.over&&C.alive||JSON.stringify({w,player})`);
+
 // the two-year campaign runs last: it changes shared state that later scenarios would inherit
 scenario('fast lookups equal plain searches through two years of wars, subjects and collapses',PLAIN+`
   G.fog=true;player=-1;nations.forEach(n=>n.gold+=500);

@@ -196,7 +196,7 @@ const METRIC_FNS = `
     breakaway = function(from, provs, name, why, ...rest){
       const before = (G.provsOf[from]||[]).filter(p=>owner[p]===from).length, pPow = Math.round(armyPower(from));
       const r = orig(from, provs, name, why, ...rest);
-      if (r && r.R && S.reb.length < 2000) S.reb.push({ day:G.day, why, parent:from, id:r.R.id, restored: !!rest[0], provs:provs.length, parentProvs:before, share:+(provs.length/Math.max(1,before)).toFixed(3),
+      if (r && r.R && S.reb.length < 2000) S.reb.push({ day:G.day, why, parent:from, id:r.R.id, restored: (rest[0] ?? -1) >= 0, provs:provs.length, parentProvs:before, share:+(provs.length/Math.max(1,before)).toFixed(3),
         def:r.def||0, lev:r.lev||0, powR:Math.round(armyPower(r.R.id)), powP:pPow, peak:provs.length, peakInc:0, at1:null, at5:null, at10:null, dead:null });
       return r;
     };
@@ -253,7 +253,10 @@ const METRIC_FNS = `
       alive1y:alive(1)+'/'+ofAge(1).length, alive5y:alive(5)+'/'+ofAge(5).length, alive10y:alive(10)+'/'+ofAge(10).length,
       grew:rs.filter(r=>r.peak>r.provs).length, reached20:rs.filter(r=>r.peak>=20).length, outgrewParent:rs.filter(r=>r.at10&&r.at10.prov>r.at10.parentProv).length,
       biggest: rs.slice().sort((a,b)=>b.peak-a.peak).slice(0,8).map(r=>({name:nations[r.id].name,from:nations[r.parent].name,why:r.why,year:1900+Math.floor(r.day/365.25),start:r.provs,share:r.share,peak:r.peak,alive:nations[r.id].alive,def:r.def,lev:r.lev,at5:r.at5})),
-      tiers, collapseCases:cases, conc:S.conc };
+      tiers, collapseCases:cases, conc:S.conc,
+      // every nation that went into exile: how often it fell and came back, and where it stands now
+      exiles: nations.filter(n=>n.exile||n.restored).map(n=>({name:n.name, falls:n.falls||0, restored:n.restored||0, alive:n.alive, provs:n.alive?(G.provsOf[n.id]||[]).filter(p=>owner[p]===n.id).length:0,
+        inc:n.alive?Math.round(n.inc||0):0, exile:!!(n.exile&&!n.exile.end&&!n.alive), sup:n.exile&&!n.exile.end?+n.exile.sup.toFixed(2):null, how:n.exile?n.exile.how:null})) };
   };
   return S;
 })()

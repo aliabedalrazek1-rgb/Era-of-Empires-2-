@@ -402,7 +402,7 @@ const toHex=c=>'#'+c.map(v=>v.toString(16).padStart(2,'0')).join('');
 const fromHex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
 let hueSeed=rnd();
 function newColor(){hueSeed=(hueSeed+.61803)%1;return hsl(hueSeed*360,32+rnd()*26,52+rnd()*16)}
-function addNation(name,cap){const rgb=newColor();const n={id:nations.length,name:name||genName(),rgb,hex:toHex(rgb),cap,alive:true,overlord:-1,subType:null};if(name)usedNames.add(name);nations.push(n);return n}
+function addNation(name,cap){const rgb=newColor();const n={id:nations.length,name:name||genName(),rgb,hex:toHex(rgb),cap,alive:true,overlord:-1,subType:null,born:G?G.day:0};if(name)usedNames.add(name);nations.push(n);return n}
 function resetScenario(){nations=[];usedNames.clear();owner=new Int16Array(M.P).fill(-1);waste=new Uint8Array(M.P);player=-1;selNation=-1;selProv=-1;pendingSub=null;hueSeed=rnd();
   if($('sWaste').checked&&M.waste)for(const p of M.waste)waste[p]=1}
 const landOK=p=>waste[p]===0;
@@ -1501,7 +1501,7 @@ const yearNow=()=>ymOf().y;
 const monthNow=()=>ymOf().m;
 // staggered strategic turn: each nation reviews its diplomacy once every 4 months, spread evenly over nations (the old G.day%30<4 gate fired in bursts)
 const diploTurn=n=>{const t=ymOf();return ((t.y*12+t.m)+n.id)%4===0};
-const isAI=id=>id!==player;
+const isAI=id=>id!==player&&!(G&&G.exileP===id);
 const landP=p=>waste[p]===0;
 
 function tplStats(comp,mult){const s={sa:0,ha:0,def:0,bt:0,hard:0,mp:0,cost:0,spd:99,w:0,org:0,armor:0,n:0,mot:0};
@@ -2077,11 +2077,11 @@ const wholeCountry=(id,list)=>{const s=new Set(list);return ownedProvs(id).every
 function moveCapital(id,gone){const n=nations[id];if(!gone.has(n.cap))return;let best=-1,bv=-1;
   for(const p of ownedProvs(id)){if(gone.has(p))continue;const v=G.pop[p]*(G.coreOf[p]===id?2:1)*(G.ctrl[p]===id?1:.3);if(v>bv){bv=v;best=p}}
   n.cap=best;if(best>=0)addLog(`${cref(n)} moves its government to ${M.prov.n[best]}.`,'info',id===player)}
-function giftWhy(from,p,to){const e=giveBlock(from,p);if(e)return e;const t=nations[to];if(!t||!t.alive||to===from)return 'Choose another nation.';if(atWar(from,to))return 'You are at war with them.';
+function giftWhy(from,p,to){const e=giveBlock(from,p);if(e)return e;const t=nations[to];if(!t||!(t.alive||exiled(to))||to===from)return 'Choose another nation.';if(atWar(from,to))return 'You are at war with them.';
   const last=G.giftAt&&G.giftAt.get(from*4096+to);if(last!=null&&G.day-last<GIVE_CD)return `You gave them land recently. Wait ${Math.ceil((GIVE_CD-(G.day-last))/30)} more months.`;return null}
-function giveMove(from,to,list,how){moveCapital(from,new Set(list));for(const p of list){owner[p]=to;G.ctrl[p]=to;G.since[p]=G.day;G.mor[p]=Math.max(.35,G.mor[p]);G.low[p]=0}dirtyOwn=true;markCtrl();dirty=true;indexDivs();
+function giveMove(from,to,list,how){const rev=!nations[to].alive&&exiled(to);moveCapital(from,new Set(list));for(const p of list){owner[p]=to;G.ctrl[p]=to;G.since[p]=G.day;G.mor[p]=Math.max(.35,G.mor[p]);G.low[p]=0}dirtyOwn=true;markCtrl();dirty=true;indexDivs();
   for(const d of G.divs)if(!d.dead&&d.nat===from&&list.includes(d.prov)&&!d.sea){if(d.battle)leaveBattle(d);d.path=[];cancelLift(d);d.seaGo=null;d.amph=null;if(!friendly(from,to)&&!hasAccess(from,to)){const pa=routeHome(from,d.prov);if(pa){d.path=pa;d.prog=0;d.exiting=true}else strandedHome(d)}}
-  G.builds=G.builds.filter(b=>!(list.includes(b.p)&&b.nat===from));
+  G.builds=G.builds.filter(b=>!(list.includes(b.p)&&b.nat===from));if(rev)restoreByLand(to,list,how==='sold'?'bought':'given');
   if(!ownedProvs(from).length){nations[from].fallHow=how||'gifted';fixNations();fallen()}}
 function giftProvince(from,p,to,quiet){return giftProvinces(from,[p],to,quiet)}
 function giftProvinces(from,list,to,quiet){if(!list.length||new Set(list).size!==list.length)return 'Choose at least one province.';for(const p of list){const e=giftWhy(from,p,to);if(e)return e}
@@ -2121,7 +2121,7 @@ function giveLandModal(p){const P=player,n=nations[P];const adj=new Set();for(co
 const LAND_YEARS=9,LAND_CD=120;
 const ceil10=v=>Math.max(10,Math.ceil(v/10)*10),floor10=v=>Math.floor(v/10)*10;
 function landList(s,p){const l=[p];for(const q of M.nb[p])if(l.length<4&&owner[q]===s&&G.ctrl[q]===s&&landP(q)&&q!==nations[s].cap&&!l.includes(q))l.push(q);return l}
-function dealWhy(s,b,list){const S=nations[s],B=nations[b];if(!S||!B||!S.alive||!B.alive||s===b)return 'Choose another nation.';if(atWar(s,b))return 'They are at war with each other.';
+function dealWhy(s,b,list){const S=nations[s],B=nations[b];if(!S||!B||!S.alive||!(B.alive||exiled(b))||s===b)return 'Choose another nation.';if(atWar(s,b))return 'They are at war with each other.';
   if(isFedFollower(s)||isFedFollower(b))return 'A federal member cannot make its own land deals.';
   if(!list.length||new Set(list).size!==list.length)return 'Choose at least one province.';
   for(const p of list){const e=giveBlock(s,p);if(e)return s===player?e.replace('give away','sell').replace('give land away','sell land'):`${S.name} cannot sell ${M.prov.n[p]}.`}
@@ -2964,12 +2964,12 @@ const natIdent=id=>{const n=nations[id];return n&&n.cap>=0?identOf(n.cap):-1};
 function autonomyRelief(id){if(!G.auto)return 0;let a=0,t=0;for(const p of (G.provsOf[id]||[]))if(owner[p]===id){t++;if(G.auto[p])a++}return t?a/t*.5:0}
 function sepMonth(){const P=M.P;if(!G.sep)G.sep=new Float32Array(P);if(!G.auto)G.auto=new Uint8Array(P);if(!G.sepCool)G.sepCool=new Int32Array(P);G.moves=G.moves||[];G.sepAid=G.sepAid||[];
   const dist=capDist();const home=new Map();for(const n of nations)if(n.alive){const k=natIdent(n.id);if(k>=0){if(!home.has(k))home.set(k,[]);home.get(k).push(n.id)}}
-  const aid=new Float32Array(nations.length+1);
+  exileMonth();const aid=new Float32Array(nations.length+1),exC=G.exC;
   for(const a of G.sepAid.slice()){const by=nations[a.by],tg=nations[a.tgt];if(!by||!tg||!by.alive||!tg.alive||a.by===a.tgt){G.sepAid.splice(G.sepAid.indexOf(a),1);continue}
     if(by.gold<SEP.aidCost){endSepAid(a,'ran out of money');continue}addGold(by,-SEP.aidCost,'separatists');aid[a.tgt]+=.12;
     if(rnd()<SEP.aidFind){addRel(a.tgt,a.by,-40);memo(a.tgt,a.by,'subversion',-35);addLog(`${cref(tg)} uncovers ${cref(by)}'s support for separatists on its soil!`,a.by===player||a.tgt===player?'bad':'info',a.by===player||a.tgt===player);endSepAid(a)}}
   for(let p=0;p<P;p++){const o=owner[p];if(o<0||!landP(p)){G.sep[p]=0;continue}const n=nations[o],core=G.coreOf[p]===o,m=G.mor[p],k=identOf(p),foreign=k>=0&&k!==natIdent(o);
-    let t=(foreign?.3:0)+(core?0:.12)+(1-m)*.45+Math.min(.25,n.oe*.3)+n.exh*.25+Math.min(.15,(dist[p]||0)*.003)+(n.vac>0?.08:0)+(foreign?aid[o]:aid[o]*.3);
+    let t=(foreign?.3:0)+(core?0:.12)+(1-m)*.45+Math.min(.25,n.oe*.3)+n.exh*.25+Math.min(.15,(dist[p]||0)*.003)+(n.vac>0?.08:0)+(foreign?aid[o]:aid[o]*.3)+(exC?exC[p]:0);
     if(foreign&&(home.get(k)||[]).some(x=>x!==o))t+=.08;
     t-=(G.auto[p]?.3:0)+(n.golden>0?.1:0)+(divsAt(p).some(d=>d.nat===o)?.06:0)+(core&&!foreign?.15:0);
     G.sep[p]+=(clamp(t,0,1)-G.sep[p])*SEP.rise}
@@ -3006,20 +3006,23 @@ function moveDemandModal(mv){G.pending=true;running=false;syncSpeed();const c=mo
   modal(`Demands from ${mv.name}`,`<p>The ${mv.ident>=0?'separatist':'popular'} movement in ${mv.provs.length} province${mv.provs.length>1?'s':''} (${esc(mv.provs.slice(0,4).map(p=>M.prov.n[p]).join(', '))}${mv.provs.length>4?'…':''}) demands self-government.</p><ul class="small"><li><b>Grant autonomy:</b> those provinces pay less (about half their taxes) but cost half the administration; separatism falls.</li><li><b>Reform:</b> costs ${fmt(c)} gold now; separatism falls.</li><li><b>Suppress:</b> morale drops; the movement may revolt unless strong garrisons hold the region.</li></ul>`,
     [['Suppress',()=>{G.pending=false;answerMove(mv,'suppress')}],['Reform',()=>{G.pending=false;answerMove(mv,nations[player].gold>=c?'reform':'suppress')}],['Grant autonomy',()=>{G.pending=false;answerMove(mv,'autonomy')}]])}
 // a region breaks away: its land, a share of the treasury, the soldiers who defect and a levy of its own people
-function breakaway(from,provs,name,why){const F=nations[from];const sepAvg=provs.reduce((s,p)=>s+(G.sep[p]||0),0)/provs.length;let seat=provs[0];for(const p of provs)if(G.pop[p]>G.pop[seat])seat=p;if(name&&usedNames.has(name))name=usedNames.has('Free '+name)?null:'Free '+name;
-  const R=addNation(name,seat);recolorOne(R);R.alive=true;natV++;
+function breakaway(from,provs,name,why,rid=-1,scale=1){const F=nations[from];const sepAvg=provs.reduce((s,p)=>s+(G.sep[p]||0),0)/provs.length;let seat=provs[0];for(const p of provs)if(G.pop[p]>G.pop[seat])seat=p;
+  const back=rid>=0&&exiled(rid);if(!back&&name&&usedNames.has(name))name=usedNames.has('Free '+name)?null:'Free '+name;
+  const R=back?nations[rid]:addNation(name,seat);if(!back){recolorOne(R);R.alive=true;natV++}
   for(const q of provs){owner[q]=R.id;G.ctrl[q]=R.id;G.coreOf[q]=R.id;G.mor[q]=Math.max(G.mor[q],.55);G.low[q]=0;G.since[q]=G.day;G.sep[q]=0;G.auto[q]=0;G.sepCool[q]=G.day+SEP.cool}
-  markCtrl();indexDivs(true);initNation(R);R.rebel=true;R.tech=new Set(F.tech||[]);recomputeTech(R);if(F.eq&&R.eq)for(const k in R.eq)R.eq[k]=Math.round((F.eq[k]||0)*.15);
+  markCtrl();indexDivs(true);
+  if(back){reviveNation(R,seat,why);if(F.eq&&R.eq)for(const k in R.eq)R.eq[k]=Math.max(R.eq[k]||0,Math.round((F.eq[k]||0)*.15*scale))}
+  else{initNation(R);R.rebel=true;R.tech=new Set(F.tech||[]);recomputeTech(R);if(F.eq&&R.eq)for(const k in R.eq)R.eq[k]=Math.round((F.eq[k]||0)*.15)}
   const popR=provs.reduce((s,p)=>s+G.pop[p],0),popF=Math.max(1,popR+(G.provsOf[from]||[]).reduce((s,p)=>s+(owner[p]===from?G.pop[p]:0),0));payGold(F,R,Math.max(0,F.gold)*popR/popF,'split');
   const set=new Set(provs);let def=0;
-  for(const d of G.divs){if(d.dead||d.nat!==from||!set.has(d.prov)||d.sea)continue;leaveBattle(d);if(rnd()<(why==='civil'?.6:.3+sepAvg*.4)){cancelLift(d);d.seaGo=null;d.amph=null;d.nat=R.id;d.path=[];def+=d.st.n}else retreat(d,{prov:d.prov})}_bn=null;
-  const lev=clamp(Math.round(provs.length*1.3+popR/500),3,80);mkArmy(R.id,seat,{inf:lev});indexDivs(true);G.bar[seat]=1;
+  for(const d of G.divs){if(d.dead||d.nat!==from||!set.has(d.prov)||d.sea)continue;leaveBattle(d);if(rnd()<(why==='civil'?.6:.3+sepAvg*.4)*scale){cancelLift(d);d.seaGo=null;d.amph=null;d.nat=R.id;d.path=[];def+=d.st.n}else retreat(d,{prov:d.prov})}_bn=null;
+  const lev=clamp(Math.round((provs.length*1.3+popR/500)*scale),Math.min(3,provs.length),80);mkArmy(R.id,seat,{inf:lev});indexDivs(true);G.bar[seat]=1;
   F.vac=Math.max(F.vac,1825);dirtyOwn=true;markCtrl();return {R,def,lev}}
-function revolt(mv){const from=mv.nat,F=nations[from];endMove(mv);
+function revolt(mv,exId,scale){const from=mv.nat,F=nations[from];endMove(mv);
   mv.provs=mv.provs.filter(p=>G.ctrl[p]===from); // land an enemy holds in a war cannot break away: the revolt must not undo that occupation
   if(!mv.provs.length||mv.provs.length>=(G.provsOf[from]||[]).length)return;
-  const {R,def,lev}=breakaway(from,mv.provs,mv.name,'revolt');tally('revolt');tally('revoltProvs_'+(mv.provs.length>=20?'20+':mv.provs.length>=8?'8-19':'2-7'));
-  addLog(`Revolt! ${cref(R)} breaks away from ${cref(F)} with ${mv.provs.length} provinces${def?`; ${def} units of the garrison defect`:''}.`,from===player?'bad':'info',true);
+  const ex=exId!=null?exId:exileFor(mv.provs,from),{R,def,lev}=breakaway(from,mv.provs,mv.name,'revolt',ex,scale);tally('revolt');tally('revoltProvs_'+(mv.provs.length>=20?'20+':mv.provs.length>=8?'8-19':'2-7'));
+  addLog(ex>=0?`Uprising! ${cref(R)} is restored in ${mv.provs.length} provinces taken from ${cref(F)}${def?`; ${def} units of the garrison defect`:''}.`:`Revolt! ${cref(R)} breaks away from ${cref(F)} with ${mv.provs.length} provinces${def?`; ${def} units of the garrison defect`:''}.`,from===player||R.id===player?'bad':'info',true);
   const w=declareWar(R.id,from,false,true,'force');
   for(const a of (G.sepAid||[]).filter(a=>a.tgt===from)){const by=a.by;if(!nations[by].alive)continue;payGold(by,R.id,Math.min(nations[by].gold*.1,80),'separatists');addRel(R.id,by,40);
     if(!w||atWar(by,from)||sameBloc(by,from)||allied(by,from))continue;
@@ -3037,7 +3040,7 @@ function civilWarCheck(n){const id=n.id,provs=(G.provsOf[id]||[]).filter(p=>owne
   if(G.day-(n.cwAt??-1e9)<3650||!(L<.3&&(n.exh>.5||n.gold<-n.inc*6||(n.cap>=0&&G.ctrl[n.cap]!==id))))return;if(rnd()>.25)return;
   const dist=capDist();let seat=-1,bv=-1;for(const p of provs)if(G.mor[p]<L&&(dist[p]||0)>=3){const v=G.pop[p]*(1+dist[p]*.05);if(v>bv){bv=v;seat=p}}if(seat<0)return;
   const lim=Math.floor(provs.length*.45),grp=[seat],seen=new Set([seat]);for(let i=0;i<grp.length&&grp.length<lim;i++)for(const q of M.nb[grp[i]]){if(seen.has(q))continue;seen.add(q);if(owner[q]===id&&G.ctrl[q]===id&&q!==n.cap&&G.mor[q]<L+.12&&(dist[q]||0)*2>=(dist[seat]||0)){grp.push(q);if(grp.length>=lim)break}}
-  if(grp.length<4)return;n.cwAt=G.day;const nm=n.name.replace(/^(Republic of |Kingdom of |Free )/,'');const {R,def}=breakaway(id,grp,'Republic of '+(M.prov.n[seat]===nm?M.units[M.prov.u[seat]]:M.prov.n[seat]),'civil');tally('civilWar');
+  if(grp.length<4)return;n.cwAt=G.day;const nm=n.name.replace(/^(Republic of |Kingdom of |Free )/,'');const {R,def}=breakaway(id,grp,'Republic of '+(M.prov.n[seat]===nm?M.units[M.prov.u[seat]]:M.prov.n[seat]),'civil',exileFor(grp,id));tally('civilWar');
   addLog(`Civil war in ${cref(n)}! ${cref(R)} rises with ${grp.length} provinces${def?` and ${def} units of the army`:''}.`,id===player?'bad':'info',true);declareWar(R.id,id,false,true,'force')}
 // foreign support for separatists (a diplomatic action open to every nation)
 function sepAidWhy(by,tgt){if(by===tgt||!nations[tgt].alive)return 'Not possible.';if(allied(by,tgt)||sameBloc(by,tgt))return 'Not against an ally.';if((G.sepAid||[]).some(a=>a.by===by&&a.tgt===tgt))return null;
@@ -3336,7 +3339,8 @@ function strandedHome(d){
 /* ---- reparations: gold that could not be paid at once is paid monthly ---- */
 function addDebt(from,to,amt){G.debts=G.debts||[];G.debts.push({from,to,left:amt,per:Math.max(5,Math.ceil(amt/24)),miss:0,since:G.day})}
 function debtMonth(){if(!G.debts)return;for(const d of [...G.debts]){const F=nations[d.from],T=nations[d.to];
-    if(!F.alive||!T.alive||d.left<=0||atWar(d.from,d.to)){G.debts=G.debts.filter(x=>x!==d);continue}
+    if((!F.alive&&!exiled(d.from))||(!T.alive&&!exiled(d.to))||d.left<=0||atWar(d.from,d.to)){G.debts=G.debts.filter(x=>x!==d);continue}
+    if(!F.alive||!T.alive)continue; // suspended while either side is in exile
     if(d.hold>G.day)continue;
     // an instalment comes out of the treasury or, when that is overdrawn, out of the month's surplus of revenue
     const why=d.kind==='loan'?'loan':'reparations',L0=F.ledL||{},x=Math.min(d.per,d.left,Math.max(0,F.gold)+Math.max(0,(F.inc||0)-(F.exp||0)-Math.min(0,L0.reparations||0)-Math.min(0,L0.loan||0)));if(x>0){addGold(F,-x,why);addGold(T,x,why)}d.left-=x;
@@ -3698,10 +3702,103 @@ function checkCapitulation(){
 // nations left without land: their wars end, their forces disband
 function fallen(){
   for(const n of nations)if(!n.alive&&!n.gone){n.gone=true;const vs=player>=0&&G.wars.some(w=>w.att.has(player)&&w.def.has(n.id)||w.def.has(player)&&w.att.has(n.id));for(const d of G.divs)if(d.nat===n.id)d.dead=true;for(const w of [...G.wars]){if(w.att.has(n.id)||w.def.has(n.id)){w.att.delete(n.id);w.def.delete(n.id);pruneWar(w,'destroyed')}}recomputeEnemies();
-    G.debts=(G.debts||[]).filter(d=>d.from!==n.id&&d.to!==n.id);
-    if(n.id!==player)addLog(`${cref(n)} has been destroyed.${vs?' Your war against it is over.':''}`,vs?'good':'info')}
+    const ex=goExile(n);if(!ex)G.debts=(G.debts||[]).filter(d=>d.from!==n.id&&d.to!==n.id); // an exiled government keeps its debts and claims, suspended
+    if(n.id!==player)addLog(`${cref(n)} has been destroyed.${vs?' Your war against it is over.':''}${ex?' Its government goes into exile.':''}`,vs?'good':'info')}
   if(player>=0&&!nations[player].alive&&!G.over)gameOver();
 }
+/* ================= STATELESS NATIONS =================
+   A nation that loses its last province can live on as a movement in exile, if its people still identify with it. It
+   has no land, no taxes and no army: only its name, its treasury (debts included), its relations and memories, and the
+   support of the people in its homeland. Support grows from unrest under foreign rule and from sponsors, and fades as the
+   homeland settles under its new rulers. The movement can seek a sponsor, organise at home, call an uprising where a
+   movement already exists, or buy land back. A restored nation is the same nation: its debts, grievances, aggression and
+   war-weariness return with it, and every fall makes the next revival harder. The same rules serve the player and the
+   computer nations. */
+const EXILE={min:.1,keep:.05,stipend:8,orgCost:25,find:.03,claim:.08,upWait:730};
+const exiled=id=>{const n=nations[id];return !!(n&&n.exile&&!n.exile.end&&!n.alive)};
+// who still follows a fallen nation: its land, how long it stood, how loyal its people were and how it ended
+function goExile(n){const id=n.id;n.falls=(n.falls||0)+1;if(n.eq)for(const k in n.eq)n.eq[k]=Math.round(n.eq[k]*.25); // arsenals are lost with the land
+  const home=[];for(let p=0;p<M.P;p++)if(landP(p)&&(G.coreOf[p]===id||G.orig&&G.orig[p]===id))home.push(p);if(!home.length)return null;
+  const ident=n.cap>=0?identOf(n.cap):-1;let kin=0;for(const p of home)if(ident>=0?identOf(p)===ident:G.coreOf[p]===id)kin++;
+  const how=n.fallHow||'conquest',hf={sold:.35,gifted:.45,released:.6}[how]??1,yrs=(G.day-(n.born||0))/365;
+  const sup=clamp((.15+.35*kin/home.length+.1*Math.min(1,yrs/30)+.2*(n.avgMor??.5))*hf*Math.pow(.7,n.falls-1),0,1);n.fallHow=null;
+  if(sup<EXILE.min)return null;
+  n.exile={since:G.day,how,sup,sup0:sup,home,exh:n.exh||0,spon:-1,paid:0,org:0,upAt:-1e9};n.inc=0;n.exp=0;
+  G.exiles=G.exiles||[];if(!G.exiles.includes(id))G.exiles.push(id);tally('exile');return n.exile}
+function endExile(n,why){const e=n.exile;if(!e||e.end)return;e.end=true;e.endAt=G.day;e.home=[];e.spon=-1;if(G.exiles)G.exiles=G.exiles.filter(x=>x!==n.id);
+  G.debts=(G.debts||[]).filter(d=>d.from!==n.id&&d.to!==n.id);tally('exileEnd');
+  addLog(`The movement for ${cref(n)} ${why||'fades away'}.`,n.id===G.exileP?'bad':'info',n.id===G.exileP);if(G.exileP===n.id)G.exileP=-1}
+const exileHolders=id=>{const s=new Set(),e=nations[id].exile;for(const p of e.home){const o=owner[p];if(o>=0&&o!==id)s.add(o)}return [...s]};
+// monthly: sponsors pay, and the homeland feels the claim (only active exiles, so the cost follows their number)
+function exileMonth(){const L=G.exiles;if(!L||!L.length){G.exC=null;return}const c=G.exC&&G.exC.length===M.P?G.exC:(G.exC=new Float32Array(M.P)),who=G.exW&&G.exW.length===M.P?G.exW:(G.exW=new Int16Array(M.P));c.fill(0);
+  for(const id of L.slice()){const n=nations[id],e=n.exile;if(n.alive||!e||e.end){G.exiles=G.exiles.filter(x=>x!==id);continue}
+    if(e.spon>=0){const s=nations[e.spon];if(!s.alive||s.gold<EXILE.stipend*4||e.home.every(p=>owner[p]!==e.spon&&allied(e.spon,owner[p])))endSponsor(id,'its sponsor can no longer pay');
+      else{e.paid+=payGold(s,n,EXILE.stipend,'exiles');if(rnd()<EXILE.find)for(const h of exileHolders(id)){addRel(h,e.spon,-25);memo(h,e.spon,'subversion',-25);
+        addLog(`${cref(nations[h])} uncovers ${cref(s)}'s support for the exiled government of ${cref(n)}!`,h===player||e.spon===player?'bad':'info',h===player||e.spon===player)}}}
+    const v=e.sup*EXILE.claim*(e.org>G.day?1.8:1);for(const p of e.home){const o=owner[p];if(o<0||o===id)continue;if(v>c[p]){c[p]=v;who[p]=id}}
+    e.q=(e.q||0)+1;if((e.q+id)%3===0)exileQuarter(n)}}
+function exileQuarter(n){const e=n.exile,id=n.id;let un=0,cnt=0,settled=0;
+  for(const p of e.home){const o=owner[p];if(o<0||o===id)continue;cnt++;un+=G.sep?G.sep[p]:0;if(G.coreOf[p]===o&&G.mor[p]>.6)settled+=identOf(p)===natIdent(o)?1:.5}
+  if(!cnt)return endExile(n,'has no homeland left to claim');
+  // support follows the mood at home rather than feeding on itself: it moves toward what the unrest there will bear, less
+  // what has settled, fading with the years abroad, and each earlier fall leaves fewer who still believe
+  const u=un/cnt,yrs=(G.day-e.since)/365,fall=Math.pow(.7,(n.falls||1)-1);
+  const tgt=clamp((u*1.1-.15-.6*settled/cnt+(e.spon>=0?.05:0)+(e.org>G.day?.05:0))*fall*(yrs>8?Math.max(.2,1-.06*(yrs-8)):1),0,1);
+  e.sup=clamp(e.sup+(tgt-e.sup)*.12-.004,0,1);
+  if(e.sup<EXILE.keep)return endExile(n,'loses its following');
+  if(isAI(id))aiExile(n)}
+// a movement in the homeland that the exiles could call on
+function exileMove(id){const e=nations[id].exile;if(!e||!G.moves)return null;const H=new Set(e.home);let best=null,bv=-1;
+  for(const mv of G.moves){if(mv.nat===id)continue;let k=0;for(const p of mv.provs)if(H.has(p))k++;if(k*2<mv.provs.length)continue;const v=moveAvg(mv);if(v>bv){bv=v;best=mv}}return best}
+// whose homeland a breaking-away region is: the exile with the strongest claim on most of it, if its support is real
+function exileFor(provs,from){if(!G.exC||!G.exiles||!G.exiles.length)return -1;const k=new Map();for(const p of provs)if(G.exC[p]>0){const w=G.exW[p];k.set(w,(k.get(w)||0)+1)}
+  let best=-1,bv=0;for(const [w,c] of k)if(w!==from&&exiled(w)&&nations[w].exile.sup>=.2&&c*2>=provs.length&&c>bv){bv=c;best=w}return best}
+function sponsorReply(ex,sp){const S=nations[sp],e=nations[ex].exile;if(!S||!S.alive||sp===ex)return {no:'Not possible.'};if(!exiled(ex))return {no:'There is no movement to fund.'};
+  if(e.spon>=0&&e.spon!==sp)return {no:'It already has a sponsor.'};const hs=exileHolders(ex);if(hs.includes(sp))return {no:'It holds their homeland.'};
+  if(S.gold<EXILE.stipend*20)return {no:`${S.name} cannot spare the gold.`};
+  let h=0;for(const x of hs){if(allied(sp,x)||sameBloc(sp,x))return {no:`${S.name} will not act against its ally ${nations[x].name}.`};h=Math.max(h,clamp((grievance(sp,x)-rel(sp,x))/100,0,1.5))}
+  const P=persona(sp),kin=natIdent(sp)>=0&&natIdent(sp)===natIdent(ex),v=h*.6+rel(sp,ex)/150+e.sup*.8+(kin?.3:0)+P.ambition*.3-P.caution*.3+(hash01(sp,ex,G.day>>7)-.5)*.2;
+  return v>.6?{ok:true}:{no:`${S.name} sees no reason to risk it.`}}
+function sponsorExile(ex,sp){const e=nations[ex].exile;e.spon=sp;e.sponAt=G.day;addRel(ex,sp,15);tally('exileSponsor');
+  addLog(`${cref(nations[sp])} begins funding the exiled government of ${cref(nations[ex])}.`,'info',sp===player||ex===G.exileP)}
+function endSponsor(ex,why){const e=nations[ex].exile;if(!e||e.spon<0)return;const sp=e.spon;e.spon=-1;if(sp===player||ex===G.exileP)addLog(`Funding for the exiled government of ${cref(nations[ex])} ends: ${why}.`,'info')}
+function askSponsor(ex,sp){const r=sponsorReply(ex,sp);if(r.no)return r.no;sponsorExile(ex,sp);return null}
+function organiseWhy(id){const n=nations[id],e=n.exile;if(!exiled(id))return 'Not possible.';if(e.org>G.day)return 'Organisers are already at work.';if(n.gold<EXILE.orgCost)return `It costs ${EXILE.orgCost} gold.`;return null}
+function exileOrganise(id){const w=organiseWhy(id);if(w)return w;addGold(nations[id],-EXILE.orgCost,'exiles');nations[id].exile.org=G.day+90;tally('exileOrganise');return null}
+function uprisingWhy(id){const e=nations[id].exile;if(!exiled(id))return 'Not possible.';if(G.day-e.upAt<EXILE.upWait)return 'Your last call to arms is too recent.';
+  if(!exileMove(id))return 'No movement exists in your homeland: the people there must already be organised before they will rise.';return null}
+// how likely a call to arms is to fail: a people not yet ready, strong garrisons and an occupier at ease make it likely
+function uprisingRisk(id){const mv=exileMove(id);if(!mv)return 1;const o=nations[mv.nat],r=moveAvg(mv)/SEP.revolt;
+  const gar=mv.provs.reduce((s,p)=>s+divsAt(p).filter(d=>d.nat===mv.nat).reduce((a,d)=>a+d.st.n,0),0);
+  return clamp((1-r)*2.2+.15+clamp(gar/(mv.provs.length*3),0,.4)-(G.enemies[mv.nat].size?.15:0)-(o.vac>0?.08:0)-Math.min(.1,(o.exh||0)*.2)-(nations[id].exile.spon>=0?.05:0)+Math.max(0,.45-nations[id].exile.sup)*.6,.05,.95)}
+function callUprising(id){const w=uprisingWhy(id);if(w)return w;G.sepCool=G.sepCool||new Int32Array(M.P);const n=nations[id],e=n.exile,mv=exileMove(id),risk=uprisingRisk(id),r=Math.min(1,moveAvg(mv)/SEP.revolt);e.upAt=G.day;
+  if(rnd()<risk){e.sup*=.55;for(const p of mv.provs)G.sep[p]*=.7;endMove(mv,true);tally('uprisingFail');
+    if(e.spon>=0&&rnd()<.5){const s=e.spon;addRel(mv.nat,s,-30);memo(mv.nat,s,'subversion',-30);addLog(`${cref(nations[mv.nat])} exposes ${cref(nations[s])} behind the failed rising.`,'info',s===player||mv.nat===player)}
+    addLog(`The rising called by the exiled government of ${cref(n)} in ${mv.name} collapses.`,id===G.exileP||mv.nat===player?'bad':'info',id===G.exileP||mv.nat===player);return null}
+  tally('uprising');revolt(mv,id,r);return null}
+// the computer's exiled governments act on their own reading of the odds and their character
+function aiExile(n){const id=n.id,e=n.exile,P=persona(id),iq=aiIQ(id);
+  if(e.spon<0&&e.sup>.15&&rnd()<.5){const hs=exileHolders(id);let best=-1,bv=0;for(const s of nations){if(!s.alive||s.id===player||hs.includes(s.id)||s.gold<EXILE.stipend*20)continue;let h=0;for(const x of hs)h=Math.max(h,grievance(s.id,x)-rel(s.id,x));if(h>bv){bv=h;best=s.id}}
+    if(best>=0)askSponsor(id,best)}
+  if(n.gold>=EXILE.orgCost+20&&e.org<=G.day&&rnd()<.4+.3*P.ambition)exileOrganise(id);
+  if(!uprisingWhy(id)){const risk=uprisingRisk(id)+(hash01(id,G.day>>6,41)-.5)*(6-iq)*.12;if(risk<.35+.25*P.ambition-.2*P.caution)callUprising(id)}
+  if(exiled(id)&&n.gold>150){const hs=exileHolders(id).filter(h=>!G.enemies[h].size);let best=null,bv=-1;
+    for(const p of n.exile.home){const o=owner[p];if(!hs.includes(o)||G.ctrl[p]!==o||p===nations[o].cap)continue;const v=(G.sep[p]||0)+G.pop[p]*.0005;if(v>bv){bv=v;best=[o,p]}}
+    if(best&&rnd()<.5)aiLandTalk(best[0],id,[best[1]],id)}}
+// the same nation returns: its treasury, debts, technology, grievances, aggression and war-weariness come back with it;
+// what it gets is only the land it won or bought. Called once its provinces are its own again.
+function reviveNation(n,seat,how){const id=n.id,e=n.exile||{};const keep={gold:n.gold,ae:n.ae||0,exh:(e.exh||0)*Math.pow(.97,Math.max(0,G.day-(e.since??G.day))/30),
+    tech:n.tech,research:n.research,eq:n.eq,stock:n.stock,lines:n.lines,armyNo:n.armyNo};
+  n.alive=true;n.gone=false;n.cap=seat;natV++;initNation(n);
+  const F=n.gold;n.gold=keep.gold+F;addGold(n,-F,'founding'); // no founding grant: it keeps the treasury it had, debts and all
+  n.ae=keep.ae;n.exh=keep.exh;if(keep.tech){n.tech=keep.tech;n.research=keep.research||[];recomputeTech(n)}if(keep.eq)n.eq=keep.eq;if(keep.stock)n.stock=keep.stock;if(keep.lines)n.lines=keep.lines;n.armyNo=keep.armyNo||0;
+  if(e.spon>=0&&e.paid>0&&nations[e.spon].alive){addDebt(id,e.spon,Math.round(e.paid*.5));const d=G.debts[G.debts.length-1];d.kind='loan';d.rate=0;addRel(id,e.spon,30);memo(id,e.spon,'help',25)}
+  if(n.exile){n.exile.end=true;n.exile.endAt=G.day;n.exile.home=[];n.exile.spon=-1}n.restored=(n.restored||0)+1;if(G.exiles)G.exiles=G.exiles.filter(x=>x!==id);tally('restored_'+how);
+  if(G.exileP===id){player=id;G.exileP=-1;G.over=false;selNation=id;addLog(`${cref(n)} is restored! You govern again.`,'good',true)}
+  else addLog(`${cref(n)} is restored.`,'info',false)}
+// land bought or given back to an exiled government: it becomes a state again
+function restoreByLand(id,list,how){const n=nations[id];let seat=list[0];for(const p of list){G.coreOf[p]=id;if(G.pop[p]>G.pop[seat])seat=p}G.bar[seat]=1;reviveNation(n,seat,how)}
+
 // monthly: remember how the occupation balance moves (used to judge momentum)
 function warMonth(){for(const n of nations){if(!n.alive)continue;const ap=armyPower(n.id);n.powH=n.powH||[];n.powH.push(ap);if(n.powH.length>6)n.powH.shift();n.powPk=Math.max(...n.powH);
     if(!G.enemies[n.id].size){n.occH=[];n.lossW=0;continue}n.occH=n.occH||[];n.occH.push(occShare(n.id));if(n.occH.length>4)n.occH.shift()}
@@ -4154,8 +4251,9 @@ function askOverlord(kind){overlordAid(player,kind);renderInfo()}
 // computer subjects ask when they need it: troops when invaded, gold when broke
 function aiAskOverlord(n){if(n.overlord<0||overlordAidWhy(n.id)||n.overlord===player&&G.pending)return;if(G.enemies[n.id].size&&occShare(n.id)>.05)overlordAid(n.id,'troops');else if(n.gold<0&&n.inc-n.exp<0)overlordAid(n.id,'gold')}
 function gameOver(){G.over=true;running=false;syncSpeed();const y=yearNow()-1900;
-  modal('Your nation has fallen',`<p>${esc(cref(nations[player]))} was destroyed in ${yearNow()}, after ${y} years.</p><dl class="stat"><dt>Largest size</dt><dd>${fmt(G.stats.peak)} provinces</dd><dt>Wars fought</dt><dd>${G.stats.wars}</dd><dt>Battles won</dt><dd>${G.stats.won}</dd><dt>Battles lost</dt><dd>${G.stats.lost}</dd><dt>Best score</dt><dd>${fmt(G.stats.peakScore||0)}</dd><dt>Goals reached</dt><dd>${Object.keys(G.goals||{}).length} of ${GOALS.length}</dd></dl>`,
-    [['Keep watching',()=>{player=-1;running=true;syncSpeed()}],['New game',()=>{G=null;show('setup');applyStart();home()}]])}
+  modal('Your nation has fallen',`<p>${esc(cref(nations[player]))} was destroyed in ${yearNow()}, after ${y} years.</p><dl class="stat"><dt>Largest size</dt><dd>${fmt(G.stats.peak)} provinces</dd><dt>Wars fought</dt><dd>${G.stats.wars}</dd><dt>Battles won</dt><dd>${G.stats.won}</dd><dt>Battles lost</dt><dd>${G.stats.lost}</dd><dt>Best score</dt><dd>${fmt(G.stats.peakScore||0)}</dd><dt>Goals reached</dt><dd>${Object.keys(G.goals||{}).length} of ${GOALS.length}</dd></dl>${exiled(player)?`<p class="small">Its government lives on in exile with the support of ${Math.round(nations[player].exile.sup*100)}% of its homeland. You can lead it: seek sponsors, organise, call an uprising when the people are ready, or buy land back. It keeps its debts and its treasury, and nothing is given to it.</p>`:''}`,
+    [...(exiled(player)?[['Lead the movement in exile',()=>{G.exileP=player;selNation=player;player=-1;running=true;syncSpeed();setTab('nation');refreshUI()}]]:[]),['Keep watching',()=>{player=-1;running=true;syncSpeed()}],['New game',()=>{G=null;show('setup');applyStart();home()}]])
+}
 
 /* ---- log ---- */
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
@@ -4504,7 +4602,7 @@ function infoProv(host){
   const p=selProv,o=owner[p],ci=M.prov.city[p];
   host.append(el('div','ptitle',M.prov.n[p]),el('div','sub',M.units[M.prov.u[p]]+(M.prov.c[p]>=0?', '+M.countries[M.prov.c[p]]:'')));
   if(waste[p]){host.append(el('div','hintline',waste[p]===1?'Wasteland: nobody can own, settle or cross it.':'Flooded land.'));return}
-  kv(host,'Owner',o>=0?cref(nations[o]):'Unclaimed');
+  kv(host,'Owner',o>=0?cref(nations[o]):'Unclaimed');if(G&&G.exC&&G.exC[p]>0&&exiled(G.exW[p]))kv(host,'Claimed by',cref(nations[G.exW[p]])+' in exile · '+Math.round(nations[G.exW[p]].exile.sup*100)+'% support','warn');
   if(o>=0){
     const n=nations[o];if(n.overlord>=0)kv(host,SUBJECT_NAME[n.subType]+' of',cref(nations[n.overlord]));
     if(orgOf(o))kv(host,'Organisation',orgSummary(orgOf(o)))
@@ -4531,9 +4629,43 @@ function infoProv(host){
     const here=divsAt(p).filter(d=>seeLevel(player,d,'army')>0);if(here.length){host.append(el('h3','','Armies here'));const c=el('div','chips');for(const d of here){const b=el('button','chip');b.type='button';const sw=el('span','sw');sw.style.background=nations[d.nat].hex;const lv=seeLevel(player,d,'army');b.append(sw,document.createTextNode(lv===2?d.name+' ('+d.st.n+')':'Unknown army ('+approx(d.st.n)+')'));if(d.nat===player)b.onclick=()=>{selDivs=new Set([d]);selBattle=null;dirty=true;setTab('army')};c.append(b)}host.append(c)}
   }
 }
+// a fallen nation's government in exile: what it has, what it owes and, when it is yours, what it can do
+function exilePanel(host,id){const n=nations[id],e=n.exile,mine=id===G.exileP,hs=exileHolders(id),mv=exileMove(id);
+  host.append(el('h3','','Government in exile'));
+  kv(host,'In exile since',fmtDate(e.since));kv(host,'How it fell',{conquest:'conquered',capitulation:'conquered',sold:'sold its land',gifted:'gave its land away',released:'released its land'}[e.how]||e.how);
+  const r=kv(host,'Support at home',Math.round(e.sup*100)+'%',e.sup<.2?'bad':e.sup>.45?'good':'');r.append(bar(e.sup,'#c9a227'));
+  kv(host,'Homeland',e.home.length+' provinces'+(hs.length?' held by '+hs.slice(0,4).map(h=>cref(nations[h])).join(', ')+(hs.length>4?'…':''):''));
+  kv(host,'Treasury',fmt(Math.floor(n.gold))+' gold',n.gold<0?'bad':'');
+  const owe=(G.debts||[]).filter(d=>d.from===id).reduce((s,d)=>s+d.left,0),owed=(G.debts||[]).filter(d=>d.to===id).reduce((s,d)=>s+d.left,0);
+  if(owe||owed)kv(host,'Debts (suspended)',(owe?'owes '+fmt(Math.round(owe)):'')+(owe&&owed?' · ':'')+(owed?'is owed '+fmt(Math.round(owed)):''),owe?'bad':'');
+  kv(host,'Sponsor',e.spon>=0?cref(nations[e.spon])+` (${EXILE.stipend} gold a month)`:'None');if(n.falls>1)kv(host,'Times fallen',String(n.falls),'bad');
+  kv(host,'Movement at home',mv?`${mv.name}: ${Math.round(moveAvg(mv)*100)}% unrest in ${mv.provs.length} province${mv.provs.length>1?'s':''} (a revolt usually needs ${Math.round(SEP.revolt*100)}%)`:'None yet');
+  host.append(el('div','hintline','Support grows with unrest under foreign rule, organisers and a sponsor, and fades as the homeland settles. Restoration brings back this nation with its debts, grievances and war-weariness; only the land it wins or buys is its own.'));
+  if(player>=0&&!mine&&!hs.includes(player)){const on=e.spon===player;const row=el('div','row');row.append(btn(on?'Stop funding them':'Fund this movement',()=>{if(on)endSponsor(id,'you stopped');else{const w=sponsorReply(id,player);if(w.no&&e.spon>=0)return toast(w.no,'bad');if(nations[player].gold<EXILE.stipend*20)return toast('You need more gold in reserve.','bad');sponsorExile(id,player)}renderInfo()},on?'on':'',false,`${EXILE.stipend} gold a month. The holders of their homeland may find out.`));host.append(row)}
+  if(!mine)return;
+  const row=el('div','row'),ow=organiseWhy(id),uw=uprisingWhy(id);
+  row.append(btn('Seek a sponsor…',()=>sponsorModal(id),'',e.spon>=0,e.spon>=0?'You already have a sponsor.':'Ask a government hostile to the occupiers to fund you'));
+  row.append(btn(`Organise at home (${EXILE.orgCost} gold)`,()=>{const w=exileOrganise(id);if(w)toast(w,'bad');renderInfo()},'',!!ow,ow||'For three months organisers raise unrest and support in your homeland'));
+  row.append(btn('Call an uprising',()=>modal('Call an uprising?',`<p>${uw?esc(uw):`The movement in ${esc(mv.name)} is at ${Math.round(moveAvg(mv)*100)}% unrest. A rising called before the people are ready, against strong garrisons or a government at ease, is likely to collapse; if it does, your support falls and the region cools for years. Estimated chance it fails: about ${Math.round(uprisingRisk(id)*100)}%.`}</p>`,[['Wait',null],...(uw?[]:[['Call it',()=>{callUprising(id);refreshUI()}]])]),'danger',!!uw,uw||'Turn the movement at home into a rising that restores your nation'));
+  row.append(btn('Buy land back…',()=>buyBackModal(id),'',n.gold<10,'Offer a price for a province of your homeland'));
+  row.append(btn('Disband the movement',()=>modal('Disband the movement?',`<p>Your government in exile ends for good and you watch the world from here.</p>`,[['Keep it',null],['Disband',()=>{endExile(n,'is disbanded');refreshUI()}]]),'danger'));
+  host.append(row)}
+function sponsorModal(id){const hs=exileHolders(id),c=nations.filter(s=>s.alive&&!hs.includes(s.id)).map(s=>{let h=0;for(const x of hs)h=Math.max(h,grievance(s.id,x)-rel(s.id,x));return [s.id,h]}).sort((a,b)=>b[1]-a[1]).slice(0,6);
+  modal('Seek a sponsor','<p class="small">Governments with a quarrel with the occupiers are the likeliest to help. A sponsor pays '+EXILE.stipend+' gold a month while it can, and will expect half of it back if you return.</p>',
+    [['Close',null],...c.map(([s])=>[nations[s].name,()=>{const w=askSponsor(id,s);toast(w||`${nations[s].name} will fund you.`,w?'bad':'good');refreshUI()}])])}
+function buyBackModal(id){const n=nations[id],e=n.exile,opts=e.home.filter(p=>owner[p]>=0&&owner[p]!==id&&G.ctrl[p]===owner[p]&&!G.enemies[owner[p]].size).slice(0,60);
+  if(!opts.length)return toast('No province of your homeland can be bought now.','bad');
+  modal('Buy land back',`<p class="small">Its holder values the land by its own interests: restless provinces come cheaper. If it agrees, your nation is restored in the land you buy.</p>
+    <p class="small"><label>Province: <select id="bbP">${opts.map(p=>`<option value="${p}">${esc(M.prov.n[p])} (${esc(nations[owner[p]].name)})</option>`).join('')}</select></label></p>
+    <p class="small"><label>Price: <input id="bbG" type="number" min="10" step="10" value="${Math.max(10,floor10(Math.max(0,n.gold)*.8))}"></label> of your ${fmt(Math.floor(n.gold))} gold</p>`,
+    [['Cancel',null],['Offer',()=>{const p=+$('bbP').value,price=Math.round(+$('bbG').value||0),o=owner[p];const r=landOffer(o,id,[p],price,id);
+      if(r.k==='accept'){const w=landDeal(o,id,[p],price);toast(w||`${M.prov.n[p]} is yours again.`,w?'bad':'good')}
+      else if(r.k==='counter')setTimeout(()=>modal('A counter-offer',`<p>${esc(nations[o].name)} asks ${fmt(r.price)} gold for ${esc(M.prov.n[p])}.</p>`,[['Decline',null],['Pay it',()=>{const w=landDeal(o,id,[p],r.price);toast(w||`${M.prov.n[p]} is yours again.`,w?'bad':'good');refreshUI()}]]),0);
+      else toast(r.why.join(' '),'bad');refreshUI()}]])}
 function infoNation(host){
   const id=selNation>=0?selNation:player;if(id<0||!nations[id]){host.append(el('div','hintline','Select a nation on the map.'));return}
-  const n=nations[id];const {box,st}=nationCard(id,false);host.append(box);if(!G||!n.alive)return;
+  if(G&&player<0&&exiled(G.exileP)&&id!==G.exileP)host.append(btn('Back to your movement: '+nations[G.exileP].name,()=>{selNation=G.exileP;renderInfo()}));
+  const n=nations[id];const {box,st}=nationCard(id,false);host.append(box);if(G&&!n.alive&&exiled(id))exilePanel(host,id);if(!G||!n.alive)return;
   orgPanel(host,id,true);
   if(id===player){politicalStats(host,id,true);kv(host,'Gold',fmt(Math.round(n.gold)));kv(host,'Income / costs per month',`+${fmt(Math.round(n.inc))} / −${fmt(Math.round(n.exp))}`);kv(host,'Running costs (admin)',fmt(Math.round(n.admin||0))+' gold');
     kv(host,'Overextension',Math.round(n.oe*100)+'%',n.oe>.3?'bad':'');kv(host,'War exhaustion',Math.round(n.exh*100)+'%',n.exh>.5?'bad':'');if(n.exh>.05)host.append(el('div','hintline',`War exhaustion lowers morale by up to ${Math.round(n.exh*25)}% and income by up to ${Math.round(n.exh*12)}% while at war. It fades slowly in peace.`));if(n.golden>0)kv(host,'Golden age',Math.ceil(n.golden/365)+' years left','good');
