@@ -304,7 +304,7 @@ export async function run(opts) {
     S.trackWars();
     if (d % 30 === 0 || d === days - 1) { S.trackBirths(); S.trackStatus(); S.trackGeo(); const drift = Math.abs(goldSum() - g0 - (flow() - f0)); if (drift > maxDrift) maxDrift = drift }
     if (d % 365 === 364) {
-      const snap = S.snapshot(); S.yearly.push(snap); S.yearGeo();
+      const snap = S.snapshot(); snap.msDay = +avg(timeDay.slice(-365)).toFixed(2); S.yearly.push(snap); S.yearGeo();
       if (opts.memory) {
         global.gc();
         const { heapUsed, arrayBuffers } = process.memoryUsage();
@@ -323,7 +323,9 @@ export async function run(opts) {
     opts: { map: opts.map, years: opts.years, seed: opts.seed, start: opts.start, difficulty: opts.difficulty, fog: E('!!G.fog') },
     error: err,
     treasuryDrift: +maxDrift.toFixed(3),
-    perf: { totalMs: Math.round(total), msPerDay: +avg(timeDay).toFixed(3), p95Day: pct(timeDay, .95), maxDay: +Math.max(...timeDay).toFixed(1), msPerMonth: +avg(S.ms.month).toFixed(2), p95Month: pct(S.ms.month, .95), heapMB: Math.round(process.memoryUsage().heapUsed / 1e6) },
+    // fingerprint of the final world: two builds that make identical decisions give the same hash
+    stateHash: E(`(()=>{let h=2166136261;const mix=v=>{h=Math.imul(h^(v|0),16777619)>>>0};for(let p=0;p<M.P;p++){mix(owner[p]);mix(G.ctrl[p])}for(const n of nations){mix(n.alive?1:0);mix(Math.round(n.gold*100))}for(const d of G.divs)if(!d.dead){mix(d.nat);mix(d.prov);mix(Math.round(d.str*1e4))}for(const r of G.routes||[]){mix(r.a);mix(r.b);for(const p of r.pv||[])mix(p)}mix(G.wars.length);return h.toString(16)})()`),
+    perf: { totalMs: Math.round(total), msPerDay: +avg(timeDay).toFixed(3), p95Day: pct(timeDay, .95), maxDay: +Math.max(...timeDay).toFixed(1), maxDayAt: timeDay.indexOf(Math.max(...timeDay)), over250: timeDay.filter(x => x > 250).length, msPerMonth: +avg(S.ms.month).toFixed(2), p95Month: pct(S.ms.month, .95), heapMB: Math.round(process.memoryUsage().heapUsed / 1e6) },
     wars: { peakMedian: pct(S.ended.map(x=>x.peak),.5), peakP90: pct(S.ended.map(x=>x.peak),.9), peakMax: Math.max(0,...S.ended.map(x=>x.peak)), peak10plus: S.ended.filter(x=>x.peak>=10).length, ended: durs.length, active: S.wars.size, medianDays: durs[durs.length >> 1] || 0, p90Days: durs[Math.floor(durs.length * .9)] || 0, over900: durs.filter(x => x > 900).length, endReasons: E('JSON.stringify(G.warEndStats||{})') },
     births: { count: births.length, avgInit: +avg(births.map(b => b.init)).toFixed(1), maxInit: Math.max(0, ...births.map(b => b.init)), survived: births.filter(b => b.dead === null).length, grewTo20: births.filter(b => b.max >= 20).length },
     navy: E('JSON.stringify({landings:G.landN||0,stat:G.navStat||{},transports:G.fleets.filter(f=>!f.dead).reduce((s,f)=>s+(f.ships.tr||0),0)})'),

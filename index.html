@@ -1610,17 +1610,22 @@ function stepTurn(until){
 }
 function finishTurn(){if(turn&&!turnBusy){stepTurn(Infinity);acc=Math.max(0,acc-1)}}
 function dayTick(){finishTurn();stepTurn(Infinity)}
-function* daySteps(){if(G.vreq&&G.vreq.length)vreqTick();if(G.day%5===0)compactDivs();
-  const m0=monthNow();G.day++;indexDivs();
-  const _t0=performance.now();moveDivs();indexDivs();yield;battleTick();indexDivs();PF('move+battle',_t0);yield;
-  let k=0;for(const d of G.divs){if(d.dead)continue;if(++k%200===0)yield;const n=nations[d.nat];
+let divK=0;
+// one day of rest, recovery and attrition for each division from index i; returns the index to pause at, or -1 when done
+function divsDay(A,i,resume){for(;i<A.length;i++){const d=A[i];if(resume)resume=false;else{if(d.dead)continue;if(++divK%200===0)return i}const n=nations[d.nat];
     if(!d.battle){if(!d.path.length)d.ent=Math.min(1,d.ent+.02);d.org=Math.min(d.st.org,d.org+d.st.org*.05*(d.path.length?.5:1)*(.3+d.sup*.7));
       if(d.sup>.4&&n.mp>0&&d.str<1)heal(d,n)}
     if(d.sup<RULES.lowSup){hurt(d,RULES.attrition*(1-d.sup));d.org=Math.max(0,d.org-1.5)}
-    if(!d.dead&&weather(d.prov)==='winter'&&M.terr[d.prov]===3)hurt(d,.002);
+    if(!d.dead&&M.terr[d.prov]===3&&weather(d.prov)==='winter')hurt(d,.002);
     if(!d.dead&&d.str<=.05)killDiv(d,'collapsed from attrition')}
+  return -1}
+function* daySteps(){if(G.vreq&&G.vreq.length)vreqTick();if(G.day%5===0)compactDivs();
+  const m0=monthNow();G.day++;indexDivs();
+  const _t0=performance.now();moveDivs();indexDivs();yield;battleTick();indexDivs();PF('move+battle',_t0);yield;
+  // every 200th live division the day pauses (for the frame), then carries on with that division; the loop body lives in a plain function
+  {const A=G.divs;divK=0;let i=0,resume=false;while((i=divsDay(A,i,resume))>=0){yield;resume=true}}
   for(const n of nations){if(!n.alive||!n.queue||!n.queue.length&&!n.settle.length)continue;
-    for(const r of n.queue)r.days--;const done=n.queue.filter(r=>r.days<=0);n.queue=n.queue.filter(r=>r.days>0);
+    for(const r of n.queue)r.days--;const done=n.queue.some(r=>r.days<=0)?n.queue.filter(r=>r.days<=0):NONE;if(done.length)n.queue=n.queue.filter(r=>r.days>0);
     for(const r of done){const loc=G.ctrl[r.prov]===n.id?r.prov:n.cap;if(loc>=0&&G.ctrl[loc]===n.id){const comp={[r.type]:r.count};const host=divsAt(loc).find(d=>d.nat===n.id&&!d.battle&&!d.path.length);
       if(host)addUnits(host,comp);else{const a=mkArmy(n.id,loc,comp);if(!G.at.has(loc))G.at.set(loc,[]);G.at.get(loc).push(a)}if(n.id===player)addLog(`${r.count} ${BT[r.type].n.toLowerCase()} ready in ${M.prov.n[loc]}${host?', joined '+host.name:''}.`,'good')}}
     for(const s of n.settle)s.days--;const fin=n.settle.filter(s=>s.days<=0);n.settle=n.settle.filter(s=>s.days>0);
@@ -2971,7 +2976,7 @@ function sepMonth(){const P=M.P;if(!G.sep)G.sep=new Float32Array(P);if(!G.auto)G
   for(let p=0;p<P;p++){const o=owner[p];if(o<0||!landP(p)){G.sep[p]=0;continue}const n=nations[o],core=G.coreOf[p]===o,m=G.mor[p],k=identOf(p),foreign=k>=0&&k!==natIdent(o);
     let t=(foreign?.3:0)+(core?0:.12)+(1-m)*.45+Math.min(.25,n.oe*.3)+n.exh*.25+Math.min(.15,(dist[p]||0)*.003)+(n.vac>0?.08:0)+(foreign?aid[o]:aid[o]*.3)+(exC?exC[p]:0);
     if(foreign&&(home.get(k)||[]).some(x=>x!==o))t+=.08;
-    t-=(G.auto[p]?.3:0)+(n.golden>0?.1:0)+(divsAt(p).some(d=>d.nat===o)?.06:0)+(core&&!foreign?.15:0);
+    t-=(G.auto[p]?.3:0)+(n.golden>0?.1:0)+(garrisoned(p,o)?.06:0)+(core&&!foreign?.15:0);
     G.sep[p]+=(clamp(t,0,1)-G.sep[p])*SEP.rise}
   // movements form from contiguous restless provinces of one owner and one identity
   const inMove=new Set();for(const mv of G.moves)for(const p of mv.provs)inMove.add(p);
@@ -3989,15 +3994,16 @@ const tradeBlocked=(c,a,b)=>c>=0&&c!==a&&c!==b&&(atWar(c,a)||atWar(c,b)||(G.noTr
 let trBuf=null;
 // per-province edge costs that never change (distance over terrain, and whether a river joins them), built on first use
 let trEdges=null;function trEdge(p){if(!trEdges||trEdges.M!==M||trEdges.km!==G.kmpx)trEdges={M,km:G.kmpx,e:new Array(M.P)};let e=trEdges.e[p];if(e)return e;const nb=[...M.nb[p]],k=new Float64Array(nb.length),r=new Uint8Array(nb.length);
-  nb.forEach((q,i)=>{k[i]=edgeKm(p,q)*TRADE.landKm/Math.max(.4,TERR[M.terr[q]].mv);r[i]=M.rivPairs&&riverBetween(p,q)?1:0});return trEdges.e[p]={k,r}}
-function tradeLandPath(a,b,from,to){const P=M.P;if(!trBuf||trBuf.d.length!==P)trBuf={d:new Float64Array(P),pr:new Int32Array(P),st:new Uint32Array(P),g:0};const B=trBuf;B.g++;const g=B.g;const blk=new Uint8Array(nations.length); // whether each controller blocks this pair, asked once per search
+  nb.forEach((q,i)=>{k[i]=edgeKm(p,q)*TRADE.landKm/Math.max(.4,TERR[M.terr[q]].mv);r[i]=M.rivPairs&&riverBetween(p,q)?1:0});return trEdges.e[p]={k,r,nb}}
+function tradeLandPath(a,b,from,to){const P=M.P;if(!trBuf||trBuf.d.length!==P)trBuf={d:new Float64Array(P),pr:new Int32Array(P),st:new Uint32Array(P),hv:new Float64Array(P),hs:new Uint32Array(P),g:0};const B=trBuf;B.g++;const g=B.g;const blk=new Uint8Array(nations.length); // whether each controller blocks this pair, asked once per search
   // binary heap on two parallel arrays; swaps and pops use plain temporaries (no allocation per step)
   const hc=[],hp=[];let pc=0,pp=0;const push=(c,p)=>{hc.push(c);hp.push(p);let i=hc.length-1;while(i>0){const j=(i-1)>>1;if(hc[j]<=hc[i])break;const tc=hc[i];hc[i]=hc[j];hc[j]=tc;const tp=hp[i];hp[i]=hp[j];hp[j]=tp;i=j}};
   const pop=()=>{pc=hc[0];pp=hp[0];const lc=hc.pop(),lp=hp.pop();if(hc.length){hc[0]=lc;hp[0]=lp;let i=0;for(;;){const l=2*i+1,r=l+1;let m=i;if(l<hc.length&&hc[l]<hc[m])m=l;if(r<hc.length&&hc[r]<hc[m])m=r;if(m===i)break;const tc=hc[i];hc[i]=hc[m];hc[m]=tc;const tp=hp[i];hp[i]=hp[m];hp[m]=tp;i=m}}};
-  const h=q=>edgeKm(q,to)*TRADE.railF*TRADE.landKm*.95;B.d[from]=0;B.pr[from]=-1;B.st[from]=g;push(h(from),from);
-  while(hc.length){pop();const f=pc,p=pp;const c=B.d[p];if(f>c+h(p)+1e-6)continue;if(c>TRADE.maxCost)continue;if(p===to){const path=[];for(let x=to;x>=0;x=B.pr[x])path.push(x);return {cost:c,path:path.reverse()}}
-    const ek=trEdge(p);let i=-1;
-    for(const q of M.nb[p]){i++;if(!landP(q)||waste[q])continue;const o=G.ctrl[q];if(o<0)continue;let bk=blk[o];if(bk===0)bk=blk[o]=tradeBlocked(o,a,b)?2:1;if(bk===2)continue;
+  const h=q=>{if(B.hs[q]===g)return B.hv[q];B.hs[q]=g;return B.hv[q]=edgeKm(q,to)*TRADE.railF*TRADE.landKm*.95}; /* the estimate to the goal, worked out once per province per search */B.d[from]=0;B.pr[from]=-1;B.st[from]=g;push(h(from),from);
+  while(hc.length){pop();const f=pc,p=pp;if(f>TRADE.maxCost+1)return null; // h is consistent (terrain speed is at most 1, distances obey the triangle inequality), so popped estimates never fall: nothing left can arrive within maxCost
+    const c=B.d[p];if(f>c+h(p)+1e-6)continue;if(c>TRADE.maxCost)continue;if(p===to){const path=[];for(let x=to;x>=0;x=B.pr[x])path.push(x);return {cost:c,path:path.reverse()}}
+    const ek=trEdge(p),nbs=ek.nb;
+    for(let i=0;i<nbs.length;i++){const q=nbs[i];if(!landP(q)||waste[q])continue;const o=G.ctrl[q];if(o<0)continue;let bk=blk[o];if(bk===0)bk=blk[o]=tradeBlocked(o,a,b)?2:1;if(bk===2)continue;
       let k=ek.k[i];if(G.rail[p]&&G.rail[q])k*=TRADE.railF;else if(ek.r[i])k*=TRADE.riverF;
       const nc=c+k;if(B.st[q]!==g||nc<B.d[q]){B.st[q]=g;B.d[q]=nc;B.pr[q]=p;push(nc+h(q),q)}}}
   return null}
@@ -4023,7 +4029,7 @@ function laneStraits(zs){
   return out
 }
 // an open path is re-planned yearly for shortcuts such as new railways; a broken one at once
-function routeOpen(r){if(!r.pv||!r.via||G.day-(r.planAt??-1e9)>365)return false;if(r.via==='land'){for(const p of r.pv){const o=G.ctrl[p];if(o<0||tradeBlocked(o,r.a,r.b))return false}return G.ctrl[r.pv[0]]===r.a&&G.ctrl[r.pv[r.pv.length-1]]===r.b}
+function routeOpen(r){if(!r.pv||!r.via||G.day-(r.planAt??-1e9)>365)return false;if(r.via==='land'){let last=-2;for(const p of r.pv){const o=G.ctrl[p];if(o===last)continue;if(o<0||tradeBlocked(o,r.a,r.b))return false;last=o}return G.ctrl[r.pv[0]]===r.a&&G.ctrl[r.pv[r.pv.length-1]]===r.b}
   const [x,y]=r.pv;if(G.ctrl[x]!==r.a||G.ctrl[y]!==r.b||!G.port[x]||!G.port[y])return false;for(const z of r.zs)if(hostileWar(z,r.a)||hostileWar(z,r.b))return false;return true}
 function routePlan(r){if(routeOpen(r))return;if(r.via)r.lastPath={via:r.via,pv:r.pv,zs:r.zs};r.planAt=G.day;const ha=tradeHub(r.a),hb=tradeHub(r.b);r.via=null;r.pv=null;r.zs=null;r.cost=0;if(ha<0||hb<0)return;
   const L=landMass();const land=L[ha]===L[hb]?tradeLandPath(r.a,r.b,ha,hb):null;const sea=tradeSeaPath(r.a,r.b,ha,hb);
