@@ -798,9 +798,9 @@ const LS=`
   for(const n of [A,B,C]){n.iq=3;n.pers={ambition:.5,caution:.5,honour:.5,greed:.5,navalism:.5,vengeance:.5}}
   player=nations.find(n=>n.alive&&![a,b,c].includes(n.id)).id;
   const sale=(x)=>G.provsOf[x].find(p=>landP(p)&&owner[p]===x&&G.ctrl[p]===x&&p!==nations[x].cap&&!giveBlock(x,p)&&!cutsLand(x,new Set([p])));`;
-scenario('land sale: gold and land move together once, with exact treasuries; capital, war and unaffordable deals change nothing',`${LS}
+scenario('land sale: gold and land move together once, with exact treasuries; war and unaffordable deals change nothing',`${LS}
   const p=sale(a);A.gold=100;B.gold=1000;const g0=A.gold,b0=B.gold,tot=A.gold+B.gold;
-  if(landDeal(a,b,[A.cap],200)===null||landDeal(a,b,[p],5000)===null||owner[p]!==a||B.gold!==b0)return 'refused';
+  if(landDeal(a,b,[p],5000)===null||owner[p]!==a||B.gold!==b0)return 'refused';
   const e=landDeal(a,b,[p],300);if(e||owner[p]!==b||G.ctrl[p]!==b||A.gold!==g0+300||B.gold!==b0-300||A.gold+B.gold!==tot)return 'deal '+e;
   if(!(A.led.land===300&&B.led.land===-300))return 'ledger';
   declareWar(a,c,true,true);const q=G.provsOf[a].find(x=>owner[x]===a&&x!==A.cap);return landDeal(a,b,[q],100)!==null&&owner[q]===a`);
@@ -828,6 +828,35 @@ scenario('land offers survive saving and loading',`${LS}
   const p=sale(a);for(let i=0;i<3;i++)landOffer(a,b,[p],10,b);if(!G.landNo||!G.landNo.size)return 'n';
   const r=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G,owner,waste}))));nations=r.nations;G=r.G;owner=r.owner;waste=r.waste;migrateSave();indexDivs();
   return G.landNo instanceof Map&&G.landNo.size>0&&landBlocked(b,a)===null`);
+
+// ---- unrestricted voluntary transfers ----
+scenario('selling the capital moves the government to the most populous remaining core province; treasuries exact',`${LS}
+  A.gold=0;B.gold=5000;const cap=A.cap,tot=A.gold+B.gold,rest=G.provsOf[a].filter(p=>owner[p]===a&&p!==cap&&G.coreOf[p]===a);
+  const best=rest.slice().sort((x,y)=>G.pop[y]-G.pop[x])[0];
+  const e=landDeal(a,b,[cap],700);if(e)return 'e:'+e;
+  return owner[cap]===b&&A.cap===best&&A.alive&&A.gold===700&&A.gold+B.gold===tot||'cap:'+A.cap+'/'+best`);
+scenario('disconnected provinces and more than six in one deal; any number may be gifted',`${LS}
+  const own=G.provsOf[a].filter(p=>owner[p]===a&&p!==A.cap);const x=own[0];const y=own.find(p=>p!==x&&![...M.nb[x]].includes(p));
+  if(y==null)return 'nopair';if(dealWhy(a,b,[x,y]))return 'why:'+dealWhy(a,b,[x,y]);
+  B.gold=1e5;const seven=own.slice(0,Math.min(own.length,8));if(seven.length<7)return 'small';if(dealWhy(a,b,seven))return 'seven';
+  const g=A.gold;if(landDeal(a,b,[x,y],400))return 'deal';if(owner[x]!==b||owner[y]!==b||A.gold!==g+400)return 'moved';
+  const more=G.provsOf[a].filter(p=>owner[p]===a&&p!==A.cap).slice(0,3);G.giftAt=new Map();return giftProvinces(a,more,c)===null&&more.every(p=>owner[p]===c)`);
+scenario('selling or giving the whole country ends the state at once; a comfortable government will not sell itself, a desperate friend may',`${LS}
+  // a whole country of a few provinces
+  const Z=nations.find(n=>n.alive&&n.overlord<0&&ownedProvs(n.id).length>=2&&ownedProvs(n.id).length<=4&&neighbours(n.id).length&&!G.enemies[n.id].size);if(!Z)return 'nod';
+  const z=Z.id,all=ownedProvs(z),buyer=neighbours(z).find(x=>!atWar(x,z)&&nations[x].alive);
+  Z.iq=3;Z.pers={ambition:.5,caution:.5,honour:.4,greed:.5,navalism:.5,vengeance:.5};Z.gold=500;Z.inc=40;Z.avgMor=.7;
+  if(!sellRead(z,buyer,all).no)return 'comfortable sells';
+  Z.gold=-4000;Z.inc=5;Z.avgMor=.15;addRel(z,buyer,60-rel(z,buyer));for(const x of G.divs)if(x.nat===z)x.dead=true;
+  if(sellRead(z,buyer,all).no)return 'desperate refuses: '+sellRead(z,buyer,all).no+' '+despair(z);
+  nations[buyer].gold=1e5;const tot=Z.gold+nations[buyer].gold;if(landDeal(z,buyer,all,900))return 'deal';
+  if(Z.alive||!Z.gone||all.some(p=>owner[p]!==buyer))return 'not ended';
+  // gold is kept on the record of the fallen government: the world's total is unchanged
+  return Z.gold+nations[buyer].gold===tot`);
+scenario('giving away the last province ends the state; a player doing so gets the end-of-nation choice',`${LS}
+  const Z=nations.find(n=>n.alive&&n.overlord<0&&ownedProvs(n.id).length===1&&!G.enemies[n.id].size&&neighbours(n.id).length)||nations.find(n=>n.alive&&n.overlord<0&&ownedProvs(n.id).length<=3&&!G.enemies[n.id].size&&neighbours(n.id).length);
+  if(!Z)return 'nod';const z=Z.id,to=neighbours(z).find(x=>!atWar(x,z));player=z;G.over=false;G.giftAt=new Map();
+  const e=giftProvinces(z,ownedProvs(z),to);if(e)return 'e:'+e;const r=!Z.alive&&Z.gone&&G.over;player=nations.find(n=>n.alive).id;G.over=false;return r||'r'`);
 
 // the two-year campaign runs last: it changes shared state that later scenarios would inherit
 scenario('fast lookups equal plain searches through two years of wars, subjects and collapses',PLAIN+`
