@@ -7,6 +7,8 @@ const { E, flush } = await boot({
   html: fileURLToPath(new URL('../index.html', import.meta.url)), map: 'europe', seed: 42
 });
 function scenario(name, body) {
+  // every scenario draws from its own fixed random stream, so one scenario cannot change what the next one sees
+  E('Math.random=((s)=>()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296})(12345)');
   E('G=null;scenarioToday();rebuildOwnership();player=nations.find(n=>n.alive).id;initGame();indexDivs(true)');
   flush();
   const result = E(`(()=>{
@@ -346,14 +348,6 @@ const PLAIN=`
       const land=G.provsOf[n.id],gone=new Set(land.filter((p,i)=>(i*31+G.day)%4===0));if(cutsLand(n.id,gone)!==plainCuts(n.id,gone))return 'corridor of '+n.name;
       const s=new Set();for(const p of land)for(const q of M.nb[p]){const c=G.ctrl[q];if(c>=0&&c!==n.id&&landP(q)&&nations[c].alive)s.add(c)}if([...s].join()!==neighbours(n.id).join())return 'neighbours of '+n.name}
     return ''};`;
-scenario('fast lookups equal plain searches through two years of wars, subjects and collapses',PLAIN+`
-  G.fog=true;player=-1;nations.forEach(n=>n.gold+=500);
-  for(let i=0;i<730;i++){dayTick();
-    // a collapse is part of what is checked; whether one happens by itself depends on the campaign, so one is caused here
-    if(i===400&&!nations.some(n=>!n.alive)){const v=nations.filter(n=>n.alive&&neighbours(n.id).length).sort((x,y)=>G.provsOf[x.id].length-G.provsOf[y.id].length)[0];annex(neighbours(v.id)[0],v.id)}
-    if(i%11===0){const e=agree();if(e){console.log(e,G.day);return false}}}
-  const dead=nations.some(n=>!n.alive),subs=nations.some(n=>n.alive&&n.overlord>=0);if(!dead||!subs)console.log('coverage: dead',dead,'subjects',subs);
-  return dead&&subs`);
 scenario('fast lookups follow single changes at once',PLAIN+`
   const ok=f=>{f();G.day++;const e=agree();if(e)console.log(e,String(f));return !e};
   const pb=G.provsOf[b].find(p=>p!==B.cap),pc=G.provsOf[c][0];
@@ -799,6 +793,51 @@ scenario('surrender offers are probed like any other: repeating them runs out th
   A.pers={...A.pers,ambition:.9,greed:.7};player=b;setup(.1,0);let k;for(let i=0;i<6;i++){k=talkAsk(a,b,{prov:true},b).k;if(k==='accept')return true}
   return atWar(a,b)&&k!=='accept'`);
 
+// ---- buying and selling land in peacetime ----
+const LS=`
+  for(const n of [A,B,C]){n.iq=3;n.pers={ambition:.5,caution:.5,honour:.5,greed:.5,navalism:.5,vengeance:.5}}
+  player=nations.find(n=>n.alive&&![a,b,c].includes(n.id)).id;
+  const sale=(x)=>G.provsOf[x].find(p=>landP(p)&&owner[p]===x&&G.ctrl[p]===x&&p!==nations[x].cap&&!giveBlock(x,p)&&!cutsLand(x,new Set([p])));`;
+scenario('land sale: gold and land move together once, with exact treasuries; capital, war and unaffordable deals change nothing',`${LS}
+  const p=sale(a);A.gold=100;B.gold=1000;const g0=A.gold,b0=B.gold,tot=A.gold+B.gold;
+  if(landDeal(a,b,[A.cap],200)===null||landDeal(a,b,[p],5000)===null||owner[p]!==a||B.gold!==b0)return 'refused';
+  const e=landDeal(a,b,[p],300);if(e||owner[p]!==b||G.ctrl[p]!==b||A.gold!==g0+300||B.gold!==b0-300||A.gold+B.gold!==tot)return 'deal '+e;
+  if(!(A.led.land===300&&B.led.land===-300))return 'ledger';
+  declareWar(a,c,true,true);const q=G.provsOf[a].find(x=>owner[x]===a&&x!==A.cap);return landDeal(a,b,[q],100)!==null&&owner[q]===a`);
+scenario('land prices differ by nation: need lowers what a seller takes, a wealthy seller keeps strategic land, and buyers value the same province differently',`${LS}
+  const p=sale(a);A.gold=5000;A.inc=100;const rich=sellRead(a,b,[p]).reserve;A.gold=-1500;const poor=sellRead(a,b,[p]).reserve;
+  if(!(poor<rich))return 'need';
+  G.fort[p]=3;G.port[p]=1;for(const q of M.nb[p])if(owner[q]===a)G.fort[q]=0;A.gold=5000;const ports=G.provsOf[a].filter(x=>G.port[x]).length;
+  const keep=ports<=2?sellRead(a,b,[p]).no||sellRead(a,b,[p]).reserve>rich:true;A.gold=-3000;const sold=sellRead(a,b,[p]).no===undefined;
+  const vb=buyRead(b,a,[p]).max,vc=buyRead(c,a,[p]).max;
+  return !!keep&&sold&&vb>0&&vc>0&&Math.abs(vb-vc)>1`);
+scenario('land replies: sellers counter above their reserve, buyers below their cap, and neither is forced; probing runs out',`${LS}
+  const p=sale(a);A.gold=300;B.gold=4000;B.inc=300;const S=sellRead(a,b,[p]);if(S.no)return 'no';
+  const lo=landReply(a,b,[p],10,b);if(lo.k!=='counter'||lo.price<S.reserve||landReply(a,b,[p],lo.price,b).k!=='accept')return 'seller';
+  const hi=landReply(a,b,[p],4000,a);const bd=buyRead(b,a,[p]);const cap=Math.min(bd.max,bd.afford);
+  if(hi.k==='counter'&&hi.price>cap+1e-6)return 'buyer';
+  const x=landReply(a,b,[p],10,b);let last;for(let i=0;i<6;i++)last=landOffer(a,b,[p],10,b);
+  return last.k==='refuse'&&/heard enough/.test(last.why[0])&&owner[p]===a`);
+scenario('a computer nation under financial pressure sells to a richer neighbour; a comfortable one does not',`${LS}
+  const nb=[...neighbours(a)].find(x=>x!==player&&nations[x].alive&&!atWar(a,x)&&x!==a);if(nb==null)return 'nb';const N=nations[nb];N.pers={...N.pers,ambition:.2,greed:.2};
+  A.pers={...A.pers,ambition:.1,greed:.1};A.oe=0;N.gold=9000;N.inc=400;N.oe=0;A.gold=6000;A.inc=40;
+  const n0=G.provsOf[a].length;aiLand(A);if(G.provsOf[a].length!==n0||G.tally&&G.tally.landDeal)return 'quiet';
+  A.gold=-2500;G.landAt=new Map();aiLand(A);
+  return (G.tally&&G.tally.landDeal>=1)&&G.provsOf[a].length<n0||'nodeal:'+n0+':'+JSON.stringify(sellRead(a,nb,[G.provsOf[a].find(p=>!giveBlock(a,p))]))`);
+scenario('land offers survive saving and loading',`${LS}
+  const p=sale(a);for(let i=0;i<3;i++)landOffer(a,b,[p],10,b);if(!G.landNo||!G.landNo.size)return 'n';
+  const r=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G,owner,waste}))));nations=r.nations;G=r.G;owner=r.owner;waste=r.waste;migrateSave();indexDivs();
+  return G.landNo instanceof Map&&G.landNo.size>0&&landBlocked(b,a)===null`);
+
+// the two-year campaign runs last: it changes shared state that later scenarios would inherit
+scenario('fast lookups equal plain searches through two years of wars, subjects and collapses',PLAIN+`
+  G.fog=true;player=-1;nations.forEach(n=>n.gold+=500);
+  for(let i=0;i<730;i++){dayTick();
+    // a collapse is part of what is checked; whether one happens by itself depends on the campaign, so one is caused here
+    if(i===400&&!nations.some(n=>!n.alive)){const v=nations.filter(n=>n.alive&&neighbours(n.id).length).sort((x,y)=>G.provsOf[x.id].length-G.provsOf[y.id].length)[0];annex(neighbours(v.id)[0],v.id)}
+    if(i%11===0){const e=agree();if(e){console.log(e,G.day);return false}}}
+  const dead=nations.some(n=>!n.alive),subs=nations.some(n=>n.alive&&n.overlord>=0);if(!dead||!subs)console.log('coverage: dead',dead,'subjects',subs);
+  return dead&&subs`);
 const maps=E('MAPS.map(m=>m[0])');
 assert.equal(maps.length,16);
 for (const map of maps) {

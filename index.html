@@ -999,7 +999,7 @@ const LEDGER={release:'Independence settlements',tax:'Taxes',civ:'Civilian facto
   army:'Army upkeep',admin:'Administration',navy:'Fleet upkeep',blockade:'Blockade and raiding',peace:'Peace terms',reparations:'Reparations',
   ultimatum:'Ultimatums',gift:'Gifts',recruit:'Recruiting',build:'Construction',ships:'Shipbuilding',planes:'Aircraft',upgrade:'Army upgrades',
   settle:'Settlers',spies:'Spies',general:'Generals',event:'Events',aid:'Aid',refund:'Refunds',levy:'Federal levy',fed:'Federal grants',
-  reform:'Reforms',separatists:'Support for separatists',founding:'Founding treasury',split:'Treasury split',annex:'Annexation'};
+  reform:'Reforms',separatists:'Support for separatists',founding:'Founding treasury',split:'Treasury split',annex:'Annexation',land:'Land sales and purchases'};
 // recurring items: these make up the monthly income and cost figures
 const LED_REC=new Set(['tax','civ','tribute','tributary','vassal','protectorate','trade','toll','army','admin','navy','blockade','reparations','levy','fed']);
 function addGold(n,v,why){if(typeof n==='number')n=nations[n];if(!n||!v||!isFinite(v))return 0;n.gold+=v;const L=n.led||(n.led={});L[why]=(L[why]||0)+v;if(G)G.goldFlow=(G.goldFlow||0)+v;return v}
@@ -2085,6 +2085,104 @@ function giveLandModal(p){const P=player,n=nations[P];const adj=new Set();for(co
      ['My vassal',()=>{const e=releaseProvince(P,p,'vassal');if(e)toast(e,'bad');else toast('A new vassal has been created.','good');refreshUI()}],
      ['My protectorate',()=>{const e=releaseProvince(P,p,'protectorate');if(e)toast(e,'bad');else toast('A new protectorate has been created.','good');refreshUI()}],
      ['My tributary',()=>{const e=releaseProvince(P,p,'tributary');if(e)toast(e,'bad');else toast('A new tributary has been created.','good');refreshUI()}]])}
+/* ================= BUYING AND SELLING LAND =================
+   Two governments agree a price for provinces in peacetime. There is no list price: each side values the land by its own
+   holdings, income, treasury, character and the strategic weight of the province, and neither is forced. The same
+   functions answer the player and the computer nations. Gold and land change hands in one step, after both agree. */
+const LAND_YEARS=9,LAND_CD=120;
+const ceil10=v=>Math.max(10,Math.ceil(v/10)*10),floor10=v=>Math.floor(v/10)*10;
+function landList(s,p){const l=[p];for(const q of M.nb[p])if(l.length<4&&owner[q]===s&&G.ctrl[q]===s&&landP(q)&&q!==nations[s].cap&&!l.includes(q))l.push(q);return l}
+function dealWhy(s,b,list){const S=nations[s],B=nations[b];if(!S||!B||!S.alive||!B.alive||s===b)return 'Choose another nation.';if(atWar(s,b))return 'They are at war with each other.';
+  if(isFedFollower(s)||isFedFollower(b))return 'A federal member cannot make its own land deals.';
+  if(!list.length||list.length>6||new Set(list).size!==list.length)return 'Choose between one and six provinces.';
+  for(const p of list){const e=giveBlock(s,p);if(e)return s===player?e.replace('give away','sell').replace('give land away','sell land'):`${S.name} cannot sell ${M.prov.n[p]}.`}
+  if((G.provsOf[s]||[]).length-list.length<3)return s===player?'You must keep at least 3 provinces.':`${S.name} must keep at least 3 provinces.`;return null}
+const landUnit=x=>Math.max(20,nations[x].inc)*12*LAND_YEARS;
+function landSum(x,extra){let t=0;for(const q of (G.provsOf[x]||[]))if(owner[q]===x)t+=provValue(x,q);for(const q of extra||[])t+=provValue(x,q);return Math.max(8,t)}
+function adjOwn(x,p){for(const q of M.nb[p])if(owner[q]===x)return true;return false}
+// what the seller will take: its own share of its income, with strategic weight, separatism and overextension, eased by need
+function sellRead(s,b,list){const S=nations[s],P=persona(s),fin=clamp(-S.gold/Math.max(100,Math.max(0,S.inc)*6),0,1.5);
+  if(cutsLand(s,new Set(list)))return {no:'it would split its country in two'};
+  const tot=landSum(s);let ports=0;for(const q of (G.provsOf[s]||[]))if(owner[q]===s&&G.port&&G.port[q])ports++;
+  let worth=0,score=0;
+  for(const p of list){let v=provValue(s,p)/tot*(1-.5*(G.sep?G.sep[p]||0:0));if(!adjOwn(s,p))v*=.75;let st=0;
+    if(G.port&&G.port[p]&&ports<=2)st++;if(G.fort[p]>=2)st++;
+    for(const q of M.nb[p]){if(q===S.cap)st++;const c=owner[q];if(c>=0&&c!==s&&c!==b&&G.ctrl[q]===c&&rel(s,c)<-25)st+=1}
+    st=Math.min(3,st);score+=st;worth+=v*(1+.3*st)}
+  if(score/list.length>=1.5&&fin<.6)return {no:'that land matters too much to its security'};
+  if(rel(s,b)<-40&&fin<.6)return {no:'it does not trust you enough to deal'};
+  const res=worth*landUnit(s)*(1-clamp(S.oe,0,.6)*.5)*(1+.3*(P.ambition-.5))*clamp(1-rel(s,b)/250,.8,1.3)/goldUtil(s);
+  return {reserve:Math.max(10,res)}}
+// what the buyer would pay: the land's weight among its own holdings, how well it joins them, identity, unrest and its means
+function buyRead(b,s,list){const B=nations[b],P=persona(b);if(B.oe>.8)return {no:'it is already overextended'};
+  const afford=Math.floor(isAI(b)?B.gold-Math.max(50,(B.exp||0)*2):B.gold),tot=landSum(b,list);let worth=0;
+  for(const p of list){let v=provValue(b,p)/tot;if(!adjOwn(b,p))v*=.7;v*=1-.4*(G.sep?G.sep[p]||0:0);if(identOf(p)>=0&&identOf(p)!==natIdent(b))v*=.85;worth+=v}
+  return {afford,max:worth*landUnit(b)*(1-clamp(B.oe,0,1)*.6)*(1+.4*(P.ambition-.5))*clamp(1+rel(b,s)/300,.8,1.15)}}
+function landBlocked(by,o){const e=G.landNo&&G.landNo.get(by*4096+o);if(!e)return null;if(G.day-e[1]>=LAND_CD){G.landNo.delete(by*4096+o);return null}
+  return e[0]>=4?`${nations[o].name} has heard enough offers. Try again in ${Math.ceil(LAND_CD-(G.day-e[1]))} days.`:null}
+function landNote(by,o,ok){G.landNo=G.landNo||new Map();const k=by*4096+o;if(ok){G.landNo.delete(k);return}const e=G.landNo.get(k);G.landNo.set(k,[e&&G.day-e[1]<LAND_CD?e[0]+1:1,G.day])}
+// the other side's answer to a price put by `by`: accept, counter with its own price, or refuse. Does not move anything.
+function landReply(s,b,list,price,by){const e=dealWhy(s,b,list);if(e)return {k:'refuse',why:[e]};
+  const S=sellRead(s,b,list),B=buyRead(b,s,list);if(price>nations[b].gold)return {k:'refuse',why:[b===player?'You cannot pay that.':`${nations[b].name} cannot pay that.`]};
+  if(by===b){if(S.no)return {k:'refuse',why:[S.no]};if(price>=S.reserve)return {k:'accept',why:[]};
+    const ask=ceil10(S.reserve*(1+.1*persona(s).greed));if(ask>nations[b].gold)return {k:'refuse',why:['it wants more for that land than you can pay']};
+    return {k:'counter',price:ask,why:['it values that land at more']}}
+  if(B.no)return {k:'refuse',why:[B.no]};if(isAI(b)&&G.enemies[b].size)return {k:'refuse',why:['it needs its gold for the war']};
+  const cap=Math.min(B.max,B.afford);if(cap<10)return {k:'refuse',why:[B.max<10?'it has no use for that land':'it cannot afford more land now']};
+  if(price<=cap)return {k:'accept',why:[]};const bid=floor10(cap*(1-.08*persona(b).greed));if(bid<10)return {k:'refuse',why:['it will not pay that']};
+  return {k:'counter',price:bid,why:['that is more than it will pay']}}
+// puts a price to an AI side, with a limit on repeated offers; returns the reply
+function landOffer(s,b,list,price,by){const o=by===s?b:s,bl=landBlocked(by,o);if(bl)return {k:'refuse',why:[bl]};const r=landReply(s,b,list,price,by);landNote(by,o,r.k==='accept');return r}
+// the only place land and gold move: both are checked first, then the payment and the transfer happen together
+function landDeal(s,b,list,price,quiet){const e=dealWhy(s,b,list);if(e)return e;price=Math.round(price);if(!(price>0))return 'Name a price in gold.';if(nations[b].gold<price)return b===player?'You cannot pay that.':'The buyer cannot pay that.';
+  addGold(b,-price,'land');addGold(s,price,'land');giveMove(s,b,list);
+  if(nations[b].overlord===s){G.oeHold=G.oeHold||new Map();for(const p of list)G.oeHold.set(p,{from:s,until:G.day+1095})}
+  addRel(s,b,3);G.landAt=G.landAt||new Map();G.landAt.set(Math.min(s,b)*4096+Math.max(s,b),G.day);tally('landDeal');
+  if(!quiet||s===player||b===player)addLog(`${cref(nations[s])} sells ${provNames(list)} to ${cref(nations[b])} for ${fmt(price)} gold.`,s===player||b===player?'good':'info',s===player||b===player);return null}
+// computer nations deal between themselves in at most two exchanges, with the same replies the player gets
+function aiLandTalk(s,b,list,by){const S=sellRead(s,b,list),B=buyRead(b,s,list);if(S.no||B.no||G.enemies[b].size)return false;const cap=Math.min(B.max,B.afford);if(cap<10||cap<S.reserve)return false;
+  const err=(hash01(s*31+b,G.day>>6,17)-.5)*(6-aiIQ(by))*.1;let price;
+  if(by===b){price=floor10(Math.min(cap,S.reserve*(1+err)*.95));if(price<10)price=10}else price=ceil10(Math.max(S.reserve*1.1,cap*(.9+err)));
+  const r=landReply(s,b,list,price,by);if(r.k==='accept')return !landDeal(s,b,list,price,true);
+  if(r.k==='counter'&&(by===b?r.price<=cap:r.price>=S.reserve))return !landDeal(s,b,list,r.price,true);return false}
+// A government thinks about land when it has a reason: it needs money or has land it cannot hold (selling), or has spare gold and an eye on a neighbour's province (buying)
+function aiLand(n){const id=n.id;if(G.enemies[id].size||isFedFollower(id))return;const P=persona(id),fin=clamp(-n.gold/Math.max(100,Math.max(0,n.inc)*6),0,1.5);
+  const sellM=fin>.15||n.oe>.3,buyM=n.gold>Math.max(400,(n.exp||0)*10)&&P.ambition+P.greed>.6;if(!sellM&&!buyM)return;
+  const fresh=c=>{const t=G.landAt&&G.landAt.get(Math.min(id,c)*4096+Math.max(id,c));return t==null||G.day-t>=365};
+  const mark=c=>{G.landAt=G.landAt||new Map();G.landAt.set(Math.min(id,c)*4096+Math.max(id,c),G.day)};
+  const nbrs=p=>{const s=new Set();for(const q of M.nb[p]){const c=owner[q];if(c>=0&&c!==id&&G.ctrl[q]===c&&nations[c].alive&&!atWar(id,c)&&fresh(c))s.add(c)}return s};
+  if(sellM){const own=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&!giveBlock(id,p)&&nbrs(p).size).sort((a,b)=>provValue(id,a)-provValue(id,b)).slice(0,3);
+    for(const p of own)for(const c of nbrs(p)){const list=landList(id,p).filter(q=>!giveBlock(id,q));
+      if(c===player){if(G.pending)continue;const S=sellRead(id,c,list),B=buyRead(c,id,list);if(S.no)continue;const ask=ceil10(S.reserve*(1+.1*P.greed));if(ask>nations[c].gold*.8||B.max<ask*.8)continue;mark(c);landToPlayer(id,'sell',list,ask);return}
+      mark(c);if(aiLandTalk(id,c,list,id))return}}
+  if(buyM){const seen=new Set(),want=[];for(const p of (G.provsOf[id]||[]))if(owner[p]===id)for(const q of M.nb[p]){const c=owner[q];if(c<0||c===id||seen.has(q)||G.ctrl[q]!==c)continue;seen.add(q);if(landP(q)&&q!==nations[c].cap)want.push(q)}
+    want.sort((a,b)=>provValue(id,b)-provValue(id,a));
+    for(const q of want.slice(0,3)){const c=owner[q];if(!nations[c].alive||atWar(id,c)||!fresh(c))continue;const list=landList(c,q).filter(x=>!giveBlock(c,x));if(!list.length)continue;
+      if(c===player){if(G.pending)continue;const B=buyRead(id,c,list),cap=Math.min(B.max,B.afford);if(B.no||cap<30)continue;mark(c);landToPlayer(id,'buy',list,floor10(cap*.8));return}
+      mark(c);if(aiLandTalk(c,id,list,id))return}}}
+// an offer from a computer nation to the player: sell you land, or buy yours
+function landToPlayer(from,kind,list,price){if(G.pending||player<0)return;G.pending=true;running=false;syncSpeed();const F=nations[from],sell=kind==='sell';
+  modal(sell?`Land for sale: ${cref(F)}`:`Land wanted: ${cref(F)}`,`<p>${esc(cref(F))} ${sell?'offers to sell you':'would like to buy'} ${esc(provNames(list))} for <b>${fmt(price)} gold</b>.</p><p class="muted small">${sell?'The land becomes yours, with the gold paid to them.':'The land passes to them and the gold is paid to you.'} Nothing happens unless you agree.</p>`,
+    [['Decline',()=>{G.pending=false}],['Counter…',()=>{G.pending=false;landModal(list[0],sell?'buy':'sell',{other:from,price,list})}],['Accept',()=>{G.pending=false;const s=sell?from:player,b=sell?player:from,e=landDeal(s,b,list,price);if(e)toast(e,'bad');else toast(sell?'Land bought.':'Land sold.','good');refreshUI()}]])}
+function landModal(p,mode,pre){const P=player,sell=mode==='sell';pre=pre||{};const S0=sell?P:(pre.other!=null?pre.other:owner[p]);if(S0<0)return;
+  const list0=pre.list||landList(S0,p).filter(q=>!giveBlock(S0,q)||q===p),adj=new Set();
+  if(sell){for(const q of (G.provsOf[P]||[]))for(const r of M.nb[q]){const c=G.ctrl[r];if(c>=0&&c!==P)adj.add(c)}}
+  const cands=sell?nations.filter(x=>x.alive&&x.id!==P&&(G.provsOf[x.id]||[]).length&&!atWar(P,x.id)).sort((a,b)=>(adj.has(b.id)-adj.has(a.id))||(rel(P,b.id)-rel(P,a.id))):[];
+  modal(sell?'Sell land':'Buy land','',[['Close',null]]);const box=$('modalBody').children[1];
+  box.append(el('p','small',sell?'Name a price. The buyer may accept, answer with its own price or refuse. Nothing moves until both agree.':`Offer ${nations[S0].name} a price. It may accept, answer with its own price or refuse. Nothing moves until both agree.`));
+  let sel=null;if(sell){sel=el('select','');sel.style.maxWidth='100%';for(const x of cands){const o=document.createElement('option');o.value=x.id;o.textContent=x.name+(adj.has(x.id)?' (neighbour)':'');sel.append(o)}if(pre.other!=null)sel.value=pre.other;const l=el('label','small','Sell to: ');l.append(sel);const lp=el('p','small');lp.append(l);box.append(lp)}
+  const chk=[];const lst=el('div','small');for(const q of list0){const l=el('label','');l.style.display='block';const c=document.createElement('input');c.type='checkbox';c.checked=pre.list?true:q===p;l.append(c,' '+M.prov.n[q]);lst.append(l);chk.push([q,c])}box.append(lst);
+  const pl=el('label','small','Price in gold: ');const pr=document.createElement('input');pr.type='number';pr.min='1';pr.step='10';pr.style.width='8em';
+  const guess=()=>{const q=chk.filter(x=>x[1].checked).map(x=>x[0]);if(!q.length)return 50;const o=sell?(sel?+sel.value:-1):S0;const v=sell?(o>=0?sellRead(P,o,q).reserve:0):buyRead(P,S0,q).max;return Math.max(10,10*Math.round((v||50)/10))};
+  pr.value=pre.price||guess();
+  pl.append(pr);box.append(el('p','',''));box.lastChild.append(pl);const out=el('div','small');box.append(out);
+  const go=el('button','btn primary','Make offer');go.type='button';box.append(go);
+  go.onclick=()=>{out.textContent='';const list=chk.filter(x=>x[1].checked).map(x=>x[0]),price=Math.round(+pr.value);if(!list.length||!(price>0))return void(out.textContent='Choose land and name a price.');
+    const s=sell?P:S0,b=sell?+sel.value:P;if(!(b>=0))return;if(!sell&&nations[P].gold<price)return void(out.textContent='You cannot pay that.');
+    const r=landOffer(s,b,list,price,P);
+    if(r.k==='accept'){const e=landDeal(s,b,list,price);if(e)out.textContent=e;else{closeModal();toast(sell?'Land sold.':'Land bought.','good');refreshUI()}return}
+    out.textContent='';rich(out,r.k==='counter'?`${cref(sell?b:S0)} answers with ${fmt(r.price)} gold${r.why.length?': '+r.why.join('; '):''}.`:`${cref(sell?b:S0)} refuses: ${r.why.join('; ').replace(/\.$/,'')}.`);
+    if(r.k==='counter'){const ok=el('button','btn primary','Accept '+fmt(r.price)+' gold');ok.type='button';ok.onclick=()=>{const e=landDeal(s,b,list,r.price);if(e)out.textContent=e;else{closeModal();toast(sell?'Land sold.':'Land bought.','good');refreshUI()}};out.append(' ',ok)}}}
 // AI: an overextended nation at peace sets conquered land free, and friends sometimes receive a border province
 /* ================= POLITICAL ORGANISATIONS =================
    Confederation (league): sovereign states that defend each other. Members keep their own diplomacy; when one is
@@ -3595,7 +3693,7 @@ function aiCoerce(n){const id=n.id;if(n.plan?.stage==='prepare'||n.plan?.stage==
   if(best)sendUltimatum(id,best.t,best.k)}
 function aiDiplo(n){if(!diploTurn(n))return;const id=n.id,iq=aiIQ(id);n.guar=n.guar||new Set();aiReleaseOffers(n);
   for(const t of [...n.guar])if(!nations[t].alive||atWar(id,t)||rel(id,t)<-20)dropGuarantee(id,t,t===player?`${cref(n)} withdraws its guarantee of your independence.`:'');
-  aiCoerce(n);aiSepAid(n);aiOrgs(n);
+  aiCoerce(n);aiLand(n);aiSepAid(n);aiOrgs(n);
   // gifts to a nation it would like as an ally but is on poor terms with (the same 50 gold gift the player can send)
   if(n.gold>400&&!G.enemies[id].size&&rnd()<.15){let best=-1,bv=4;for(const y of protectorCands(id)){if(y===id||allied(id,y)||atWar(id,y)||rel(id,y)>20)continue;const v=allyValue(id,y);if(v>bv){bv=v;best=y}}if(best>=0){payGold(id,best,50,'gift');addRel(id,best,15);tally('gift');if(best===player)addLog(`${cref(n)} sends you a gift of 50 gold.`,'good')}}
   if(G.enemies[id].size)return;
@@ -4269,6 +4367,8 @@ function infoProv(host){
       if(G.civ[p]+G.mil[p]<slotsOf(p)||G.builds.some(b=>b.p===p&&(b.kind==='civ'||b.kind==='mil'))){r.append(buildBtn(p,'civ'),buildBtn(p,'mil'))}if(G.rsrc[p]>=0&&G.mine[p]<3)r.append(buildBtn(p,'mine'));if(!G.rail[p])r.append(buildBtn(p,'rail'));if(M.pz[p]&&M.pz[p].length&&!G.port[p])r.append(buildBtn(p,'port'));if(M.Z&&M.pz[p]&&M.pz[p].length&&G.cbat[p]<3)r.append(buildBtn(p,'cbat'));if(planeOK('ftr',player)&&G.abase[p]<3)r.append(buildBtn(p,'air'));
       if(G.bar[p])r.append(btn('Recruit here',()=>{G.recruitAt=p;selDivs.clear();selBattle=null;setTab('army');const h=$('recruitBox');if(h){h.scrollIntoView({block:'start',behavior:'smooth'});h.classList.add('flash')}toast(`Choose units to train in ${M.prov.n[p]}.`,'good')}))}
     if(o===player&&G.ctrl[p]===player&&!G.over)r.append(btn('Give up land…',()=>giveLandModal(p),'',false,'Give this province to another nation, or release it as a new nation'));
+    if(o===player&&G.ctrl[p]===player&&!G.over)r.append(btn('Sell land…',()=>landModal(p,'sell'),'',false,'Offer this province to another nation for a price'));
+    if(o>=0&&o!==player&&player>=0&&G.ctrl[p]===o&&!atWar(player,o)&&!G.over&&landP(p))r.append(btn('Buy land…',()=>landModal(p,'buy'),'',false,'Offer to buy this province'));
     if(o<0&&player>=0&&[...M.nb[p]].some(q=>G.ctrl[q]===player)){const c=settleCost(p);r.append(btn(`Settle (${c.gold} gold, ${c.days} days)`,()=>{if(settle(player,p))toast('Settlers sent.','good');else toast(settleWhy(player,p)||'Cannot settle here.','bad');renderInfo()},'primary'))}
     if(r.childNodes.length)host.append(r);
     const here=divsAt(p).filter(d=>seeLevel(player,d,'army')>0);if(here.length){host.append(el('h3','','Armies here'));const c=el('div','chips');for(const d of here){const b=el('button','chip');b.type='button';const sw=el('span','sw');sw.style.background=nations[d.nat].hex;const lv=seeLevel(player,d,'army');b.append(sw,document.createTextNode(lv===2?d.name+' ('+d.st.n+')':'Unknown army ('+approx(d.st.n)+')'));if(d.nat===player)b.onclick=()=>{selDivs=new Set([d]);selBattle=null;dirty=true;setTab('army')};c.append(b)}host.append(c)}
