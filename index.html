@@ -3011,8 +3011,10 @@ function breakaway(from,provs,name,why,rid=-1,scale=1){const F=nations[from];con
   const R=back?nations[rid]:addNation(name,seat);if(!back){recolorOne(R);R.alive=true;natV++}
   for(const q of provs){owner[q]=R.id;G.ctrl[q]=R.id;G.coreOf[q]=R.id;G.mor[q]=Math.max(G.mor[q],.55);G.low[q]=0;G.since[q]=G.day;G.sep[q]=0;G.auto[q]=0;G.sepCool[q]=G.day+SEP.cool}
   markCtrl();indexDivs(true);
-  if(back){reviveNation(R,seat,why);if(F.eq&&R.eq)for(const k in R.eq)R.eq[k]=Math.max(R.eq[k]||0,Math.round((F.eq[k]||0)*.15*scale))}
-  else{initNation(R);R.rebel=true;R.tech=new Set(F.tech||[]);recomputeTech(R);if(F.eq&&R.eq)for(const k in R.eq)R.eq[k]=Math.round((F.eq[k]||0)*.15)}
+  // the region takes its share of the arsenals by its share of the people, as it does of the treasury
+  const popS=provs.reduce((s,p)=>s+G.pop[p],0)/Math.max(1,provs.reduce((s,p)=>s+G.pop[p],0)+(G.provsOf[from]||[]).reduce((s,p)=>s+(owner[p]===from?G.pop[p]:0),0)),eqS=clamp(popS,0,.5);
+  if(back){reviveNation(R,seat,why);if(F.eq&&R.eq)for(const k in R.eq)R.eq[k]=Math.max(R.eq[k]||0,Math.round((F.eq[k]||0)*eqS*scale))}
+  else{initNation(R);R.rebel=true;R.tech=new Set(F.tech||[]);recomputeTech(R);if(F.eq&&R.eq)for(const k in R.eq)R.eq[k]=Math.round((F.eq[k]||0)*eqS)}
   const popR=provs.reduce((s,p)=>s+G.pop[p],0),popF=Math.max(1,popR+(G.provsOf[from]||[]).reduce((s,p)=>s+(owner[p]===from?G.pop[p]:0),0));payGold(F,R,Math.max(0,F.gold)*popR/popF,'split');
   const set=new Set(provs);let def=0;
   for(const d of G.divs){if(d.dead||d.nat!==from||!set.has(d.prov)||d.sea)continue;leaveBattle(d);if(rnd()<(why==='civil'?.6:.3+sepAvg*.4)*scale){cancelLift(d);d.seaGo=null;d.amph=null;d.nat=R.id;d.path=[];def+=d.st.n}else retreat(d,{prov:d.prov})}_bn=null;
