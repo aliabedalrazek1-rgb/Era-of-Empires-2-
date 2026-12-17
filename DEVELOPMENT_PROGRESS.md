@@ -866,3 +866,144 @@ A map mode after My Sphere. It is My Sphere with the player's wars on top; My Sp
 - **Performance.** Headless Europe, 10 years, seed 1, two runs each: 2.0 and 2.3 ms/day before, 2.7 and 2.2 after. That is within run-to-run noise. The new code runs only on clicks and in the existing four-monthly diplomacy turn, and stops early without a motive. No Chrome 8× run was made.
 - **Limits.** AI trades only with direct neighbours. Several-province deals are limited to the chosen province and up to three connected ones. A price countered by a computer nation reveals its reserve to within its greed margin; the probing limit bounds this. The modal was checked in the browser (opening, offering, a refusal and the sell list), but an accepted player deal was tested through functions, not by clicking.
 
+
+## Recovery, restoration and small-state prosperity (`b78bf04` → this build)
+
+Six commits on `overhaul/13-pitches`: harness metrics (`1212122`), unrestricted land transfers (`150e423`), economic recovery (`e8e1b7d`), commercial capacity (`d636ceb`), stateless nations (`ab0e8d1`), rebel arsenals (`d3472e9`), and a final commit with the exile calibration, a path-search speed-up and documentation.
+
+What is **in the code**, **in tests** and **observed in campaigns** is kept apart below.
+
+### Why: what kept a defeated state trapped (measured, `tools/collapse.mjs`)
+The probe takes Belarus (Europe, seed 1) down to two provinces with −600 gold, a 1,200-gold debt to the taker, one infantry unit, morale .08 and exhaustion .75, then logs every morale and ledger term monthly under four policies.
+- **Reparations ignored the payer's means.** `payGold` pays nothing from a negative treasury, so every instalment was missed. The debt defaulted within about 7 months under every policy, which gave the creditor a cause for war. A rebel or the creditor then finished the state within 1.2–1.5 years. This was the main trap; income itself recovered quickly.
+- **The debt morale penalty was a cliff**: the full 10 points as soon as gold fell below −max(30, 4 months' income), so a tiny deficit counted as bankruptcy.
+- **The computer raised taxes whenever it was in debt**, lowering morale further, and **never built barracks**, so it could not rebuild an army where it needed one.
+- **The collapse penalty (`vac`) always ran its full five years**, even after the state had stabilised.
+- **Trade capacity was size-gated**: route slots were 1 + provinces/10 (at most 4), and yield was capped at 25% of the nation's own income.
+- **The extinction exploit**: `checkCapitulation` deleted every debt when a nation died.
+
+### What changed (in the code)
+- **Land transfers** (`giveBlock`, `dealWhy`, `sellRead`, `buyRead`, `moveCapital`, `giveMove`, `provPicker`). Only ownership, control, land and peace are checked. Capitals, last provinces, whole countries and disconnected sets can be sold or given. The capital moves to the most populous core province. Judgement replaces the old rules: capital, split-country and sovereignty premiums; a whole-country sale only by a government in real distress, to a friend or kin, and never by a proud one. Buyers discount land far away or overseas. Computer governments never offer their capital unless their own valuation says so.
+- **Economic recovery.**
+  - Instalments come from the treasury or, when it is overdrawn, from the month's surplus.
+  - Debt morale is graded (`debtStrain`).
+  - `vac` ends early after a stable year.
+  - `aiTax` weighs revenue against loyalty and caution, and computer nations build barracks.
+  - Government loans (`loanReply`, `borrowReply`, `makeLoan`, `aiLoan`): the lender's spare gold, its read of the risk (`creditRisk`, misread by weaker governments) and its interest in the borrower set the rate or a refusal.
+  - Restructuring (`restructReply`, `restructure`, `askRestructure`): the creditor stretches or defers a debt only when it expects to recover more than from a default, and charges for the wait. Nothing is forgiven by rule.
+- **Commercial capacity** (`commerce`, `routeCap`, `prodBase`, `routeYield`, market fees in `tradeSteps`, industrial districts in `industrySteps`, `specWhy`, the build pipeline, `aiTrade`, `aiIndustry`). Route slots and yield come from ports, railway junctions, factories, passing trade and commercial districts, with one slot per 12 provinces. Yield is drawn from both partners' non-trade production, so trade cannot feed on itself, and is bounded by the partner's output. Commercial districts take fees from trade actually passing them. Industrial districts earn with iron and coal prices. The computer seeks routes and commercial investment by value and judgement instead of an 8% coin flip. The same rules apply to every size.
+- **Stateless nations** (`goExile`, `exileMonth`, `exileQuarter`, `sponsorReply`, `exileOrganise`, `callUprising`, `uprisingRisk`, `aiExile`, `reviveNation`, `restoreByLand`, `exileFor`, `exilePanel`).
+  - **Who goes into exile.** A nation whose homeland (core and original provinces) still follows it goes into exile. Starting support depends on how much of the homeland shares its identity, how long it stood, morale, and how it fell (a sale keeps 35% of the support a conquest would, a gift 45%), × 0.7 per earlier fall.
+  - **What it keeps.** Its treasury, including a negative one. Debts and claims are suspended rather than deleted, so `debtMonth` skips them. It also keeps relations, memories, `ae`, exhaustion (decaying while abroad) and technology. Arsenals drop to a quarter.
+  - **Support.** It moves toward what unrest in the homeland bears, minus what has settled, fades after 8 years abroad, and the movement dissolves below 5%. An exile changes the homeland only through paid organisers (like `sepAid`), so support cannot feed on itself. It can call only on a movement that has already made demands its rulers refused.
+  - **Actions:**
+    - sponsor: a stipend, a risk of discovery, and half of it owed back on return;
+    - organise;
+    - uprising: only where a movement already exists, with a risk from readiness, garrisons, the ruler's situation and the exile's own support; a failure costs support and cools the region;
+    - buy land back through the ordinary `landReply`/`landDeal`.
+  - **Restoration.** Revolts and civil wars in a homeland with a strong claim restore the exile instead of founding a new state. Restoration revives the same object with no founding grant and only the land won or bought.
+  - **The player** can lead the movement after defeat (`G.exileP`; `isAI` excludes it) and governs again on restoration.
+- **Rebel arsenals.** A breakaway region now takes the same population share of the parent's equipment as of its treasury (at most half), instead of a flat 15%.
+- **Trade path search** (`tradeLandPath`, `trEdge`, `routeOpen`). The extra routes made path search the largest new cost, so it was made cheaper without changing results:
+  - heap swaps use plain temporaries instead of array destructuring;
+  - each province's static edge costs (distance over terrain, river crossings) are built once per map;
+  - whether a controller blocks the pair is asked once per search.
+
+  Byte-identical results were checked on 4-year Europe seed 1 and 5-year Europe seed 2. An open route is now re-planned yearly instead of every 180 days, and at once when it breaks. A route planned on day 0 was being re-planned the next month (`planAt||…` treated 0 as never), which is fixed with `??`.
+- **Harness.**
+  - `sim.mjs` reports rebellion, recovery-tier and concentration metrics, every exiled nation's outcome, and small-state earnings.
+  - `collapse.mjs` is the probe described above.
+  - `verify.mjs` now restarts the random stream that `rnd()` is bound to before each scenario. Before this, a scenario's outcome depended on how many draws earlier scenarios had made, which is how a borderline treaty test began failing when unrelated code changed.
+
+### Checks (in tests)
+`node tools/verify.mjs`: 139 scenarios pass. Before this work 121 passed; one existing assertion was changed on purpose (capital sales are now allowed).
+
+New scenarios:
+- capital sale moves the government;
+- disconnected and large deals;
+- whole-country sale refused by a comfortable seller and accepted by a desperate friend, with gold conserved;
+- gifting the last province ends the state;
+- loans, surplus payment and default;
+- restructuring accepted and refused by the creditor's interest;
+- recovery rules;
+- trade capacity for a coastal and a landlocked small state;
+- route yield bounds and no self-feeding;
+- specialisation build, cost, duration and conquest refund;
+- exile with suspended debts, and extinction without a following;
+- **sell everything → buy back → sell again**: same nation, debts, `ae` and exhaustion kept, no founding grant, lower support after the second fall;
+- uprisings: refused where the homeland movement has made no demands yet; premature against ready risk, failure cost, success at war with the holder;
+- a homeland revolt restoring the exile, and a weak claim founding a new state;
+- dissolution with debts removed, and save/load in exile;
+- the player leading an exile and governing again;
+- an open trade route kept month to month and re-planned only after a year.
+
+### Browser check (in-app browser, hook build, Europe, Belgium)
+I used the province panel's Sell land… and chose Whole country (the picker listed the capital and every province). Germany countered with 120 gold, which I accepted. The game-over dialog offered "Lead the movement in exile" (21% support after a sale). The exile panel showed how the state fell, support, the homeland held by Germany, treasury and the five actions, with the uprising disabled and its reason shown. Buy land back for Gent at 190 gold was accepted, and Belgium was restored with capital Gent, gold 246 → 56 and no army. A loan request to France was refused ("the repayments could not be carried") because the restored state had no income yet. The encyclopedia renders the new sections without undefined values, and the console had no errors.
+
+### Campaigns (observed: Europe 40 y, Africa 30 y, World 20 y, seed 1, spectator, `--memory`)
+All on the final build, against `b78bf04`; no errors; treasury drift 0 in every run. One seed per map, so single numbers are indicative, not statistically settled.
+
+| | Europe 40 y | Africa 30 y | World 20 y |
+|---|---|---|---|
+| Revolts (before → after) | 65 → 68 | 33 → 40 | 27 → 37 |
+| Revolts that restored an exile | 3 | 8 | 4 |
+| Exiles formed / restored by buying land | 45 / 11 | 42 / 11 | 65 / 4 |
+| Uprisings called by exiles (failed) | 3 (0) | 7 (0) | 4 (1) |
+| Nations that collapsed (≥60% below peak) | 50 → 39 | 36 → 33 | 51 → 42 |
+| … of them stabilised / partly recovered / back to 80% of peak | 24/14/1 → 25/13/5 | 12/10/1 → 12/11/2 | 31/24/3 → 15/12/1 |
+| … of them died | 54 → 26 | 31 → 19 | 48 → 54 |
+| Rebel states alive after 5 / 10 years | 37/54, 17/38 → 47/58, 40/51 | 23/28, 14/22 → 17/30, 11/23 | 16/20, 8/10 → 23/27, 12/14 |
+| Largest nation's share of provinces (start → end) | .243 → .179 vs .242 → .134 | .074 → .079 vs .074 → .062 | .168 → .104 vs .168 → .095 |
+| Government loans / restructurings | 36 / 113 | 15 / 80 | 36 / 134 |
+| Land deals | 58 → 115 | 52 → 110 | 72 → 144 (2 whole-country sales) |
+
+What this shows and does not show:
+- **Recovery is possible and usually partial.** In Europe 5 collapsed states regained 80% of their peak, against 1 before. Most that survived only stabilised or partly recovered. In the World run fewer collapsed states recovered than before. Campaigns diverge early, so this is not evidence of a decline.
+- **Restoration is uncommon.** In Europe 39 nations went into exile and 12 were ever restored (Liechtenstein fell three times and returned twice, each time with lower support). Of the 39, 8 were alive at the end, 26 were still in exile and the rest had dissolved. Restorations came mostly by buying back a province, rarely by uprising.
+- **Revolts are at the baseline level.** An earlier draft of the exile let support feed itself through the homeland's unrest. It produced 88–95 revolts in Europe and 41–46 restorations by revolt, an artefact rather than a feature. Exiles now influence the homeland only through paid organisers, and can only call on a movement whose demands were refused. With these two corrections revolts returned to close to the baseline.
+- **Small states.** No state of 1–5 provinces reached the top 20 by income in these runs. The best were rank 28–54: Hesvelen (Africa, 4 provinces, income 220, about a fifth from trade) and Syria (World, 5 provinces, 345, a third from trade and tolls). Small states are richer per province than before, but the large states use the same rules with more ports and factories. The ceiling is real but rarely reached by the computer.
+- **Armies are larger** (Europe ends with 435 divisions against 316) because nations have more income from trade and recover from debt. This is also the main source of the extra simulation time.
+
+
+### Performance
+Headless (Node, same machine, runs alternated, nothing else running):
+
+| Run | Baseline | This build |
+|---|---|---|
+| Europe 15 y, ms per day (two pairs) | 2.90, 2.85 | 3.27, 3.98 |
+| Europe 15 y, ms per month turn | 41.6, 41.0 | 49.9, 60.9 |
+| Europe 15 y, p95 month turn | 76, 73 | 100, 117 |
+| Europe 40 y, ms per day | 3.8 | 7.2 |
+| Africa 30 y, ms per day | 4.3 | 5.2 |
+| World 20 y, ms per day | 8.3 | 11.8 |
+| World 3 y, total CPU profile | 8.7 s | 9.1 s |
+
+A CPU profile of the 40-year Europe run grows from 53 s to 76 s. About 2.2 s of that is trade path search, which was 4–5× its old cost before the changes above. Most of the rest is the ordinary military code (daily army steps, navies, pathfinding, army strength), which grows with the larger armies of a richer world. No function dominates the increase. Peak heap was lower in all three campaigns (Europe 103 → 61 MB).
+
+Real Chrome 8× (`tools/perf.mjs`, World, fog on, France, 2 years in, 12 s, 1280×720, throwaway profile, one browser at a time, three paired runs):
+- Frame rate 53–60 fps against 58–60, no long tasks, p95 frame interval 17 ms in both.
+- Month stalls (a day taking over 150 ms) 0 in every run of this build, against 4 in each baseline run. The worst date gap was 87 ms against 542 ms.
+- **Days per second** were 12.5 and 13.2 against 17.8 and 18.2. The harness answers a question to the player after 1 second, and the per-day script cost is the same (7.6–8.0 against 7.7 ms). Excluding the time a question was on screen, this build runs 30–31 days/s against 25–26.
+  - The difference comes from the campaign. In this build's seeded campaign France is at war with Suriname by year 2, and the existing peace-offer window (unchanged code) asks every month.
+  - Over the 2-year setup both builds put a similar number of questions to the player: 15 against 18, 3 of them the new trade proposals.
+- The machine had about 0.5–1 GB of free memory (8 GB total, the user's Edge windows open). Two runs stopped at the harness's 300 MB safety limit, so only the speed-8 scenario was measured. Pan and zoom at 8× were not compared.
+
+### Limits
+- **Not tuned to targets.** Nothing guarantees recovery or restoration. Both depend on income base, neighbours, creditors' interest and the homeland's unrest, so most collapses end at stabilisation or worse.
+- **Small-state prosperity is possible but rare in practice.** The computer does not plan long-term commercial strategies. It takes routes and commercial investment by value when they come up.
+- **Simplifications in exile.**
+  - An exile has no army, fleet or diplomacy beyond sponsorship, organising, uprisings and buy-back. It cannot ally, declare war or sign treaties.
+  - Its relations and memories are kept but not changed while abroad.
+  - A sponsor's support is one stipend, not military aid.
+- **The player in exile.** Exile was checked in the browser through a sale and a buy-back. An uprising was tested through functions, not by clicking.
+- **Performance.** The simulation per day is 15–90% slower than `b78bf04` depending on map and length. Most of this comes from larger armies and more trade routes, not from one hot spot. At 8× the game kept a steady frame rate and had no month stalls. The longest browser session measured was 12 s at year 2. A long session at 8× late in a campaign was not measured, because the machine had too little free memory.
+- **Campaign evidence** is one seed per map. Differences of a few nations between runs are within the spread of divergent campaigns.
+
+### Phase checklist
+- [x] Harness metrics and baseline (`1212122`)
+- [x] Unrestricted voluntary transfers (`150e423`)
+- [x] Economic recovery: graded debt strain, surplus payment, loans, restructuring (`e8e1b7d`)
+- [x] Commercial capacity and specialisation (`d636ceb`)
+- [x] Stateless nations and restoration (`ab0e8d1`)
+- [x] Rebel arsenals (`d3472e9`)
+- [x] Exile calibration, path-search speed-up, manual, equality table, campaigns and browser checks (this commit)

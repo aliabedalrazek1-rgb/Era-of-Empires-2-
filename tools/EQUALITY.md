@@ -13,7 +13,13 @@ The table records the paths found during review. It is an audit of shared mechan
 | Guarantee | Give or request | `aiDiplo`, `considerSecurity` | `askGuarantee`, `giveGuarantee`/`dropGuarantee`; a player guarantor is asked to join the defence like an ally |
 | Military access | Ask / give up / answer requests | `aiAskAccess` | `accessWillAccept`, `grantAccess`, `endAccess` |
 | Gift gold | Button | `aiDiplo` gifts | `payGold` with ledger reason `gift` |
-| Gift or release land | Give-land window | `aiGive` | `giftWhy`/`giveBlock` (18-month cooldown per partner, no capital, not at war), `giveMove`, `releaseProvince` |
+| Gift or release land | Give-land window (any ticked provinces, capital and whole country included) | `aiGive` (its own judgement keeps the capital) | `giftWhy`/`giveBlock` (18-month cooldown per partner, own and control, not at war), `giveMove` (moves the capital with `moveCapital`; the last province ends the state through `fallen`), `releaseProvince` |
+| Buy or sell land | Sell/Buy land windows (any provinces, disconnected, up to the whole country) | `aiLand`, `aiLandTalk`; a desperate government may offer its whole country | `dealWhy`, `sellRead` (capital, split-country and sovereignty premiums; whole-country sale only in distress to a friend or kin), `buyRead` (reach discounts), `landReply`, `landDeal` |
+| Loans | Request loan… / Offer loan… | `aiLoan` (borrower in need asks; a rich lender offers) | `loanReply`, `borrowReply`, `makeLoan`; repaid and defaulted in `debtMonth` |
+| Restructure a debt | Debts and loans section: Ask to stretch / Ask to defer a year | `askRestructure` before a default | `restructReply` (creditor's expected value), `restructure` |
+| Commercial investment | Province build buttons (port, Commercial district, Industrial district, Return to farmland) | `aiIndustry` by value, character and judgement noise | `specWhy`, `buildErr`, `build`; capacity and yield from `commerce`, `routeCap`, `routeYield` |
+| Government in exile | “Lead the movement in exile” after defeat; exile panel (sponsor, organise, uprising, buy back, disband) | `aiExile` on the quarterly exile turn | `goExile`, `exileQuarter`, `askSponsor`/`sponsorReply`, `exileOrganise`, `callUprising`/`uprisingRisk`, `landDeal` to an exile → `restoreByLand`; `isAI` excludes the exiled player |
+| Fund an exiled government | Exile's panel: Fund this movement | asked by computer exiles (`aiExile`) | `sponsorReply`/`sponsorExile`, stipend and discovery in `exileMonth` |
 | Ultimatum (gold or province) | Ultimatum window with adviser estimate | `aiCoerce` (against anyone, player included) | `ultimatumAllowed` → `sendUltimatum` → `ultimatumReply`/`ultBalance` → `ultAccepted`/`ultRefused`; same cooldowns, infamy and coercion |
 | Demand tribute / vassalage | Buttons | `aiDependency` | `subAskAllowed` (730 days), `demandSubject`, `subjectScore` |
 | Offer protection | Nation panel | `aiDependency` | `offerProtection`, `becomeSubject` |

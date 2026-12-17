@@ -917,6 +917,10 @@ scenario('specialisation: a commercial district needs a port, junction or passin
   const g1=A.gold;owner[q]=b;G.ctrl[q]=b;rebuildOwnership();dayTick();
   return !G.builds.some(x=>x.p===q)&&A.gold>g1&&A.gold<g1+BCOST.ind&&G.type[q]!==2||JSON.stringify({g1,g:A.gold,t:G.type[q]})`);
 
+scenario('trade routes: an open route is kept month to month and re-planned only when it breaks or after a year',`
+  const y=neighbours(a).find(x=>nations[x].alive&&!atWar(a,x)&&landMass()[tradeHub(a)]===landMass()[tradeHub(x)]);if(y==null)return 'no neighbour';
+  G.routes=[];G.wars=[];recomputeEnemies();openRoute(a,y);const r=G.routes[0];if(!r)return 'not opened';tradeMonth();if(!r.via)return 'no path';const t0=r.planAt,pv=r.pv;
+  G.day+=30;tradeMonth();if(r.planAt!==t0||r.pv!==pv)return 'replanned while open';G.day+=400;tradeMonth();return r.planAt>t0&&!!r.via||'not replanned after a year'`);
 // ---- stateless nations: exile, restoration, and no reset through extinction ----
 const EX=`const take=(x,y,how)=>{const l=ownedProvs(x);if(how){giveMove(x,y,l,how)}else{for(const p of l){owner[p]=y;G.ctrl[p]=y}markCtrl();indexDivs(true);fixNations();fallen()}return l};
   const small=nations.find(n=>n.alive&&n.overlord<0&&ownedProvs(n.id).length>=2&&ownedProvs(n.id).length<=5&&![a,b].includes(n.id)&&ownedProvs(n.id).some(p=>[...M.nb[p]].some(q=>owner[q]===a||owner[q]===b)));
@@ -938,10 +942,11 @@ scenario('exile: sell everything, buy land back, sell again: the same nation ret
   debtMonth();if(!G.debts.some(q=>q.from===x&&q.left<400))return 'debt not resumed';
   take(x,g0,'sold');if(X.alive||X.falls!==2)return 'falls';const s2=X.exile?X.exile.sup0:0;
   return s2<s1&&G.debts.some(q=>q.from===x&&q.to===b)===!!X.exile||JSON.stringify({s1,s2})`);
-scenario('exile: an uprising needs a movement at home; a premature call is far riskier than a ready one, a failure costs support and cools the region, and success restores the same nation at war with the holder',`${EX}
+scenario('exile: an uprising needs a movement at home whose demands were refused; a premature call is far riskier than a ready one, a failure costs support and cools the region, and success restores the same nation at war with the holder',`${EX}
   take(c,a);if(!exiled(c))return 'no exile';const e=C.exile;if(!uprisingWhy(c))return 'no movement needed';
   const reg=e.home.filter(p=>owner[p]===a&&G.ctrl[p]===a&&p!==A.cap).slice(0,4);for(const dv of G.divs)if(reg.includes(dv.prov)&&dv.nat===a)dv.dead=true;indexDivs(true);
   const mv={id:900,nat:a,ident:-1,provs:reg,stage:'unrest',t:G.day,name:'Test'};G.moves=[mv];for(const p of reg)G.sep[p]=.45;
+  if(!uprisingWhy(c))return 'a movement that has made no demands was called on';mv.stage='demand';
   if(uprisingWhy(c))return uprisingWhy(c);const early=uprisingRisk(c);for(const p of reg)G.sep[p]=1;const ready=uprisingRisk(c);
   if(!(early>.7&&ready<.2))return JSON.stringify({early,ready});
   for(const p of reg)G.sep[p]=.45;const s0=e.sup;let tries=0;while(exiled(c)&&G.moves.includes(mv)&&tries++<5){e.upAt=-1e9;callUprising(c)}

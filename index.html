@@ -3716,7 +3716,7 @@ function fallen(){
    movement already exists, or buy land back. A restored nation is the same nation: its debts, grievances, aggression and
    war-weariness return with it, and every fall makes the next revival harder. The same rules serve the player and the
    computer nations. */
-const EXILE={min:.1,keep:.05,stipend:8,orgCost:25,find:.03,claim:.08,upWait:730};
+const EXILE={min:.1,keep:.05,stipend:8,orgCost:25,find:.03,claim:.12,upWait:730};
 const exiled=id=>{const n=nations[id];return !!(n&&n.exile&&!n.exile.end&&!n.alive)};
 // who still follows a fallen nation: its land, how long it stood, how loyal its people were and how it ended
 function goExile(n){const id=n.id;n.falls=(n.falls||0)+1;if(n.eq)for(const k in n.eq)n.eq[k]=Math.round(n.eq[k]*.25); // arsenals are lost with the land
@@ -3732,12 +3732,14 @@ function endExile(n,why){const e=n.exile;if(!e||e.end)return;e.end=true;e.endAt=
   addLog(`The movement for ${cref(n)} ${why||'fades away'}.`,n.id===G.exileP?'bad':'info',n.id===G.exileP);if(G.exileP===n.id)G.exileP=-1}
 const exileHolders=id=>{const s=new Set(),e=nations[id].exile;for(const p of e.home){const o=owner[p];if(o>=0&&o!==id)s.add(o)}return [...s]};
 // monthly: sponsors pay, and the homeland feels the claim (only active exiles, so the cost follows their number)
-function exileMonth(){const L=G.exiles;if(!L||!L.length){G.exC=null;return}const c=G.exC&&G.exC.length===M.P?G.exC:(G.exC=new Float32Array(M.P)),who=G.exW&&G.exW.length===M.P?G.exW:(G.exW=new Int16Array(M.P));c.fill(0);
+// An exile changes the mood at home only by spending on it: organisers it pays raise unrest like foreign-funded
+// separatists. Its mere existence adds nothing, so support (which follows that unrest) cannot feed on itself.
+function exileMonth(){const L=G.exiles;if(!L||!L.length){G.exC=null;return}const c=G.exC&&G.exC.length===M.P?G.exC:(G.exC=new Float32Array(M.P)),who=G.exW&&G.exW.length===M.P?G.exW:(G.exW=new Int16Array(M.P)),best=new Float32Array(M.P);c.fill(0);who.fill(-1);
   for(const id of L.slice()){const n=nations[id],e=n.exile;if(n.alive||!e||e.end){G.exiles=G.exiles.filter(x=>x!==id);continue}
     if(e.spon>=0){const s=nations[e.spon];if(!s.alive||s.gold<EXILE.stipend*4||e.home.every(p=>owner[p]!==e.spon&&allied(e.spon,owner[p])))endSponsor(id,'its sponsor can no longer pay');
       else{e.paid+=payGold(s,n,EXILE.stipend,'exiles');if(rnd()<EXILE.find)for(const h of exileHolders(id)){addRel(h,e.spon,-25);memo(h,e.spon,'subversion',-25);
         addLog(`${cref(nations[h])} uncovers ${cref(s)}'s support for the exiled government of ${cref(n)}!`,h===player||e.spon===player?'bad':'info',h===player||e.spon===player)}}}
-    const v=e.sup*EXILE.claim*(e.org>G.day?1.8:1);for(const p of e.home){const o=owner[p];if(o<0||o===id)continue;if(v>c[p]){c[p]=v;who[p]=id}}
+    const v=e.org>G.day?EXILE.claim*(.5+.5*e.sup):0;for(const p of e.home){const o=owner[p];if(o<0||o===id||e.sup<=best[p])continue;best[p]=e.sup;who[p]=id;c[p]=v}
     e.q=(e.q||0)+1;if((e.q+id)%3===0)exileQuarter(n)}}
 function exileQuarter(n){const e=n.exile,id=n.id;let un=0,cnt=0,settled=0;
   for(const p of e.home){const o=owner[p];if(o<0||o===id)continue;cnt++;un+=G.sep?G.sep[p]:0;if(G.coreOf[p]===o&&G.mor[p]>.6)settled+=identOf(p)===natIdent(o)?1:.5}
@@ -3745,15 +3747,15 @@ function exileQuarter(n){const e=n.exile,id=n.id;let un=0,cnt=0,settled=0;
   // support follows the mood at home rather than feeding on itself: it moves toward what the unrest there will bear, less
   // what has settled, fading with the years abroad, and each earlier fall leaves fewer who still believe
   const u=un/cnt,yrs=(G.day-e.since)/365,fall=Math.pow(.7,(n.falls||1)-1);
-  const tgt=clamp((u*1.1-.15-.6*settled/cnt+(e.spon>=0?.05:0)+(e.org>G.day?.05:0))*fall*(yrs>8?Math.max(.2,1-.06*(yrs-8)):1),0,1);
+  const tgt=clamp((u*1.1-.15-.6*settled/cnt+(e.spon>=0?.05:0))*fall*(yrs>8?Math.max(.2,1-.06*(yrs-8)):1),0,1);
   e.sup=clamp(e.sup+(tgt-e.sup)*.12-.004,0,1);
   if(e.sup<EXILE.keep)return endExile(n,'loses its following');
   if(isAI(id))aiExile(n)}
 // a movement in the homeland that the exiles could call on
 function exileMove(id){const e=nations[id].exile;if(!e||!G.moves)return null;const H=new Set(e.home);let best=null,bv=-1;
-  for(const mv of G.moves){if(mv.nat===id)continue;let k=0;for(const p of mv.provs)if(H.has(p))k++;if(k*2<mv.provs.length)continue;const v=moveAvg(mv);if(v>bv){bv=v;best=mv}}return best}
+  for(const mv of G.moves){if(mv.nat===id||mv.stage==='unrest')continue;let k=0;for(const p of mv.provs)if(H.has(p))k++;if(k*2<mv.provs.length)continue;const v=moveAvg(mv);if(v>bv){bv=v;best=mv}}return best}
 // whose homeland a breaking-away region is: the exile with the strongest claim on most of it, if its support is real
-function exileFor(provs,from){if(!G.exC||!G.exiles||!G.exiles.length)return -1;const k=new Map();for(const p of provs)if(G.exC[p]>0){const w=G.exW[p];k.set(w,(k.get(w)||0)+1)}
+function exileFor(provs,from){if(!G.exW||!G.exC||!G.exiles||!G.exiles.length)return -1;const k=new Map();for(const p of provs){const w=G.exW[p];if(w>=0)k.set(w,(k.get(w)||0)+1)}
   let best=-1,bv=0;for(const [w,c] of k)if(w!==from&&exiled(w)&&nations[w].exile.sup>=.2&&c*2>=provs.length&&c>bv){bv=c;best=w}return best}
 function sponsorReply(ex,sp){const S=nations[sp],e=nations[ex].exile;if(!S||!S.alive||sp===ex)return {no:'Not possible.'};if(!exiled(ex))return {no:'There is no movement to fund.'};
   if(e.spon>=0&&e.spon!==sp)return {no:'It already has a sponsor.'};const hs=exileHolders(ex);if(hs.includes(sp))return {no:'It holds their homeland.'};
@@ -3768,7 +3770,7 @@ function askSponsor(ex,sp){const r=sponsorReply(ex,sp);if(r.no)return r.no;spons
 function organiseWhy(id){const n=nations[id],e=n.exile;if(!exiled(id))return 'Not possible.';if(e.org>G.day)return 'Organisers are already at work.';if(n.gold<EXILE.orgCost)return `It costs ${EXILE.orgCost} gold.`;return null}
 function exileOrganise(id){const w=organiseWhy(id);if(w)return w;addGold(nations[id],-EXILE.orgCost,'exiles');nations[id].exile.org=G.day+90;tally('exileOrganise');return null}
 function uprisingWhy(id){const e=nations[id].exile;if(!exiled(id))return 'Not possible.';if(G.day-e.upAt<EXILE.upWait)return 'Your last call to arms is too recent.';
-  if(!exileMove(id))return 'No movement exists in your homeland: the people there must already be organised before they will rise.';return null}
+  if(!exileMove(id))return 'No movement in your homeland has yet made demands its rulers refused: the people there must be organised and roused before they will rise.';return null}
 // how likely a call to arms is to fail: a people not yet ready, strong garrisons and an occupier at ease make it likely
 function uprisingRisk(id){const mv=exileMove(id);if(!mv)return 1;const o=nations[mv.nat],r=moveAvg(mv)/SEP.revolt;
   const gar=mv.provs.reduce((s,p)=>s+divsAt(p).filter(d=>d.nat===mv.nat).reduce((a,d)=>a+d.st.n,0),0);
@@ -3985,13 +3987,18 @@ const TRADE={landKm:1,seaKm:.45,portKm:250,maxCost:9000,decayKm:5000,minEff:.35,
 function tradeHub(id){const n=nations[id];if(n.cap>=0&&owner[n.cap]===id&&G.ctrl[n.cap]===id)return n.cap;let best=-1,bp=-1;for(const p of (G.provsOf[id]||[]))if(owner[p]===id&&G.ctrl[p]===id&&G.pop[p]>bp){bp=G.pop[p];best=p}return best}
 const tradeBlocked=(c,a,b)=>c>=0&&c!==a&&c!==b&&(atWar(c,a)||atWar(c,b)||(G.noTransit&&G.noTransit[c]&&(G.noTransit[c].has(a)||G.noTransit[c].has(b))));
 let trBuf=null;
-function tradeLandPath(a,b,from,to){const P=M.P;if(!trBuf||trBuf.d.length!==P)trBuf={d:new Float64Array(P),pr:new Int32Array(P),st:new Uint32Array(P),g:0};const B=trBuf;B.g++;const g=B.g;
-  const hc=[],hp=[];const push=(c,p)=>{hc.push(c);hp.push(p);let i=hc.length-1;while(i>0){const j=(i-1)>>1;if(hc[j]<=hc[i])break;[hc[i],hc[j]]=[hc[j],hc[i]];[hp[i],hp[j]]=[hp[j],hp[i]];i=j}};
-  const pop=()=>{const c=hc[0],p=hp[0],lc=hc.pop(),lp=hp.pop();if(hc.length){hc[0]=lc;hp[0]=lp;let i=0;for(;;){const l=2*i+1,r=l+1;let m=i;if(l<hc.length&&hc[l]<hc[m])m=l;if(r<hc.length&&hc[r]<hc[m])m=r;if(m===i)break;[hc[i],hc[m]]=[hc[m],hc[i]];[hp[i],hp[m]]=[hp[m],hp[i]];i=m}}return [c,p]};
+// per-province edge costs that never change (distance over terrain, and whether a river joins them), built on first use
+let trEdges=null;function trEdge(p){if(!trEdges||trEdges.M!==M||trEdges.km!==G.kmpx)trEdges={M,km:G.kmpx,e:new Array(M.P)};let e=trEdges.e[p];if(e)return e;const nb=[...M.nb[p]],k=new Float64Array(nb.length),r=new Uint8Array(nb.length);
+  nb.forEach((q,i)=>{k[i]=edgeKm(p,q)*TRADE.landKm/Math.max(.4,TERR[M.terr[q]].mv);r[i]=M.rivPairs&&riverBetween(p,q)?1:0});return trEdges.e[p]={k,r}}
+function tradeLandPath(a,b,from,to){const P=M.P;if(!trBuf||trBuf.d.length!==P)trBuf={d:new Float64Array(P),pr:new Int32Array(P),st:new Uint32Array(P),g:0};const B=trBuf;B.g++;const g=B.g;const blk=new Uint8Array(nations.length); // whether each controller blocks this pair, asked once per search
+  // binary heap on two parallel arrays; swaps and pops use plain temporaries (no allocation per step)
+  const hc=[],hp=[];let pc=0,pp=0;const push=(c,p)=>{hc.push(c);hp.push(p);let i=hc.length-1;while(i>0){const j=(i-1)>>1;if(hc[j]<=hc[i])break;const tc=hc[i];hc[i]=hc[j];hc[j]=tc;const tp=hp[i];hp[i]=hp[j];hp[j]=tp;i=j}};
+  const pop=()=>{pc=hc[0];pp=hp[0];const lc=hc.pop(),lp=hp.pop();if(hc.length){hc[0]=lc;hp[0]=lp;let i=0;for(;;){const l=2*i+1,r=l+1;let m=i;if(l<hc.length&&hc[l]<hc[m])m=l;if(r<hc.length&&hc[r]<hc[m])m=r;if(m===i)break;const tc=hc[i];hc[i]=hc[m];hc[m]=tc;const tp=hp[i];hp[i]=hp[m];hp[m]=tp;i=m}}};
   const h=q=>edgeKm(q,to)*TRADE.railF*TRADE.landKm*.95;B.d[from]=0;B.pr[from]=-1;B.st[from]=g;push(h(from),from);
-  while(hc.length){const [f,p]=pop();const c=B.d[p];if(f>c+h(p)+1e-6)continue;if(c>TRADE.maxCost)continue;if(p===to){const path=[];for(let x=to;x>=0;x=B.pr[x])path.push(x);return {cost:c,path:path.reverse()}}
-    for(const q of M.nb[p]){if(!landP(q)||waste[q])continue;const o=G.ctrl[q];if(o<0||tradeBlocked(o,a,b))continue;
-      let k=edgeKm(p,q)*TRADE.landKm/Math.max(.4,TERR[M.terr[q]].mv);if(G.rail[p]&&G.rail[q])k*=TRADE.railF;else if(M.rivPairs&&riverBetween(p,q))k*=TRADE.riverF;
+  while(hc.length){pop();const f=pc,p=pp;const c=B.d[p];if(f>c+h(p)+1e-6)continue;if(c>TRADE.maxCost)continue;if(p===to){const path=[];for(let x=to;x>=0;x=B.pr[x])path.push(x);return {cost:c,path:path.reverse()}}
+    const ek=trEdge(p);let i=-1;
+    for(const q of M.nb[p]){i++;if(!landP(q)||waste[q])continue;const o=G.ctrl[q];if(o<0)continue;let bk=blk[o];if(bk===0)bk=blk[o]=tradeBlocked(o,a,b)?2:1;if(bk===2)continue;
+      let k=ek.k[i];if(G.rail[p]&&G.rail[q])k*=TRADE.railF;else if(ek.r[i])k*=TRADE.riverF;
       const nc=c+k;if(B.st[q]!==g||nc<B.d[q]){B.st[q]=g;B.d[q]=nc;B.pr[q]=p;push(nc+h(q),q)}}}
   return null}
 function tradePorts(id,hub){const out=[];for(const p of portList())if(owner[p]===id&&G.ctrl[p]===id)out.push(p);out.sort((x,y)=>edgeKm(x,hub)-edgeKm(y,hub));return out.slice(0,3)}
@@ -4015,7 +4022,8 @@ function laneStraits(zs){
   }
   return out
 }
-function routeOpen(r){if(!r.pv||!r.via||G.day-(r.planAt||-1e9)>180)return false;if(r.via==='land'){for(const p of r.pv){const o=G.ctrl[p];if(o<0||tradeBlocked(o,r.a,r.b))return false}return G.ctrl[r.pv[0]]===r.a&&G.ctrl[r.pv[r.pv.length-1]]===r.b}
+// an open path is re-planned yearly for shortcuts such as new railways; a broken one at once
+function routeOpen(r){if(!r.pv||!r.via||G.day-(r.planAt??-1e9)>365)return false;if(r.via==='land'){for(const p of r.pv){const o=G.ctrl[p];if(o<0||tradeBlocked(o,r.a,r.b))return false}return G.ctrl[r.pv[0]]===r.a&&G.ctrl[r.pv[r.pv.length-1]]===r.b}
   const [x,y]=r.pv;if(G.ctrl[x]!==r.a||G.ctrl[y]!==r.b||!G.port[x]||!G.port[y])return false;for(const z of r.zs)if(hostileWar(z,r.a)||hostileWar(z,r.b))return false;return true}
 function routePlan(r){if(routeOpen(r))return;if(r.via)r.lastPath={via:r.via,pv:r.pv,zs:r.zs};r.planAt=G.day;const ha=tradeHub(r.a),hb=tradeHub(r.b);r.via=null;r.pv=null;r.zs=null;r.cost=0;if(ha<0||hb<0)return;
   const L=landMass();const land=L[ha]===L[hb]?tradeLandPath(r.a,r.b,ha,hb):null;const sea=tradeSeaPath(r.a,r.b,ha,hb);
@@ -4604,7 +4612,7 @@ function infoProv(host){
   const p=selProv,o=owner[p],ci=M.prov.city[p];
   host.append(el('div','ptitle',M.prov.n[p]),el('div','sub',M.units[M.prov.u[p]]+(M.prov.c[p]>=0?', '+M.countries[M.prov.c[p]]:'')));
   if(waste[p]){host.append(el('div','hintline',waste[p]===1?'Wasteland: nobody can own, settle or cross it.':'Flooded land.'));return}
-  kv(host,'Owner',o>=0?cref(nations[o]):'Unclaimed');if(G&&G.exC&&G.exC[p]>0&&exiled(G.exW[p]))kv(host,'Claimed by',cref(nations[G.exW[p]])+' in exile · '+Math.round(nations[G.exW[p]].exile.sup*100)+'% support','warn');
+  kv(host,'Owner',o>=0?cref(nations[o]):'Unclaimed');if(G&&G.exC&&G.exW&&G.exW[p]>=0&&exiled(G.exW[p]))kv(host,'Claimed by',cref(nations[G.exW[p]])+' in exile · '+Math.round(nations[G.exW[p]].exile.sup*100)+'% support','warn');
   if(o>=0){
     const n=nations[o];if(n.overlord>=0)kv(host,SUBJECT_NAME[n.subType]+' of',cref(nations[n.overlord]));
     if(orgOf(o))kv(host,'Organisation',orgSummary(orgOf(o)))
@@ -5535,7 +5543,7 @@ let topCache={day:-1,units:0,prov:0},topSig='';
 function ledgerTip(n){const L=n.ledL||{},T=n.led||{},rows=[];const keys=new Set([...Object.keys(L),...Object.keys(T)]);
   for(const k of keys){const a=L[k]||0,b=T[k]||0;if(Math.abs(a)<.5&&Math.abs(b)<.5)continue;rows.push(`${LEDGER[k]||k}: ${a>=0?'+':''}${Math.round(a)} last month${Math.abs(b)>=.5?`, ${b>=0?'+':''}${Math.round(b)} so far this month`:''}`)}
   return 'Gold changes\n'+(rows.join('\n')||'Nothing yet.')}
-function updateTop(force){if(player<0||!nations[player]){if(topSig!=='spec'){topSig='spec';$('gName').textContent='Spectating';$('gRes').textContent=''}return}const n=nations[player];
+function updateTop(force){if(player<0||!nations[player]){const ex=G&&exiled(G.exileP)?G.exileP:-1,sg='spec'+ex;if(topSig!==sg){topSig=sg;$('gName').textContent=ex>=0?nations[ex].name+' in exile':'Spectating';$('gRes').textContent=''}return}const n=nations[player];
   if(G&&(topCache.ctrl!==G.ctrl||topCache.player!==player||topCache.day!==G.day||topCache.version!==G.ctrlV||force)){let u=0;for(const d of divsOfNat(player))if(!d.dead)u+=d.st.n;let pc=0;for(const p of (G.provsOf[player]||[]))if(owner[p]===player)pc++;
     for(let p=0;p<M.P;p++)if(owner[p]===player&&G.ctrl[p]!==player)pc++;topCache={ctrl:G.ctrl,player,day:G.day,version:G.ctrlV,units:u,prov:pc}}
   const ov=n.overlord>=0&&nations[n.overlord]?` · ${SUBJECT_NAME[n.subType]||'Subject'} of ${nations[n.overlord].name}`:'';
@@ -5785,7 +5793,7 @@ const UNIT_LEGEND=()=>`<table><tr><th>Symbol</th><th>Unit</th><th>Colour in the 
 /* ---- encyclopedia: chapters and sections come from manual.js, fed the live rule tables ---- */
 let MAN=null,MSEC=[],gPage=0,gQuery='';
 function manual(){if(MAN)return MAN;
-  const K={RULES,BT,BTK,SHIPS,PLANES,PLK,MISSIONS,TECH,TERR,RES,EQ,UEQ,OILU,POLICY,BDAYS,BNAME,BCOST,BLEVEL,REFUND,SUBJECT_RATE,SUB_GAP,SWITCH_GAP,ULT,SEP,MOVE_OPTS,ORG,TRADE,HOP_KM,HOP_GAP,FREE_SEA_KM,SHIP_DAY,ADRIFT_LOSS,TRUCE_D,GIVE_CD,AIR_R,SPEEDS,TRAITS,EVENTS:EVENTS.map(e=>e.t),GOALS,DIFF_HINT,COUNTER_SVG,UNIT_LEGEND,BUILD_LEGEND};
+  const K={RULES,BT,BTK,SHIPS,PLANES,PLK,MISSIONS,TECH,TERR,RES,EQ,UEQ,OILU,POLICY,BDAYS,BNAME,BCOST,BLEVEL,REFUND,SUBJECT_RATE,SUB_GAP,SWITCH_GAP,ULT,SEP,MOVE_OPTS,ORG,TRADE,EXILE,LOAN_YEARS,HOP_KM,HOP_GAP,FREE_SEA_KM,SHIP_DAY,ADRIFT_LOSS,TRUCE_D,GIVE_CD,AIR_R,SPEEDS,TRAITS,EVENTS:EVENTS.map(e=>e.t),GOALS,DIFF_HINT,COUNTER_SVG,UNIT_LEGEND,BUILD_LEGEND};
   try{MAN=typeof window.EOE_MANUAL==='function'?window.EOE_MANUAL(K):[]}catch(e){console.error(e);MAN=[]}
   if(!MAN.length)MAN=[{id:'none',t:'Manual',secs:[{id:'none',t:'Manual unavailable',html:'<p>The file manual.js could not be loaded. Keep it next to index.html.</p>'}]}];
   MSEC=[];for(const c of MAN)for(const s of c.secs){s.ch=c;MSEC.push(s)}return MAN}
