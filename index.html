@@ -999,9 +999,9 @@ const LEDGER={release:'Independence settlements',tax:'Taxes',civ:'Civilian facto
   army:'Army upkeep',admin:'Administration',navy:'Fleet upkeep',blockade:'Blockade and raiding',peace:'Peace terms',reparations:'Reparations',
   ultimatum:'Ultimatums',gift:'Gifts',recruit:'Recruiting',build:'Construction',ships:'Shipbuilding',planes:'Aircraft',upgrade:'Army upgrades',
   settle:'Settlers',spies:'Spies',general:'Generals',event:'Events',aid:'Aid',refund:'Refunds',levy:'Federal levy',fed:'Federal grants',
-  reform:'Reforms',separatists:'Support for separatists',founding:'Founding treasury',split:'Treasury split',annex:'Annexation',land:'Land sales and purchases',credit:'Loans paid out or received',loan:'Loan repayments',merc:'Mercenary contracts (upfront)',mercpay:'Mercenary pay'};
+  reform:'Reforms',separatists:'Support for separatists',founding:'Founding treasury',split:'Treasury split',annex:'Annexation',land:'Land sales and purchases',credit:'Loans paid out or received',loan:'Loan repayments',invest:'Foreign investment paid',invret:'Foreign investment returns',merc:'Mercenary contracts (upfront)',mercpay:'Mercenary pay'};
 // recurring items: these make up the monthly income and cost figures
-const LED_REC=new Set(['tax','civ','tribute','tributary','vassal','protectorate','trade','toll','army','admin','navy','blockade','reparations','levy','fed','loan','mercpay']);
+const LED_REC=new Set(['tax','civ','tribute','tributary','vassal','protectorate','trade','toll','army','admin','navy','blockade','reparations','levy','fed','loan','mercpay','invret']);
 function addGold(n,v,why){if(typeof n==='number')n=nations[n];if(!n||!v||!isFinite(v))return 0;n.gold+=v;const L=n.led||(n.led={});L[why]=(L[why]||0)+v;if(G)G.goldFlow=(G.goldFlow||0)+v;return v}
 // moves up to amt gold from one nation to another; never more than the payer has. Returns what was actually paid.
 function payGold(from,to,amt,why){if(typeof from==='number')from=nations[from];if(typeof to==='number')to=nations[to];if(!from||!to||!(amt>0))return 0;
@@ -1127,6 +1127,7 @@ function* industrySteps(){
       const made=want*frac;for(const r in EQ[k].res){const u=made*EQ[k].res[r];n.stock[r]-=u;n.useM[r]+=u}n.eq[k]+=made;n.prodM[k]=made;n.short=n.short||{};n.short[k]=frac<.95}
     for(const r of RES)n.stock[r.k]=Math.max(0,n.stock[r.k])}
   for(const r of RES){const ratio=(dem[r.k]+20)/(sup[r.k]+20);G.price[r.k]=Math.round(r.base*clamp(ratio,.6,2.5)*100)/100}
+  invMonth(); // the investors' shares of this month's factory earnings
 }
 function tradeWhy(id,r,qty){const n=nations[id],pr=tradePrice(id,r,qty>0);if(qty>0){if((n.blockade||0)>=.5)return 'Your ports are blockaded: you cannot import resources.';if(n.gold<pr*qty)return `Not enough gold: ${qty} cost ${Math.ceil(pr*qty)}.`;return null}
   if(n.stock[r]<-qty)return `You only have ${Math.floor(n.stock[r])} to sell.`;return null}
@@ -1538,7 +1539,7 @@ function initGame(){tradeAccessCache=null;setTimeout(()=>{if(G){G.fog=!!$('sFog'
   const P=M.P;
   G={day:0,pop:new Float32Array(P),mor:new Float32Array(P).fill(.72),coreOf:new Int16Array(owner),ctrl:new Int16Array(owner),since:new Int32Array(P),fort:new Uint8Array(P),bar:new Uint8Array(P),type:new Uint8Array(P),
     builds:[],divs:[],nextDiv:1,low:new Uint8Array(P),coal:[],battles:[],wars:[],nextWar:1,enemies:[],truce:new Map(),rel:new Map(),log:[],over:false,armies:[],at:new Map(),provsOf:[],
-    stats:{peak:0,wars:0,won:0,lost:0,start:0},supMap:new Map(),ver:SAVE_VER,orig:new Int16Array(owner),seed:(rnd()*1e6)|0,debts:[]};
+    stats:{peak:0,wars:0,won:0,lost:0,start:0},supMap:new Map(),ver:SAVE_VER,orig:new Int16Array(owner),seed:(rnd()*1e6)|0,debts:[],invs:[]};
   let km=0,px=0;for(let p=0;p<P;p++){km+=M.prov.km[p];px+=M.prov.px[p]}G.kmpx=Math.sqrt(km/px);G.provNorm=1900/P;
   for(let p=0;p<P;p++){const t=M.terr[p],ci=M.prov.city[p],cp=ci>=0?M.cities[ci][3]:0;
     G.pop[p]=Math.max(1,(M.prov.km[p]*TERR[t].dens+cp*.55)/1000);
@@ -1631,9 +1632,9 @@ function* daySteps(){if(G.vreq&&G.vreq.length)vreqTick();if(G.day%5===0)compactD
     for(const s of n.settle)s.days--;const fin=n.settle.filter(s=>s.days<=0);n.settle=n.settle.filter(s=>s.days>0);
     for(const s of fin){if(owner[s.p]<0&&landP(s.p)&&([...M.nb[s.p]].some(q=>G.ctrl[q]===n.id)||s.sea||seaSettle(n.id,s.p))){owner[s.p]=n.id;G.ctrl[s.p]=n.id;G.coreOf[s.p]=n.id;G.since[s.p]=G.day;G.mor[s.p]=.5;markCtrl();dirtyOwn=true}}}
   // construction in a province its builder no longer owns is cancelled: half the cost is refunded (land given away voluntarily gives no refund)
-  G.builds=G.builds.filter(b=>{if(owner[b.p]===b.nat)return true;if(nations[b.nat].alive)lostOrder(nations[b.nat],b.cost||buildCost(b.p,b.kind,b.nat),`the ${BNAME[b.kind].toLowerCase()} in ${M.prov.n[b.p]}`,'build');return false});
+  G.builds=G.builds.filter(b=>{if(owner[b.p]===b.nat)return true;if(b.inv!=null){invBuildLost(b);return false}if(nations[b.nat].alive)lostOrder(nations[b.nat],b.cost||buildCost(b.p,b.kind,b.nat),`the ${BNAME[b.kind].toLowerCase()} in ${M.prov.n[b.p]}`,'build');return false});
   for(const b of G.builds){const nn=nations[b.nat];const f=nn.fac?nn.fac.civ:0;b.days-=(1+Math.min(1.2,f*.03))*(1+tmods(b.nat).build)}
-  for(const b of G.builds.filter(b=>b.days<=0)){if(owner[b.p]===b.nat){const k=b.kind;if(k==='fort')G.fort[b.p]=Math.min(3,G.fort[b.p]+1);else if(k==='barracks')G.bar[b.p]=1;else if(k==='civ')G.civ[b.p]++;else if(k==='mil')G.mil[b.p]++;else if(k==='mine')G.mine[b.p]++;else if(k==='rail'){G.rail[b.p]=1;G.railDirty=true}else if(k==='port'){G.port[b.p]=1;portL=null}else if(k==='cbat')G.cbat[b.p]=Math.min(3,G.cbat[b.p]+1);else if(k==='air')G.abase[b.p]=Math.min(3,G.abase[b.p]+1);else if(SPEC[k]!=null){G.type[b.p]=SPEC[k];if(G.comC)G.comC.day=-1}
+  for(const b of G.builds.filter(b=>b.days<=0)){if(owner[b.p]===b.nat){const k=b.kind;if(k==='fort')G.fort[b.p]=Math.min(3,G.fort[b.p]+1);else if(k==='barracks')G.bar[b.p]=1;else if(k==='civ'){G.civ[b.p]++;if(b.inv!=null)invBuilt(b)}else if(k==='mil')G.mil[b.p]++;else if(k==='mine')G.mine[b.p]++;else if(k==='rail'){G.rail[b.p]=1;G.railDirty=true}else if(k==='port'){G.port[b.p]=1;portL=null}else if(k==='cbat')G.cbat[b.p]=Math.min(3,G.cbat[b.p]+1);else if(k==='air')G.abase[b.p]=Math.min(3,G.abase[b.p]+1);else if(SPEC[k]!=null){G.type[b.p]=SPEC[k];if(G.comC)G.comC.day=-1}
     if(badgeShown(b.p))dirty=true;if(b.nat===player)addLog(`${BNAME[k]} finished in ${M.prov.n[b.p]}.`,'good')}}
   yield;researchDay();navyDay();seaTick();yield;navyTick();airDay();yield;
   G.builds=G.builds.filter(b=>b.days>0);
@@ -2839,7 +2840,9 @@ function coaConquest(id,t){const n=nations[id],pa=persona(id),iq=aiIQ(id);if(t==
   const infamy=Math.max(0,n.ae+coercion(id)*.5+obj.length*.6-9)*1.5*(iq>=3?1:.5);const strain=n.exh*30+n.oe*15+(G.enemies[id].size?20:0)+(n.gold<0?8:0);
   const hist=grievance(id,t)/25*(.5+pa.vengeance)+((n.failed||{})[t]>G.day?-8:0);
   const dm=pWin>=.5?debtMotive(id,t):0,renege=dm>0?1+persona(id).honour*2+persona(id).caution:0; // repudiating a debt costs trust everywhere
-  return {kind:'conquest',t,obj,sea,r,debt:dm>0,score:pWin*(val+dm)-risk-infamy-strain+hist-(sea?2:0)-6-renege+(nations[t].vac>0?4:0)}}
+  return {kind:'conquest',t,obj,sea,r,debt:dm>0,score:pWin*(val+dm)-risk-infamy-strain+hist-(sea?2:0)-6-renege+(nations[t].vac>0?4:0)-invAtRisk(id,t)}}
+// what a war on t would cost id in factories it has paid for there: such a war ends the claim (invMonth), so money at stake is a reason for peace
+function invAtRisk(id,t){let v=0;for(const s of G.invs||[])if(s.inv===id&&s.host===t)v+=Math.max(0,s.cost-s.got);return v?Math.min(6,v/(Math.max(20,nations[id].inc)*12)*5)*(.5+persona(id).greed*.5):0}
 // a debtor's reason to fight its creditor: the war cancels the debt (debtMonth drops it), so the more the repayments crush it,
 // the more it is worth. Only a heavy burden counts, honour and caution resist it, and the creditor must still be beatable.
 function debtTo(id,t){let left=0,per=0;for(const d of G.debts||[])if(d.from===id&&d.to===t&&d.left>0){left+=d.left;if(!(d.hold>G.day))per+=d.per}return {left,per}}
@@ -3368,11 +3371,12 @@ function debtMonth(){if(!G.debts)return;for(const d of [...G.debts]){const F=nat
     if(d.left<=0)G.debts=G.debts.filter(x=>x!==d)}}
 const debtsOf=id=>(G.debts||[]).filter(d=>d.from===id||d.to===id);
 /* ---- government loans and the restructuring of debts ----
-   A government lends when it can spare the gold, expects to be repaid and has an interest in the borrower; the rate rises
-   with the risk it reads, and a weaker government reads it less well. Loans are repaid monthly through the same schedule
-   as reparations (debtMonth) and default in the same way. A debtor who cannot pay may ask its creditor to stretch or defer
-   the schedule; the creditor agrees only when it expects to recover more that way than from a default, and charges for
-   the wait. Nothing is forgiven, and nobody is obliged to lend. The same functions serve the player and the computer. */
+   Loans carry no interest: the borrower repays the principal and nothing more. A government lends when it can spare the gold
+   and what the tie to the borrower is worth to it (an ally, a trade partner, a neighbour in trouble, goodwill) outweighs the
+   risk it reads, which a weaker government reads less well, and the years its gold is tied up. Loans are repaid monthly through
+   the same schedule as reparations (debtMonth) and default in the same way. A debtor who cannot pay may ask its creditor to
+   stretch or defer the schedule; the creditor agrees only when it expects to recover more that way than from a default, and
+   adds nothing for the wait. Nothing is forgiven, and nobody is obliged to lend. The same functions serve the player and the computer. */
 const LOAN_YEARS=[2,5,10];
 const debtService=id=>(G.debts||[]).reduce((s,d)=>s+(d.from===id&&!(d.hold>G.day)?d.per:0),0);
 function creditRisk(L,b){const B=nations[b],inc=Math.max(1,B.inc);
@@ -3381,27 +3385,44 @@ function creditRisk(L,b){const B=nations[b],inc=Math.max(1,B.inc);
   if(!allied(L,b)&&!sameBloc(L,b))r+=clamp(Math.log2(Math.max(1,sidePower(b))/Math.max(1,sidePower(L)))*.05,0,.25);
   if(isAI(L))r*=1+(hash01(L*13+b,G.day>>7,23)-.5)*(6-aiIQ(L))*.08;
   return clamp(r,0,1)}
-function lendInterest(L,b){let v=0;if(allied(L,b)||sameBloc(L,b))v+=.5;if(nations[b].overlord===L||nations[L].overlord===b)v+=.4;
+// What the borrower is worth to the lender, with no interest to be earned: alliance or bloc, a tie of overlordship, a common enemy,
+// good relations, kinship, trade partners it would lose, and a neighbour whose collapse would spill over its border.
+function lendTies(L,b){let v=0;if(allied(L,b)||sameBloc(L,b))v+=.5;if(nations[b].overlord===L||nations[L].overlord===b)v+=.4;
   for(const e of G.enemies[b])if(rel(L,e)<-30){v+=.3;break}
-  v+=clamp(rel(L,b)/100,-.6,.5)-Math.min(.6,grievance(L,b)/100);if(natIdent(L)>=0&&natIdent(L)===natIdent(b))v+=.2;return v}
+  v+=clamp(rel(L,b)/100,-.6,.5)-Math.min(.6,grievance(L,b)/100);if(natIdent(L)>=0&&natIdent(L)===natIdent(b))v+=.2;
+  let rt=0;for(const r of G.routes||[])if((r.a===L&&r.b===b)||(r.a===b&&r.b===L))rt++;v+=Math.min(.3,rt*.15);
+  if(despair(b)>.5&&neighbours(L).includes(b))v+=.15;return v}
 function loanReply(L,b,amt,yrs){const A=nations[L],B=nations[b],P=persona(L);
   if(L===b||!A||!B||!A.alive||!B.alive)return {k:'refuse',why:['not possible']};if(atWar(L,b))return {k:'refuse',why:['you are at war']};
   amt=Math.round(amt);if(!(amt>=10)||!isFinite(amt)||!LOAN_YEARS.includes(yrs))return {k:'refuse',why:['name a sum of at least 10 gold and a term of 2, 5 or 10 years']};
   const spare=A.gold-Math.max(150,(A.exp||0)*6);
   if(amt>spare)return {k:'refuse',why:[spare<10?'it has no gold to spare':`it can spare at most ${fmt(Math.max(10,floor10(spare)))} gold`]};
   for(const e of G.enemies[b])if(allied(L,e)||sameBloc(L,e))return {k:'refuse',why:['the borrower is fighting its friends']};
-  const risk=creditRisk(L,b),int=lendInterest(L,b),rate=clamp(.03+risk*.22+P.greed*.04-int*.03,.01,.4);
-  const total=Math.round(amt*(1+rate*yrs)),per=Math.max(1,Math.ceil(total/(yrs*12)));
+  // the loan is interest-free: only the principal comes back, in equal monthly instalments
+  const risk=creditRisk(L,b),ties=lendTies(L,b),per=Math.max(1,Math.ceil(amt/(yrs*12)));
   if(debtService(b)+per>Math.max(1,B.inc)*.45)return {k:'refuse',why:['it does not think the repayments could be carried']};
-  const ev=total*(1-risk*(.7+.6*P.caution))-amt+int*amt*.25;
-  if(ev<0)return {k:'refuse',why:[risk>.45?'it judges the risk of default too high':'it sees too little in it']};
-  return {k:'offer',rate,total,per,yrs,amt,why:[]}}
-// the borrower's side: it takes credit it needs at a price it can bear
+  // what it gains is the tie itself; what it risks is the part it may not get back, and the years its gold is tied up
+  const loss=risk*(.7+.6*P.caution),carry=.01*yrs*(1+P.greed),val=amt*(ties*.4-loss-carry);
+  if(val<0)return {k:'refuse',why:[risk>.45?'it judges the risk of default too high':'it sees too little in it for itself']};
+  return {k:'offer',total:amt,per,yrs,amt,val,why:[]}}
+// the borrower's side: it takes credit it needs, if it can carry the repayments
 function borrowReply(b,L,o){const B=nations[b];if(!isAI(b))return true;const need=B.gold<0||G.enemies[b].size>0&&B.gold<200||despair(b)>.6;
-  return need&&o.rate<=.12+.2*clamp(despair(b),0,1.5)&&debtService(b)+o.per<=Math.max(1,B.inc)*.5}
+  return need&&debtService(b)+o.per<=Math.max(1,B.inc)*.5}
 function makeLoan(L,b,o){const A=nations[L],B=nations[b];if(!A.alive||!B.alive||atWar(L,b))return 'Not possible.';if(!(o.amt>0)||A.gold<o.amt)return 'The lender cannot pay that.';
-  addGold(A,-o.amt,'credit');addGold(B,o.amt,'credit');G.debts=G.debts||[];G.debts.push({from:b,to:L,left:o.total,per:o.per,miss:0,since:G.day,kind:'loan',rate:o.rate});
-  addRel(L,b,4);tally('loan');addLog(`${cref(A)} lends ${cref(B)} ${fmt(o.amt)} gold at ${Math.round(o.rate*100)}% a year over ${o.yrs} years.`,(L===player||b===player)?'good':'info',L===player||b===player);return null}
+  addGold(A,-o.amt,'credit');addGold(B,o.amt,'credit');G.debts=G.debts||[];G.debts.push({from:b,to:L,left:o.amt,per:o.per,miss:0,since:G.day,kind:'loan',amt:o.amt,yrs:o.yrs});
+  addRel(L,b,4);tally('loan');addLog(`${cref(A)} lends ${cref(B)} ${fmt(o.amt)} gold, interest-free, over ${o.yrs} years.`,(L===player||b===player)?'good':'info',L===player||b===player);return null}
+// an older save carries loans that were made with interest. Everything repaid so far counts toward the principal, and only what
+// remains of the principal is still owed: no interest stays payable.
+function migrateLoans(){let n=0;for(const d of [...(G.debts||[])]){if(d.kind!=='loan'||!(d.rate>0))continue;
+    const el=Math.max(0,(G.day-(d.since||0))/30.44),rem=d.per>0?d.left/d.per:0,tot=el+rem;let yrs=LOAN_YEARS[0];for(const y of LOAN_YEARS)if(Math.abs(y*12-tot)<Math.abs(yrs*12-tot))yrs=y;
+    // the loan was made as total = round(amt*(1+rate*yrs)) and per = ceil(total/(12*yrs)): recover the principal from the instalment, preferring a round sum
+    const k=1+d.rate*yrs,lo=Math.ceil(((d.per-1)*12*yrs+.5)/k),hi=Math.max(lo,Math.floor((d.per*12*yrs+.5)/k));let amt=Math.round((lo+hi)/2);
+    for(const q of [100,50,10]){const c=Math.ceil(lo/q)*q;if(c<=hi){amt=c;break}}
+    const total0=Math.round(amt*k),paid=Math.max(0,total0-d.left),left=Math.min(d.left,Math.max(0,Math.round(amt-paid)));
+    d.rate=0;d.amt=Math.round(amt);d.yrs=yrs;d.mig=1;n++;
+    if(left<=0){G.debts=G.debts.filter(x=>x!==d);continue}
+    d.per=Math.max(1,Math.ceil(left/Math.max(1,Math.ceil(rem))));d.left=left}
+  return n}
 /* ---- paid military service (mercenary contracts) ----
    A government may sell the fighting of its own army. The client must already be at war with the foe; the provider joins that
    war on the client's side, keeps its own armies and commands them as always, and is paid upfront, monthly or both for a fixed
@@ -3557,11 +3578,12 @@ function restructReply(d,how){const F=nations[d.from],T=nations[d.to],P=persona(
   if(d.rs!=null&&G.day-d.rs<730)return {k:'refuse',why:['the terms were changed recently']};
   const cap=Math.max(0,F.inc-F.exp+d.per)+Math.max(0,F.gold)/24,per2=how==='defer'?d.per:Math.max(1,Math.ceil(d.per/2));
   const pNow=clamp(1-cap/Math.max(1,d.per),0,1),pNew=clamp(1-cap*(how==='defer'?1.25:1)/Math.max(1,per2),0,1);
-  const wait=how==='defer'?12:d.left/per2-d.left/d.per,extra=.004*wait*(1+P.greed);
+  const wait=how==='defer'?12:d.left/per2-d.left/d.per;
   const cb=(T.plan?.t===d.from?.5:0)+Math.min(.5,grievance(d.to,d.from)/120);
-  const evNow=d.left*(1-pNow)+cb*d.left*.3,evNew=d.left*(1+extra)*(1-pNew*.8)*(1-.005*wait); // waiting costs it about 6% a year
+  // nothing is added to the debt for the wait: the creditor weighs only the chance of recovering the principal against how long it waits for it
+  const evNow=d.left*(1-pNow)+cb*d.left*.3,evNew=d.left*(1-pNew*.8)*(1-.005*wait);
   if(evNew<evNow*(1+.15*P.greed)-rel(d.to,d.from)*d.left*.002)return {k:'refuse',why:[pNow<.2?'it expects the payments as agreed':'it prefers to hold the debtor to the terms']};
-  return {k:'offer',how,per:per2,hold:how==='defer'?G.day+365:0,left:Math.round(d.left*(1+extra)),why:[]}}
+  return {k:'offer',how,per:per2,hold:how==='defer'?G.day+365:0,left:Math.round(d.left),why:[]}}
 function restructure(d,o){if(!(G.debts||[]).includes(d))return 'That debt no longer exists.';d.per=o.per;d.left=o.left;if(o.hold)d.hold=o.hold;d.miss=0;d.rs=G.day;tally('restructure');
   addLog(`${cref(nations[d.to])} agrees to ${o.hold?'defer':'stretch'} the ${d.kind==='loan'?'loan repayments':'reparations'} of ${cref(nations[d.from])}: ${fmt(o.per)} gold a month, ${fmt(o.left)} still owed.`,(d.from===player||d.to===player)?'good':'info',d.from===player||d.to===player);return null}
 // a computer debtor about to miss its payments asks once for easier terms
@@ -3575,10 +3597,9 @@ function askRestructure(d){if(d.ask!=null&&G.day-d.ask<730)return;d.ask=G.day;
 // a government with idle wealth offers credit, once a year, to a partner in need: allies, neighbours, fellow members, subjects and trade
 // partners. It names the terms its own judgement of the risk allows (loanReply) and the borrower takes them only if it needs them
 function aiLend(n){const id=n.id;if(G.enemies[id].size||n.gold<Math.max(600,(n.exp||0)*24)||(n.lendAt!=null&&G.day-n.lendAt<365))return;n.lendAt=G.day;
-  if(rnd()>.25+.5*persona(id).greed)return;
   const cands=new Set([...n.allies,...neighbours(id),...subjectsOf(id).map(x=>x.id)]);const o=orgOf(id);if(o)for(const m of o.members)cands.add(m);for(const r of routesOf(id))cands.add(r.a===id?r.b:r.a);
   let best=null;for(const b of cands){const B=nations[b];if(b===id||!B||!B.alive||!isAI(b)||rel(id,b)<0||atWar(id,b))continue;const want=Math.round(Math.min((n.gold-Math.max(600,(n.exp||0)*24))*.5,Math.max(50,-B.gold+Math.max(20,B.inc)*6)));if(want<50)continue;
-    for(const yrs of [5,2]){const r=loanReply(id,b,want,yrs);if(r.k!=='offer'||!borrowReply(b,id,r))continue;const v=r.total-r.amt*(1+creditRisk(id,b));if(!best||v>best.v)best={b,r,v};break}}
+    for(const yrs of [5,2]){const r=loanReply(id,b,want,yrs);if(r.k!=='offer'||!borrowReply(b,id,r))continue;const v=r.val;if(!best||v>best.v)best={b,r,v};break}}
   if(best&&best.v>0)makeLoan(id,best.b,best.r)}
 function aiLoan(n){const id=n.id;if(n.gold>=0&&!(G.enemies[id].size&&n.gold<150))return;if(n.loanAt!=null&&G.day-n.loanAt<365)return;
   const inc=Math.max(20,n.inc),want=Math.round(Math.max(50,Math.min(-n.gold+inc*6,inc*24)));n.loanAt=G.day;
@@ -3586,10 +3607,149 @@ function aiLoan(n){const id=n.id;if(n.gold>=0&&!(G.enemies[id].size&&n.gold<150)
   const list=[...cands].filter(x=>x!==id&&nations[x].alive&&!atWar(x,id)&&nations[x].gold>want+150).sort((a,b)=>nations[b].gold-nations[a].gold).slice(0,3);
   for(const L of list){const yrs=inc*24>want*2?2:5,r=loanReply(L,id,want,yrs);if(r.k!=='offer')continue;
     if(L===player){if(G.pending)continue;G.pending=true;running=false;syncSpeed();
-      modal(`${n.name} asks for a loan`,`<p>${esc(cref(n))} asks to borrow <b>${fmt(r.amt)} gold</b> over ${r.yrs} years at ${Math.round(r.rate*100)}% a year: it would repay ${fmt(r.total)} in all, ${fmt(r.per)} gold a month.</p><p class="muted small">The rate is your own reading of the risk. If it defaults you gain a cause for war, not your gold.</p>`,
+      modal(`${n.name} asks for a loan`,`<p>${esc(cref(n))} asks to borrow <b>${fmt(r.amt)} gold</b> over ${r.yrs} years interest-free: it would repay exactly that, ${fmt(r.per)} gold a month.</p><p class="muted small">There is no interest. If it defaults you gain a cause for war, not your gold.</p>`,
         [['Decline',()=>{G.pending=false}],['Lend',()=>{G.pending=false;const e=makeLoan(player,id,r);if(e)toast(e,'bad');refreshUI()}]]);return}
     if(borrowReply(id,L,r)){makeLoan(L,id,r);return}}}
 
+/* ---- foreign investment ----
+   A government may pay for civilian factories in another country and take a share of what those factories actually earn.
+   The host keeps the land and the factories; the investor holds only a claim on the earnings of the factories it paid for.
+   The cost goes into the ordinary construction queue of the host (the factory is built like any other). Each month the
+   factory's own earnings (the same figure the industry pass credits the host) are split: the agreed share goes to the investor
+   and the rest stays with the host. Nothing is guaranteed: a factory that is occupied, destroyed, or in a province that changes
+   hands earns nothing for the investor, war between the two ends the claim, and a host that falls takes it with it. After the
+   agreed years the claim ends and the host keeps the whole factory. The same functions serve the player and the computer. */
+const INV_YEARS=[5,10,20],INV_MAX=3,INV_LO=.1,INV_HI=.8;
+const ceil5=x=>Math.ceil(x*20-1e-9)/20,floor5=x=>Math.floor(x*20+1e-9)/20;
+// monthly gold one civilian factory of h in province p earns now: the formula the industry pass credits (civGold and the industrial-district bonus)
+function invEarn(h,p){const n=nations[h],m=tmods(h),mor=.4+.6*(n.avgMor||.7);let e=RULES.civGold*(1+m.civ)*mor;
+  if(G.type[p]===2){const pr=(G.price.iron+G.price.coal)/3.5,own=(n.stock&&n.stock.iron>5?.5:0)+(n.stock&&n.stock.coal>5?.5:0)+(n.blockade>=.5?-.3:0);e+=RULES.civGold*RULES.indPrice*pr*(.5+own)*mor}
+  return e}
+function invBuilding(){const bc=new Map();for(const b of G.builds)if(b.kind==='civ'||b.kind==='mil')bc.set(b.p,(bc.get(b.p)||0)+1);return bc}
+// free factory space in a country's own, controlled provinces
+function invFree(id,bc){let c=0;bc=bc||invBuilding();for(const p of G.provsOf[id]||[]){if(owner[p]!==id||G.ctrl[p]!==id||!landP(p))continue;c+=Math.max(0,slotsOf(p)-G.civ[p]-G.mil[p]-(bc.get(p)||0))}return c}
+// where the host would put up to k more factories: safe, controlled provinces with room, the best earners first, at most two to a province
+function invSites(h,k){const n=nations[h],out=[];if(!n||!n.alive)return out;const bc=invBuilding(),war=G.enemies[h].size>0,c=[];
+  for(const p of G.provsOf[h]||[]){if(owner[p]!==h||G.ctrl[p]!==h||!landP(p)||G.mor[p]<.3)continue;
+    const free=slotsOf(p)-G.civ[p]-G.mil[p]-(bc.get(p)||0);if(free<=0)continue;
+    if(war){let front=false;for(const q of M.nb[p]){const o=G.ctrl[q];if(o>=0&&o!==h&&atWar(h,o)){front=true;break}}if(front)continue}
+    let edge=false;for(const q of M.nb[p]){const o=owner[q];if(o>=0&&o!==h&&landP(q)){edge=true;break}}
+    c.push([p,invEarn(h,p)*(.7+.3*G.mor[p])*(edge?.75:1),Math.min(2,free)])}
+  c.sort((a,b)=>b[1]-a[1]);for(const [p,,f] of c)for(let i=0;i<f&&out.length<k;i++)out.push(p);return out}
+// what a host's own capital is worth to it just now: dear when it is short of gold, at war, in despair or arming, cheap when it is flush
+function invReserve(id,dsp){const n=nations[id],P=persona(id),exp=Math.max(0,n.exp||0),war=G.enemies[id].size>0;
+  return Math.max(150,exp*6)+(war?exp*12:0)+(n.plan?.stage==='prepare'?campaignReserve(n):0)+P.ambition*exp*4+P.caution*exp*3+clamp(dsp===undefined?despair(id):dsp,0,1)*exp*6}
+const invSpare=id=>nations[id].gold-invReserve(id);
+function invNeed(h,cost,spare,dsp){const n=nations[h],P=persona(h);if(dsp===undefined)dsp=despair(h);if(spare===undefined)spare=n.gold-invReserve(h,dsp);let k=1;
+  if(n.gold<0)k+=.4;if(spare<cost)k+=clamp((cost-spare)/cost,0,1)*.6;else if(spare>cost*4)k-=.25;
+  if(G.enemies[h].size)k+=.25;k+=clamp(dsp,0,1)*.3+(n.plan?.stage==='prepare'?.15:0)+P.ambition*.15;return k}
+// the risk an investor reads in a host, as the yearly chance of losing the claim (the host overrun or broken up, the province lost): war,
+// instability, a small state, a stronger neighbour on bad terms, a host far stronger than the investor and not bound to it, past defaults
+// and seizures. A weaker government reads it less well
+function invRisk(I,h){const H=nations[h];const war=G.enemies[h].size>0;let r=.025+(war?.025:0);
+  r+=.01+clamp(despair(h),0,1.5)*.03+clamp(.5-(H.avgMor??.7),0,.5)*.1+(war?clamp(H.exh||0,0,1)*.03:0)+((G.provsOf[h]||[]).length<6?.02:0);
+  // a stronger neighbour on bad terms with the host, or the investor's own neighbour that is not its friend, is a danger to the claim
+  {let nb=false;for(const x of neighbours(h)){if(x===I){if(!allied(I,h)&&!sameBloc(I,h)&&rel(I,h)<40)r+=.015;continue}if(!nb&&rel(x,h)<-20&&sidePower(x)>sidePower(h)*1.5){nb=true;r+=.03}}}
+  if(!allied(I,h)&&!sameBloc(I,h)&&H.overlord!==I&&nations[I].overlord!==h)r+=clamp(Math.log2(Math.max(1,sidePower(h))/Math.max(1,sidePower(I)))*.01,0,.04);
+  r+=Math.min(.06,remembers(I,h,'seized',7300)*.03)+Math.min(.04,remembers(I,h,'default',3650)*.02);
+  if(isAI(I))r*=1+(hash01(I*13+h,G.day>>7,29)-.5)*(6-aiIQ(I))*.08;return clamp(r,.01,.4)}
+// the return an investor insists on, as a multiple of what it pays: more when its own land still has room for factories (they pay far
+// better at home) and when it is cautious, less when it is greedy and where the tie itself is worth something
+function invHurdle(I,h,free){const P=persona(I);let k=1.1+.25*P.caution-.15*P.greed+.6*Math.min(1,free/4);
+  k-=.15*clamp(lendTies(I,h),-.5,1);return Math.max(1.02,k)}
+function invGate(I,h){const A=nations[I],B=nations[h];if(I===h||!A||!B||!A.alive||!B.alive)return 'not possible';if(atWar(I,h))return 'they are at war';
+  for(const e of G.enemies[h])if(allied(I,e)||sameBloc(I,e))return 'the host is fighting the investor’s friends';
+  if(rel(I,h)<-15||grievance(h,I)>40||grievance(I,h)>40)return 'relations are too poor';
+  if(A.plan?.t===h||B.plan?.t===I)return 'one of them has designs on the other';
+  const P=persona(h),mine=(G.invs||[]).filter(s=>s.host===h).length;if(mine>0&&mine+1>Math.ceil((.35-.15*P.honour)*(factories(h).civ+mine+1)))return 'foreign money already owns as much of its industry as it will allow';
+  return null}
+// the terms both sides could live with, for k factories: for each term, the least share the investor would take and the most the host would give
+function invQuote(I,h,k,free){const why=invGate(I,h);if(why)return {why:[why]};const sites=invSites(h,k);if(!sites.length)return {why:['there is no room for another factory']};
+  let E=0,cost=0;for(const p of sites){E+=invEarn(h,p);cost+=buildCost(p,'civ',h)}
+  const risk=invRisk(I,h),kI=invHurdle(I,h,free!==undefined?free:invFree(I)),kH=invNeed(h,cost),g=persona(I).greed;
+  const rows=INV_YEARS.map(yrs=>{const gross=E*(yrs*12-6),f=(1-Math.exp(-risk*yrs))/(risk*yrs);return {yrs,min:kI*cost*(1+.1*g)/(gross*f),max:kH*cost/gross,gross}});
+  return {sites,E,cost,risk,kI,kH,rows,why:[]}}
+// a computer government's best offer from a quote: the term with the widest room for agreement and a share between the two limits
+function invDeal(I,h,q,t){let best=null;for(const r of q.rows){const lo=Math.max(INV_LO,ceil5(r.min)),hi=Math.min(INV_HI,floor5(r.max));if(lo>hi+1e-9)continue;
+    const share=Math.min(hi,Math.max(lo,ceil5(r.min+(r.max-r.min)*t))),room=(r.max-r.min)*r.gross;if(!best||room>best.room)best={yrs:r.yrs,share,room,k:q.sites.length,sites:q.sites,cost:q.cost,E:q.E}}return best}
+// a person proposes to a computer host: it accepts a share up to its limit, or names the most it would give
+function invHostReply(I,h,k,yrs,share){const q=invQuote(I,h,k);if(q.why.length)return {k:'refuse',why:q.why};const r=q.rows.find(x=>x.yrs===yrs);
+  if(!r)return {k:'refuse',why:['name a term of 5, 10 or 20 years']};if(share<INV_LO-1e-9||share>INV_HI+1e-9)return {k:'refuse',why:['name a share between 10% and 80%']};
+  if(share<=r.max+1e-9)return {k:'accept',q,r};const top=floor5(Math.min(INV_HI,r.max));
+  return top>=INV_LO?{k:'counter',share:top,q,r,why:[]}:{k:'refuse',why:[nations[h].gold>=0&&invSpare(h)>q.cost*2?'it does not need the money':'it will not give up that much of what a factory earns']}}
+// a person asks a computer investor: it names the least share it would take, or refuses
+function invInvestorReply(I,h,k,yrs){const A=nations[I],q=invQuote(I,h,k);if(q.why.length)return {k:'refuse',why:q.why};const r=q.rows.find(x=>x.yrs===yrs);if(!r)return {k:'refuse',why:['name a term of 5, 10 or 20 years']};
+  if(invSpare(I)<q.cost)return {k:'refuse',why:['it cannot spare that much gold']};const s=Math.max(INV_LO,ceil5(r.min));
+  if(s>INV_HI)return {k:'refuse',why:[q.risk>.35?'it judges the risk of losing it too high':'it sees too little return in it']};return {k:'offer',share:s,q,r,why:[]}}
+function invMake(I,h,o){const A=nations[I],B=nations[h];if(!A.alive||!B.alive||atWar(I,h))return 'Not possible.';if(A.gold<o.cost)return 'The investor cannot pay that.';
+  const bc=invBuilding(),sites=[];for(const p of o.sites){if(owner[p]!==h||G.ctrl[p]!==h||slotsOf(p)-G.civ[p]-G.mil[p]-(bc.get(p)||0)<=0)continue;sites.push(p);bc.set(p,(bc.get(p)||0)+1)}
+  if(!sites.length)return 'There is no longer room for the factories.';
+  G.invs=G.invs||[];const ag=G.invSeq=(G.invSeq||0)+1;let paid=0;
+  for(const p of sites){const c=buildCost(p,'civ',h);addGold(A,-c,'invest');paid+=c;const id=G.invSeq=(G.invSeq||0)+1;
+    G.builds.push({nat:h,p,kind:'civ',days:BDAYS.civ,cost:c,inv:id});G.invs.push({id,ag,inv:I,host:h,p,cost:c,share:o.share,yrs:o.yrs,st:'build',got:0,since:G.day,end:0})}
+  addRel(I,h,3);tally('invest');
+  addLog(`${cref(A)} pays ${fmt(paid)} gold for ${sites.length} civilian ${sites.length>1?'factories':'factory'} in ${cref(B)}, for ${Math.round(o.share*100)}% of their earnings over ${o.yrs} years.`,(I===player||h===player)?'good':'info',I===player||h===player);return null}
+function invEnd(s,how){G.invs=G.invs.filter(x=>x!==s);const A=s.inv>=0?nations[s.inv]:null,B=nations[s.host],pn=M.prov.n[s.p];tally('invEnd_'+how);
+  const mine=s.inv===player||s.host===player,net=Math.round(s.got-s.cost);
+  const t={done:`The agreement on the factory in ${pn} has run its course. ${A?cref(A):'The investors'} received ${fmt(Math.round(s.got))} gold for ${fmt(s.cost)} paid (${net>=0?'a profit':'a loss'} of ${fmt(Math.abs(net))}); ${cref(B)} keeps the factory.`,
+    lost:`${A?cref(A)+' loses':'The investors lose'} the factory in ${pn}, which ${cref(B)} no longer holds. It had received ${fmt(Math.round(s.got))} of ${fmt(s.cost)} paid.`,
+    destroyed:`The factory ${A?cref(A)+' paid for':'the investors paid for'} in ${pn} was destroyed. The claim is lost, with ${fmt(Math.round(s.got))} of ${fmt(s.cost)} recovered.`,
+    seized:`War between ${A?cref(A):'the investors'} and ${cref(B)} ends the agreement. ${cref(B)} keeps the factory in ${pn}; ${A?cref(A):'the investors'} recovered ${fmt(Math.round(s.got))} of ${fmt(s.cost)} paid.`,
+    won:`${A?cref(A):'The investors'} now own the factory in ${pn} outright.`,gone:`${cref(B)} keeps the factory in ${pn}: the investor no longer exists.`}[how];
+  if(t)addLog(t,mine?(how==='done'||how==='won'?'good':'bad'):'info',false);
+  if(how==='seized'&&A)memo(s.inv,s.host,'seized',-12)}
+// a factory paid for by an investor is finished: the claim begins and the years start to run
+function invBuilt(b){const s=(G.invs||[]).find(x=>x.id===b.inv);if(!s)return;s.st='run';s.end=G.day+s.yrs*365}
+// the work was lost with the province: half of what the investor paid comes back to it, as for any order lost this way
+function invBuildLost(b){const s=(G.invs||[]).find(x=>x.id===b.inv);if(!s)return;G.invs=G.invs.filter(x=>x!==s);if(s.inv>=0&&nations[s.inv].alive)lostOrder(nations[s.inv],b.cost||s.cost,`the factory in ${M.prov.n[b.p]}`,'build');tally('invEnd_buildLost')}
+// a factory is destroyed (bombed): the investors' factories are among those lost in proportion to their number
+function invHit(p,civBefore){const c=(G.invs||[]).filter(s=>s.p===p&&s.st==='run');if(c.length&&rnd()<c.length/Math.max(1,civBefore))invEnd(c[(rnd()*c.length)|0],'destroyed')}
+// the monthly settlement, after the industry pass has credited each host: the share of each factory's own earnings moves to the investor.
+// It can never exceed what the host was credited for its factories this month, and it is nothing where the factory earns nothing
+function invMonth(){const L=G.invs;if(!L||!L.length)return;const bud=new Map(),per=new Map();
+  for(const s of [...L]){const H=nations[s.host];
+    if(!H.alive){invEnd(s,'lost');continue}
+    if(owner[s.p]!==s.host){invEnd(s,owner[s.p]===s.inv?'won':'lost');continue}
+    if(s.inv>=0){const I=nations[s.inv];if(!I.alive){invEnd(s,'gone');continue}if(atWar(s.host,s.inv)){invEnd(s,'seized');continue}}
+    if(s.st==='build'){if(!G.builds.some(b=>b.inv===s.id))invEnd(s,'lost');continue}
+    (per.get(s.p)||per.set(s.p,[]).get(s.p)).push(s)}
+  for(const [p,list] of per){let over=list.length-G.civ[p];while(over-->0&&list.length)invEnd(list.pop(),'destroyed')}
+  for(const s of [...(G.invs||[])]){if(s.st!=='run')continue;if(G.day>=s.end){invEnd(s,'done');continue}
+    const H=nations[s.host];if(G.ctrl[s.p]!==s.host||!landP(s.p))continue;
+    if(!bud.has(s.host))bud.set(s.host,Math.max(0,H.civGold||0));
+    const cut=Math.min(bud.get(s.host),s.share*invEarn(s.host,s.p));if(!(cut>0))continue;bud.set(s.host,bud.get(s.host)-cut);
+    addGold(H,-cut,'invret');if(s.inv>=0)addGold(s.inv,cut,'invret');s.got+=cut}}
+// the best a host could offer: what its best free factory site earns a month (0 if it has none). A cheap bound that lets most candidates be dropped unpriced
+function invBest(h,bc){let b=0;for(const p of G.provsOf[h]||[]){if(owner[p]!==h||G.ctrl[p]!==h||!landP(p)||G.mor[p]<.3||slotsOf(p)-G.civ[p]-G.mil[p]-(bc.get(p)||0)<=0)continue;const e=invEarn(h,p);if(e>b)b=e}return b}
+// a government with idle gold looks for a host where a share of a factory's earnings beats keeping the gold or building at home; one short of capital looks
+// for an investor. Both sides weigh the same quote, so a deal exists only where each gains by its own reckoning
+let invMk=null;
+function invMarket(){const m=(G.day/30)|0;if(invMk&&invMk.g===G&&invMk.m===m&&invMk.len===nations.length)return invMk;const sp=new Float64Array(nations.length),nd=new Float64Array(nations.length),be=new Float64Array(nations.length),kb=new Float64Array(nations.length),fr=new Float64Array(nations.length),pool=[],need=[],bc=invBuilding();
+  for(const n of nations){if(!n.alive)continue;const id=n.id,d=despair(id);sp[id]=n.gold-invReserve(id,d);nd[id]=invNeed(id,120,sp[id],d);be[id]=nd[id]>=1.05?invBest(id,bc):0;if(sp[id]>=120){pool.push(id);const P=persona(id);fr[id]=invFree(id,bc);kb[id]=Math.max(1.02,1.1+.25*P.caution-.15*P.greed+.6*Math.min(1,fr[id]/4)-.15)} // the least it could ask, with the best tie
+    else if(nd[id]>=1.3)need.push(id)}
+  pool.sort((a,b)=>sp[b]-sp[a]);need.sort((a,b)=>nd[b]-nd[a]);return invMk={g:G,m,len:nations.length,sp,nd,be,kb,fr,pool:pool.slice(0,10),need:need.slice(0,10)}}
+function invPartners(n){const id=n.id,c=new Set([...n.allies,...neighbours(id),...subjectsOf(id).map(x=>x.id)]);if(n.overlord>=0)c.add(n.overlord);const o=orgOf(id);if(o)for(const m of o.members)c.add(m);for(const r of routesOf(id))c.add(r.a===id?r.b:r.a);return c}
+// it reads the month's figures (invMarket), so most governments are dismissed with a lookup; only a government with idle gold, or one short of capital with
+// somewhere to look, goes on to price a few partners
+function aiInvest(n){const id=n.id;if(!n.alive)return;const mk=invMarket(),sp=mk.sp[id],invs=sp>=120,needy=!invs&&mk.nd[id]>=1.3;if(!invs&&!needy)return;if(G.enemies[id].size&&sp<400)return;
+  const cands=new Set(invPartners(n));for(const x of invs?mk.need:mk.pool)cands.add(x);let best=null,seen=0;
+  for(const c of cands){if(c===id||!nations[c].alive||atWar(id,c))continue;if(!(rel(id,c)>=10||allied(id,c)||sameBloc(id,c)||nations[c].overlord===id||n.overlord===c))continue;
+    if(invs?mk.nd[c]<1.05:mk.sp[c]<120)continue;
+    const I=invs?id:c,h=invs?c:id,g=mk.be[h]*234;if(!(g>0)||mk.kb[I]*120>INV_HI*g*.85||mk.nd[h]*120<INV_LO*g||mk.kb[I]/.85>mk.nd[h])continue; // even its best site and the host's greatest need could not make a deal
+    if(++seen>(invs?6:3))break;
+    const k=clamp(Math.floor(mk.sp[I]/130),1,INV_MAX),q=invQuote(I,h,k,mk.fr[I]);if(q.why.length)continue;const d=invDeal(I,h,q,.3*persona(I).greed+.1);if(!d)continue;
+    if(mk.sp[I]<d.cost)continue;const v=d.room/d.cost;if(!best||v>best.v)best={I,h,d,v}}
+  if(!best)return;const {I,h,d}=best,other=invs?h:I;
+  if(other===player){nations[id].invAsk=nations[id].invAsk||{};const last=nations[id].invAsk[player];if(G.pending||(last!=null&&G.day-last<540))return;nations[id].invAsk[player]=G.day;invProposeToPlayer(I,h,d);return}
+  if(invReady(I,h,d))invMake(I,h,d)}
+const invReady=(I,h,d)=>nations[I].gold>=d.cost;
+// a computer government's proposal to the player, who is either the host or the investor
+function invProposeToPlayer(I,h,d){const A=nations[I],B=nations[h],asHost=h===player;G.pending=true;running=false;syncSpeed();
+  const where=[...new Set(d.sites.map(p=>M.prov.n[p]))].join(', '),sh=Math.round(d.share*100);
+  modal(asHost?`${A.name} offers to invest`:`${B.name} asks for investment`,asHost
+    ?`<p>${esc(cref(A))} offers to pay <b>${fmt(d.cost)} gold</b> for ${d.sites.length} civilian ${d.sites.length>1?'factories':'factory'} in ${esc(where)}. In return it takes <b>${sh}%</b> of what they actually earn, for ${d.yrs} years from the day they are finished. You keep the land and the factories.</p><p class="muted small">Nothing is paid if they earn nothing, and the agreement ends if the province is lost or destroyed.</p>`
+    :`<p>${esc(cref(B))} asks you to pay <b>${fmt(d.cost)} gold</b> for ${d.sites.length} civilian ${d.sites.length>1?'factories':'factory'} in ${esc(where)}. In return you would receive <b>${sh}%</b> of what they actually earn, for ${d.yrs} years from the day they are finished. They keep the land and the factories.</p><p class="muted small">Returns are not guaranteed. War, destruction or the loss of the province can cost you your stake.</p>`,
+    [['Decline',()=>{G.pending=false}],['Accept',()=>{G.pending=false;const e=invMake(I,h,d);if(e)toast(e,'bad');refreshUI()}]])}
 /* ---- how a nation judges a war ----
    proj: where the war is heading for `me` against `e`, on the war-score scale, looking ahead as far as its judgement allows.
    pressure: how badly it needs the war to end (exhaustion, bankruptcy, lost manpower, a lost capital, a destroyed army).
@@ -4092,7 +4252,7 @@ function aiCoerce(n){const id=n.id;if(n.plan?.stage==='prepare'||n.plan?.stage==
   if(best)sendUltimatum(id,best.t,best.k)}
 function aiDiplo(n){if(!diploTurn(n))return;const id=n.id,iq=aiIQ(id);n.guar=n.guar||new Set();aiReleaseOffers(n);
   for(const t of [...n.guar])if(!nations[t].alive||atWar(id,t)||rel(id,t)<-20)dropGuarantee(id,t,t===player?`${cref(n)} withdraws its guarantee of your independence.`:'');
-  aiCoerce(n);aiLand(n);if(!n.alive)return;aiLoan(n);aiLend(n);aiMercHire(n);aiMercOffer(n);aiSepAid(n);aiOrgs(n);
+  aiCoerce(n);aiLand(n);if(!n.alive)return;aiLoan(n);aiLend(n);aiInvest(n);aiMercHire(n);aiMercOffer(n);aiSepAid(n);aiOrgs(n);
   // gifts to a nation it would like as an ally but is on poor terms with (the same 50 gold gift the player can send)
   if(n.gold>400&&!G.enemies[id].size&&rnd()<.15){let best=-1,bv=4;for(const y of protectorCands(id)){if(y===id||allied(id,y)||atWar(id,y)||rel(id,y)>20)continue;const v=allyValue(id,y);if(v>bv){bv=v;best=y}}if(best>=0){payGold(id,best,50,'gift');addRel(id,best,15);tally('gift');if(best===player)addLog(`${cref(n)} sends you a gift of 50 gold.`,'good')}}
   if(G.enemies[id].size)return;
@@ -4341,7 +4501,7 @@ function* aiSteps(n){
   const preparing=n.plan?.stage==='prepare',reserve=preparing?campaignReserve(n):0;
   // in peacetime a government that lives by commerce (trade, tolls, factories, lending) keeps a leaner army, the more so the greedier
   // and less ambitious it is; at war or preparing one, it pays what the war needs
-  const L=n.ledL||{},cs=clamp(((L.trade||0)+(L.toll||0)+(L.civ||0)+Math.max(0,L.credit||0))/Math.max(1,n.inc),0,1),P=persona(id),lean=war||preparing||n.plan?.kind==='deter'?1:1-.35*cs*clamp(.6+P.greed-P.ambition*.5,.2,1);
+  const L=n.ledL||{},cs=clamp(((L.trade||0)+(L.toll||0)+(L.civ||0)+Math.max(0,L.credit||0)+Math.max(0,L.invret||0))/Math.max(1,n.inc),0,1),P=persona(id),lean=war||preparing||n.plan?.kind==='deter'?1:1-.35*cs*clamp(.6+P.greed-P.ambition*.5,.2,1);
   const budget=Math.max(3,n.inc)*(war?.75:preparing||n.plan?.kind==='deter'?.66:.55)*lean*(1+Math.min(1.5,Math.max(0,n.gold-1500)/3000));
   // soldiers eat: at peace, a government whose people are going hungry stands down the troops it cannot feed
   const hungry=!war&&n.food<=0&&n.fbal<0&&mine.length;
@@ -4915,7 +5075,7 @@ function infoNation(host){
       if(!po&&to&&!meV&&![...to.members].some(m=>atWar(P,m)))row.append(btn('Ask to join the '+to.name,()=>{askJoinOrg(P,to);renderInfo()}));
       if(po&&po.members.has(id))row.append(btn('Leave the '+po.name,()=>playerLeaveOrg(po),'',false,po.kind==='fed'&&po.lead!==P?`${nations[po.lead].name} decides how to answer: it may let you go, turn hostile, demand compensation or fight to keep you`:''));
       if(po&&po.members.has(id)&&po.kind==='conf'&&po.lead===P&&id!==P)row.append(btn('Propose a federation',()=>{playerDeepen(po);renderInfo()},'',false,'Every member must agree. The league becomes a federation under your leadership: one foreign policy and a shared levy.'))}
-    if(!atWar(P,id)){row.append(btn('Request loan…',()=>loanModal(id,'borrow'),'',false,'Ask them to lend you gold, repaid monthly with interest'),btn('Offer loan…',()=>loanModal(id,'lend'),'',false,'Lend them gold at a rate you name; they repay monthly'))}
+    if(!atWar(P,id)){row.append(btn('Request loan…',()=>loanModal(id,'borrow'),'',false,'Ask them to lend you gold, interest-free, repaid monthly'),btn('Offer loan…',()=>loanModal(id,'lend'),'',false,'Lend them gold, interest-free; they repay the principal monthly'),btn('Offer investment…',()=>investModal(id,'invest'),'',false,'Pay for civilian factories in their land in return for a share of what those factories earn'),btn('Seek investment…',()=>investModal(id,'seek'),'',false,'Ask them to pay for civilian factories in your land in return for a share of what they earn'))}
     if(!atWar(P,id)&&G.enemies[P].size)row.append(btn('Hire army…',()=>mercModal(id,'hire'),'',false,'Pay them to fight your enemy under their own command'));
     if(!atWar(P,id)&&G.enemies[id].size)row.append(btn('Offer army…',()=>mercModal(id,'serve'),'',false,'Sell the service of your own army in their war'));
     row.append(btn('Send gift (50 gold)',()=>{if(nations[P].gold<50)return toast('Not enough gold.','bad');payGold(P,id,50,'gift');addRel(P,id,15);toast(`Relations with ${cref(n)} improve.`,'good');renderInfo()}));
@@ -5024,7 +5184,7 @@ function buildBtn(p,kind){const inq=G.builds.find(b=>b.p===p&&b.kind===kind);if(
 function infoIndustry(host){
   if(!G||player<0)return;const n=nations[player],m=n.mods,f=factories(player);n.fac=f;fixLines(n);
   host.append(el('div','ptitle','Industry'));
-  kv(host,'Civilian factories',fmt(f.civ));kv(host,'Military factories',fmt(f.mil));kv(host,'Gold from civilian factories',fmt(Math.round(n.civGold||0))+' / month');
+  kv(host,'Civilian factories',fmt(f.civ));kv(host,'Military factories',fmt(f.mil));kv(host,'Gold from civilian factories',fmt(Math.round(n.civGold||0))+' / month');{const ip=(n.ledL||{}).invret||0;if(Math.abs(ip)>=1)kv(host,ip<0?'Paid to foreign investors':'Received from foreign investments',fmt(Math.round(Math.abs(ip)))+' / month')}
   kv(host,'Construction speed','+'+Math.round(Math.min(1.2,f.civ*.03)*100+m.build*100)+'%');kv(host,'Factory output bonus','+'+Math.round(m.ind*100)+'%');
   host.append(el('div','hintline','Build factories, mines and railways from the Province tab. Civilian factories give gold and speed up building and research. Military factories make equipment.'));
   host.append(el('h3','','Production lines'));const used=EQK.reduce((a,k)=>a+n.lines[k],0);
@@ -5177,7 +5337,7 @@ function airDay(){if(!G.wings)return;
 }
 function airSupport(prov,nat){if(!casList.length)return 0;const R=AIR_R/G.kmpx,R2=R*R,x=M.prov.lx[prov],y=M.prov.ly[prov];let v=0;for(const c of casList){if(c[2]!==nat&&!friendly(nat,c[2]))continue;const dx=c[0]-x,dy=c[1]-y;if(dx*dx+dy*dy<=R2)v+=c[3]}return v}
 function bombDay(w,p){const o=G.ctrl[p];if(o<0||!atWar(w.nat,o))return;const pow=wpow(w,'bomb')*w.sup;if(rnd()>pow/700)return;
-  let what=null;if(G.mil[p]){G.mil[p]--;what='a military factory'}else if(G.civ[p]){G.civ[p]--;what='a civilian factory'}else if(G.abase[p]){G.abase[p]--;what='an airbase level'}else if(G.mine[p]){G.mine[p]--;what='a mine level'}else if(G.rail[p]){G.rail[p]=0;G.railDirty=true;what='the railway'}else if(G.fort[p]){G.fort[p]--;what='a fort level'}
+  let what=null;if(G.mil[p]){G.mil[p]--;what='a military factory'}else if(G.civ[p]){const cb=G.civ[p];G.civ[p]--;invHit(p,cb);what='a civilian factory'}else if(G.abase[p]){G.abase[p]--;what='an airbase level'}else if(G.mine[p]){G.mine[p]--;what='a mine level'}else if(G.rail[p]){G.rail[p]=0;G.railDirty=true;what='the railway'}else if(G.fort[p]){G.fort[p]--;what='a fort level'}
   G.mor[p]=Math.max(0,G.mor[p]-.04);dirty=true;
   if(what&&(w.nat===player||o===player))addLog(`${w.nat===player?'Your':cref(nations[w.nat])+"'s"} bombers destroyed ${what} in ${M.prov.n[p]}.`,w.nat===player?'good':'bad')}
 function navalStrike(w,z){const zs=[z,...M.sea.nb[z]];let pow=wpow(w,'nav')*w.sup;if(pow<=0)return;const tg=[];for(const q of zs)for(const f of fleetsIn(q))if(atWar(w.nat,f.nat))tg.push(f);if(!tg.length)return;
@@ -5302,7 +5462,7 @@ async function applySave(rec){
     if(expandMode)setExpand(false);show('game');dirtyOwn=true;selNation=player;selProv=player>=0?nations[player].cap:-1;running=false;syncSpeed();updateTop();setTab('nation');if(player>=0)focusNation(player);$('loading').hidden=true;toast(`Loaded ${rec.nation}, ${rec.date}.`,'good')}
   catch(e){console.warn(e);$('loading').hidden=true;toast('This save could not be loaded.','bad')}}
 // Saves made by older versions lack newer fields. Everything new is defaulted here, so old saves keep working.
-const SAVE_VER=3;
+const SAVE_VER=4;
 function migrateSave(){tradeAccessCache=null;
   for(const n of nations)if(n.overlord>=0){n.loy??=50;n.loyM??=0;n.lastPay??=0}
   visC.clear();fogSig=null;const v=G.ver||1;
@@ -5313,6 +5473,7 @@ function migrateSave(){tradeAccessCache=null;
   for(const f of MIGRATE)try{f(v)}catch(e){console.warn('migration',e)}
   G.ver=SAVE_VER}
 const MIGRATE=[]; // later systems register their own defaults here
+MIGRATE.push(()=>{G.invs=G.invs||[];if(migrateLoans()&&player>=0)addLog('Interest has been abolished. Every loan now asks only for the principal; what you had already repaid counts toward it.','info')});
 /* ---- cloud saves: tied to the player's Claude account, so they work on every device ---- */
 let cloudP=null,lastCloudAuto=0,cloudErr='';
 function cloud(){if(!cloudP)cloudP=(async()=>{try{if(!window.claude||!window.claude.use){cloudErr='this page is not open inside Claude';return null}const [db,assets,user]=await Promise.all([claude.use('db'),claude.use('assets'),claude.use('user')]);
@@ -5563,7 +5724,7 @@ const EVENTS=[
  {t:'Gold discovered',w:.6,txt:n=>`Prospectors have found gold near ${M.prov.n[myProvs(n)[(rnd()*myProvs(n).length)|0]]}.`,o:[['Excellent',n=>{addGold(n,Math.round(150+n.inc*1.5),'event')},'Gain a lot of gold']]},
  {t:'Military reformer',w:.8,txt:n=>'A talented officer proposes modern training for the army.',o:[['Adopt the reforms',n=>{addGold(n,-80,'event');addEv(n,'atk',.1,24)},'Costs 80 gold, +10% attack for 2 years'],['Keep the old ways',n=>{},'Nothing happens']]},
  {t:'Refugees arrive',w:.7,txt:n=>'Thousands of refugees from a neighbouring war cross our border.',o:[['Welcome them',n=>{n.mp+=Math.round(4000+n.mp*.05);morAll(n,-.02)},'More manpower, morale −2%'],['Close the border',n=>{morAll(n,.01)},'Nothing much changes']]},
- {t:'Foreign investors',w:.6,txt:n=>`Foreign bankers offer to build a factory in ${M.prov.n[bigCity(n)]}.`,o:[['Accept',n=>{const p=bigCity(n);if(G.civ[p]+G.mil[p]<slotsOf(p))G.civ[p]++;else addGold(n,150,'event');addEv(n,'inc',-.05,24)},'A free civilian factory, but they take 5% of income for 2 years'],['Refuse',n=>{},'Nothing happens']]},
+ {t:'Foreign investors',w:.6,txt:n=>`Foreign bankers offer to build a factory in ${M.prov.n[bigCity(n)]}.`,o:[['Accept',n=>{const p=bigCity(n);if(G.civ[p]+G.mil[p]<slotsOf(p)){G.civ[p]++;G.invs=G.invs||[];const id=G.invSeq=(G.invSeq||0)+1;G.invs.push({id,ag:id,inv:-1,host:n.id,p,cost:0,share:.5,yrs:10,st:'run',got:0,since:G.day,end:G.day+3650})}else addGold(n,150,'event')},'A free civilian factory, but private investors take half of what it earns for 10 years'],['Refuse',n=>{},'Nothing happens']]},
  {t:'Earthquake',w:.5,txt:n=>`A strong earthquake has hit ${M.prov.n[bigCity(n)]}.`,o:[['Rebuild quickly',n=>{addGold(n,-Math.round(90+n.inc*.6),'event')},'Costs gold'],['Rebuild slowly',n=>{const p=bigCity(n);if(G.civ[p])G.civ[p]--;else if(G.fort[p])G.fort[p]--;G.mor[p]=Math.max(0,G.mor[p]-.1)},'A building is lost, local morale drops']]},
  {t:'Stock market crash',w:.7,req:n=>yearNow()>=1920,txt:n=>'Panic on the stock exchange! Banks are failing.',o:[['Bail out the banks',n=>{addGold(n,-Math.round(120+n.inc),'event');addEv(n,'inc',-.08,12)},'Costs gold, income −8% for a year'],['Let them fail',n=>{addEv(n,'inc',-.22,12);morAll(n,-.05)},'Income −22% for a year, morale −5%']]},
  {t:'Spy affair',w:.7,req:n=>(G.provsOf[n.id]||[]).length>0,txt:n=>'Our police have caught a foreign spy.',o:[['Expose them publicly',n=>{const c=[...new Set((G.provsOf[n.id]||[]).flatMap(p=>[...M.nb[p]].map(q=>G.ctrl[q])))].filter(c=>c>=0&&c!==n.id);if(c.length)addRel(n.id,c[0],-20);morAll(n,.02)},'A neighbour is angered, morale +2%'],['Quietly swap prisoners',n=>{},'Nothing happens']]}];
@@ -5610,21 +5771,47 @@ function fleetOrder(wx,wy){finishTurn();let z=zoneAt(wx,wy);if(z<0){const p=hitP
   for(const f of selFleets)for(const d of aboardOf(f))d.sea.dest=-1;if(z<0)return toast('Click a sea zone to send the fleet there.','bad');let ok=0;for(const f of selFleets){if(f.dead)continue;const pa=zonePath(f.zone,z);if(pa){f.path=pa;f.prog=0;f.job=null;ok++}}if(!ok)toast('No sea route there.','bad');dirty=true;renderInfo()}
 // the loan window: borrow from or lend to another government. Nothing moves until both agree.
 function loanModal(id,mode){const P=player,borrow=mode==='borrow',n=nations[id];modal(borrow?`Borrow from ${n.name}`:`Lend to ${n.name}`,'',[['Close',null]]);const box=$('modalBody').children[1];
-  box.append(el('p','small',borrow?'Name a sum and a term. They answer with the interest they would charge, or refuse. Repayment is monthly; missing six payments in a row is a default.':'Name a sum, a term and a yearly rate. They accept only if they need the gold and can carry the repayments.'));
+  box.append(el('p','small',borrow?'Name a sum and a term. Loans carry no interest: you repay the sum and nothing more, monthly. They agree only if lending serves their interests. Missing six payments in a row is a default.':'Name a sum and a term. Loans carry no interest: they repay the sum and nothing more. They accept only if they need the gold and can carry the repayments.'));
   const amt=document.createElement('input');amt.type='number';amt.min='10';amt.step='10';amt.value=String(Math.max(50,floor10((borrow?Math.max(20,nations[P].inc):Math.max(20,n.inc))*6)));amt.style.width='7em';
   const term=document.createElement('select');for(const y of LOAN_YEARS){const o=document.createElement('option');o.value=y;o.textContent=y+' years';term.append(o)}term.value='5';
-  const rate=document.createElement('input');rate.type='number';rate.min='1';rate.max='40';rate.value='8';rate.style.width='4em';
-  const p=el('p','small');p.append('Gold: ',amt,' over ',term);if(!borrow)p.append(' at ',rate,'% a year');box.append(p);const out=el('div','small');box.append(out);
+  const p=el('p','small');p.append('Gold: ',amt,' over ',term);box.append(p);const out=el('div','small');box.append(out);
   const go=el('button','btn primary',borrow?'Ask':'Offer');go.type='button';box.append(go);
   go.onclick=()=>{out.textContent='';const a=Math.round(+amt.value),y=+term.value;n.loanAsk=n.loanAsk||{};
     if(G.day-(n.loanAsk[P]??-999)<30)return void(out.textContent='You asked very recently. Give them a month.');
     if(borrow){const r=loanReply(id,P,a,y);if(r.k!=='offer'){n.loanAsk[P]=G.day;rich(out,`${cref(n)} refuses: ${r.why.join('; ')}.`);return}
-      rich(out,`${cref(n)} would lend ${fmt(r.amt)} gold at ${Math.round(r.rate*100)}% a year: ${fmt(r.per)} gold a month, ${fmt(r.total)} in all. `);
+      rich(out,`${cref(n)} would lend ${fmt(r.amt)} gold, interest-free: ${fmt(r.per)} gold a month for ${y} years. `);
       const ok=el('button','btn primary','Take the loan');ok.type='button';ok.onclick=()=>{const e=makeLoan(id,P,r);if(e)out.textContent=e;else{closeModal();refreshUI()}};out.append(ok);return}
-    const rt=clamp(+rate.value/100,.01,.4);if(!(a>=10)||nations[P].gold<a)return void(out.textContent='You cannot lend that much.');
-    const total=Math.round(a*(1+rt*y)),o={amt:a,yrs:y,rate:rt,total,per:Math.max(1,Math.ceil(total/(y*12)))};
-    if(!borrowReply(id,P,o)){n.loanAsk[P]=G.day;rich(out,`${cref(n)} declines: ${n.gold>=0&&!G.enemies[id].size&&despair(id)<=.6?'it does not need the gold':'it will not take on that much at that rate'}.`);return}
+    if(!(a>=10)||nations[P].gold<a)return void(out.textContent='You cannot lend that much.');
+    const o={amt:a,yrs:y,total:a,per:Math.max(1,Math.ceil(a/(y*12)))};
+    if(!borrowReply(id,P,o)){n.loanAsk[P]=G.day;rich(out,`${cref(n)} declines: ${n.gold>=0&&!G.enemies[id].size&&despair(id)<=.6?'it does not need the gold':'it will not take on those repayments'}.`);return}
     const e=makeLoan(P,id,o);if(e)out.textContent=e;else{closeModal();refreshUI()}}}
+// the investment window: pay for factories in another country (invest) or ask it to pay for factories in yours (seek). Nothing moves until both agree.
+function investModal(id,mode){const P=player,seek=mode==='seek',n=nations[id];modal(seek?`Seek investment from ${n.name}`:`Invest in ${n.name}`,'',[['Close',null]]);const box=$('modalBody').children[1];
+  box.append(el('p','small',seek?'Ask them to pay for civilian factories in your land. In return they take an agreed share of what those factories actually earn, for an agreed number of years from the day they are finished. You keep the land and the factories, and nothing is paid on a factory that earns nothing.':'Pay for civilian factories in their land and receive an agreed share of what those factories actually earn, for an agreed number of years from the day they are finished. They keep the land and the factories. Returns are not guaranteed: war, destruction, decline or the loss of the province can cost you your stake.'));
+  const cnt=document.createElement('select');for(let i=1;i<=INV_MAX;i++){const o=document.createElement('option');o.value=i;o.textContent=i+(i>1?' factories':' factory');cnt.append(o)}
+  const yrs=document.createElement('select');for(const y of INV_YEARS){const o=document.createElement('option');o.value=y;o.textContent=y+' years';yrs.append(o)}yrs.value='20';
+  const sh=document.createElement('input');sh.type='number';sh.min='10';sh.max='80';sh.step='5';sh.value='40';sh.style.width='4em';
+  const p=el('p','small');p.append('Build ',cnt,' for ',yrs);if(!seek)p.append(' for ',sh,'% of their earnings');box.append(p);const out=el('div','small');box.append(out);
+  const go=el('button','btn primary',seek?'Ask':'Propose');go.type='button';box.append(go);
+  const sitesTxt=(q)=>[...new Set(q.sites.map(x=>M.prov.n[x]))].join(', ');
+  go.onclick=()=>{out.textContent='';const k=+cnt.value,y=+yrs.value;n.invTry=n.invTry||{};
+    if(G.day-(n.invTry[P]??-999)<30)return void(out.textContent='You asked very recently. Give them a month.');
+    if(seek){const r=invInvestorReply(id,P,k,y);if(r.k!=='offer'){n.invTry[P]=G.day;rich(out,`${cref(n)} declines: ${r.why.join('; ')}.`);return}
+      const o={cost:r.q.cost,share:r.share,yrs:y,sites:r.q.sites};
+      rich(out,`${cref(n)} would pay ${fmt(o.cost)} gold for ${o.sites.length} ${o.sites.length>1?'factories':'factory'} in ${sitesTxt(r.q)} and take ${Math.round(o.share*100)}% of their earnings for ${y} years. `);
+      const ok=el('button','btn primary','Accept');ok.type='button';ok.onclick=()=>{const e=invMake(id,P,o);if(e)out.textContent=e;else{closeModal();refreshUI()}};out.append(ok);return}
+    const share=clamp(Math.round(+sh.value/5)*.05,INV_LO,INV_HI);
+    const r=invHostReply(P,id,k,y,share);if(r.k==='refuse'){n.invTry[P]=G.day;rich(out,`${cref(n)} declines: ${r.why.join('; ')}.`);return}
+    const cost=r.q.cost;if(nations[P].gold<cost)return void(out.textContent=`You cannot pay ${fmt(cost)} gold.`);
+    const use=r.k==='accept'?share:r.share,o={cost,share:use,yrs:y,sites:r.q.sites},mon=use*r.q.E;
+    rich(out,`${cref(n)} ${r.k==='accept'?'agrees':'would accept at most '+Math.round(use*100)+'%'}: you pay ${fmt(cost)} gold for ${o.sites.length} ${o.sites.length>1?'factories':'factory'} in ${sitesTxt(r.q)}. At ${Math.round(use*100)}% they would now yield about ${(Math.round(mon*10)/10)} gold a month to you, about ${fmt(Math.round(mon*(y*12-6)))} over the term if all goes well. `);
+    const ok=el('button','btn primary',r.k==='accept'?'Invest':'Invest at '+Math.round(use*100)+'%');ok.type='button';ok.onclick=()=>{const e=invMake(P,id,o);if(e)out.textContent=e;else{closeModal();refreshUI()}};out.append(ok)}}
+// the player's investments, as investor and as host, one line for each agreement
+function investSection(host){const P=player,ls=(G.invs||[]).filter(s=>s.inv===P||s.host===P);if(!ls.length)return;host.append(el('h3','','Foreign investment'));
+  const ag=new Map();for(const s of ls){const k=s.ag||s.id;(ag.get(k)||ag.set(k,[]).get(k)).push(s)}
+  for(const g of ag.values()){const s=g[0],mine=s.inv===P,o=mine?s.host:s.inv,r=el('div','kv'),got=g.reduce((a,x)=>a+x.got,0),cost=g.reduce((a,x)=>a+x.cost,0);
+    const left=g.every(x=>x.st==='run')?Math.max(0,Math.round((s.end-G.day)/365*10)/10)+' years left':'under construction';
+    r.append(o>=0?chip(o):el('span','muted','Private investors'),el('b',mine?'good':'',`${mine?'You invest in':'Invests in your land:'} ${g.length} ${g.length>1?'factories':'factory'} (${[...new Set(g.map(x=>M.prov.n[x.p]))].join(', ')}) · ${Math.round(s.share*100)}% of earnings · ${left} · ${mine?'received':'paid out'} ${fmt(Math.round(got))}${s.cost?' of '+fmt(cost)+' invested':''}`));host.append(r)}}
 function infoDiplo(host){
   if(!G||player<0)return;const P=player;const wars=G.wars.filter(w=>w.att.has(P)||w.def.has(P));
   orgPanel(host,P,true);
@@ -5644,11 +5831,12 @@ function infoDiplo(host){
       btn('Negotiate independence…',()=>releaseModal(ov.id,'request'),'',false,'End the tie by agreement, paying what you name'),btn(action,()=>modal(action+'?',vassal?`<p>This starts a war against ${esc(cref(ov))} and possibly its allies.</p>`:'<p>Relations fall by 20.</p>',[['Cancel',null],['Confirm',declareIndependence]]),'danger'));
     box.append(r);host.append(el('h3','','Overlord'),box)}
   {const ms=mercsOf(P);if(ms.length){host.append(el('h3','','Military contracts'));for(const k of ms){const r=el('div','kv');rich(r,mercDesc(k)+(k.miss?` · ${k.miss} payment${k.miss>1?'s':''} missed`:''));r.append(btn('End…',()=>mercTerminate(k)));host.append(r)}}}
+  investSection(host);
   {const ds=debtsOf(P);if(ds.length){host.append(el('h3','','Debts and loans'));
-    for(const d of ds){const owe=d.from===P,o=owe?d.to:d.from,r=el('div','kv');r.append(chip(o),el('b',owe?'bad':'good',`${owe?'You owe':'Owes you'} ${fmt(Math.round(d.left))} · ${fmt(d.per)}/month${d.kind==='loan'?' · loan '+Math.round(d.rate*100)+'%':' · reparations'}${d.hold>G.day?' · deferred':''}${d.miss?' · '+d.miss+' missed':''}`));host.append(r);
+    for(const d of ds){const owe=d.from===P,o=owe?d.to:d.from,r=el('div','kv');r.append(chip(o),el('b',owe?'bad':'good',`${owe?'You owe':'Owes you'} ${fmt(Math.round(d.left))} · ${fmt(d.per)}/month${d.kind==='loan'?' · interest-free loan':' · reparations'}${d.hold>G.day?' · deferred':''}${d.miss?' · '+d.miss+' missed':''}`));host.append(r);
       if(owe){const row=el('div','row');for(const [how,lab] of [['halve','Ask to stretch'],['defer','Ask to defer a year']])row.append(btn(lab,()=>{const o=restructReply(d,how);
         if(o.k!=='offer')return toast(`${cref(nations[d.to])} refuses: ${o.why.join('; ')}.`,'bad');
-        modal('New terms',`<p>${esc(cref(nations[d.to]))} would accept ${fmt(o.per)} gold a month${o.hold?' after a year without payments':''}, with ${fmt(o.left)} owed in all.</p>`,[['Keep the old terms',null],['Agree',()=>{const e=restructure(d,o);if(e)toast(e,'bad');refreshUI()}]])},'',false,how==='halve'?'Half the monthly payment, for about twice as long; the creditor charges for the wait':'No payments for a year; the creditor charges for the wait'));host.append(row)}}}}
+        modal('New terms',`<p>${esc(cref(nations[d.to]))} would accept ${fmt(o.per)} gold a month${o.hold?' after a year without payments':''}, with ${fmt(o.left)} owed in all.</p>`,[['Keep the old terms',null],['Agree',()=>{const e=restructure(d,o);if(e)toast(e,'bad');refreshUI()}]])},'',false,how==='halve'?'Half the monthly payment, for about twice as long; nothing is added to the debt':'No payments for a year; nothing is added to the debt'));host.append(row)}}}}
   host.append(el('h3','','Allies'));if(n.allies.size){const c=el('div','chips');[...n.allies].filter(a=>nations[a].alive).forEach(a=>c.append(chip(a)));host.append(c)}else host.append(el('div','hintline','None. Propose alliances from a nation’s page.'));
   {host.append(el('h3','','Military access'));const mine=[],theirs=[];if(G.access)for(const k of G.access.keys()){const a=Math.floor(k/4096),b=k%4096;if(!nations[a]||!nations[b]||!nations[a].alive||!nations[b].alive||atWar(a,b))continue;if(a===P)mine.push(b);else if(b===P)theirs.push(a)}
     const lst=(t,arr,none)=>{host.append(el('div','small muted',t));if(arr.length){const c=el('div','chips');arr.forEach(x=>c.append(chip(x)));host.append(c)}else host.append(el('div','hintline',none))};
@@ -6001,7 +6189,7 @@ const UNIT_LEGEND=()=>`<table><tr><th>Symbol</th><th>Unit</th><th>Colour in the 
 /* ---- encyclopedia: chapters and sections come from manual.js, fed the live rule tables ---- */
 let MAN=null,MSEC=[],gPage=0,gQuery='';
 function manual(){if(MAN)return MAN;
-  const K={RULES,BT,BTK,SHIPS,PLANES,PLK,MISSIONS,TECH,TERR,RES,EQ,UEQ,OILU,POLICY,BDAYS,BNAME,BCOST,BLEVEL,REFUND,SUBJECT_RATE,SUB_GAP,SWITCH_GAP,ULT,SEP,MOVE_OPTS,ORG,TRADE,EXILE,LOAN_YEARS,MERC,HOP_KM,HOP_GAP,FREE_SEA_KM,SHIP_DAY,ADRIFT_LOSS,TRUCE_D,GIVE_CD,AIR_R,SPEEDS,TRAITS,EVENTS:EVENTS.map(e=>e.t),GOALS,DIFF_HINT,COUNTER_SVG,UNIT_LEGEND,BUILD_LEGEND};
+  const K={RULES,BT,BTK,SHIPS,PLANES,PLK,MISSIONS,TECH,TERR,RES,EQ,UEQ,OILU,POLICY,BDAYS,BNAME,BCOST,BLEVEL,REFUND,SUBJECT_RATE,SUB_GAP,SWITCH_GAP,ULT,SEP,MOVE_OPTS,ORG,TRADE,EXILE,LOAN_YEARS,INV_YEARS,INV_MAX,INV_LO,INV_HI,MERC,HOP_KM,HOP_GAP,FREE_SEA_KM,SHIP_DAY,ADRIFT_LOSS,TRUCE_D,GIVE_CD,AIR_R,SPEEDS,TRAITS,EVENTS:EVENTS.map(e=>e.t),GOALS,DIFF_HINT,COUNTER_SVG,UNIT_LEGEND,BUILD_LEGEND};
   try{MAN=typeof window.EOE_MANUAL==='function'?window.EOE_MANUAL(K):[]}catch(e){console.error(e);MAN=[]}
   if(!MAN.length)MAN=[{id:'none',t:'Manual',secs:[{id:'none',t:'Manual unavailable',html:'<p>The file manual.js could not be loaded. Keep it next to index.html.</p>'}]}];
   MSEC=[];for(const c of MAN)for(const s of c.secs){s.ch=c;MSEC.push(s)}return MAN}

@@ -1,7 +1,7 @@
 // Small-state probe: how rich can a one-province nation become through ordinary play, and how rich does the computer make it?
 // The named nation is played either by the computer ('ai') or by a scripted player ('skilled') that only uses the actions a
-// human has: building (paying the normal cost and time), research, opening trade routes the partner accepts, lending at the
-// rate the borrower accepts. Nothing is granted. Reports income, its sources and the income rank every two years.
+// human has: building (paying the normal cost and time), research, opening trade routes the partner accepts, lending interest-free (where the tie is worth it) and, in the AI case,
+// investing abroad. Nothing is granted. Reports income, its sources and the income rank every two years.
 // usage: node tools/smallstate.mjs <index.html> <nation> <ai|skilled> [years] [seed] [map]
 import { boot } from './sim.mjs';
 const [html, name, policy = 'ai', years = '20', seed = '1', map = 'europe'] = process.argv.slice(2);
@@ -27,7 +27,7 @@ const PLAY = `(()=>{const id=${id},n=nations[id];if(!n.alive)return;
     if(!G.rail[p])opts.push([p,'rail']);if(G.civ[p]+G.mil[p]<slotsOf(p))opts.push([p,'civ']);if(G.rsrc[p]>=0&&G.mine[p]<3)opts.push([p,'mine'])}
   for(const [p,k] of opts){if(buildErr(id,p,k))continue;if(n.gold-buildCost(p,k,id)<reserve)break;build(id,p,k)}
   // lending: spare gold to a government that will borrow it
-  const spare=n.gold-Math.max(150,(n.exp||0)*6)-reserve;if(spare>60&&G.day%90<31){let best=null;for(const b of nations){if(!b.alive||b.id===id)continue;for(const yrs of [5,2]){const o=loanReply(id,b.id,Math.min(spare,Math.max(20,b.inc*6)),yrs);if(o.k!=='offer'||!borrowReply(b.id,id,o))continue;const gain=o.total-o.amt*(1+creditRisk(id,b.id));if(!best||gain>best.gain)best={b:b.id,o,gain}}}
+  const spare=n.gold-Math.max(150,(n.exp||0)*6)-reserve;if(spare>60&&G.day%90<31){let best=null;for(const b of nations){if(!b.alive||b.id===id)continue;for(const yrs of [5,2]){const o=loanReply(id,b.id,Math.min(spare,Math.max(20,b.inc*6)),yrs);if(o.k!=='offer'||!borrowReply(b.id,id,o))continue;const gain=o.val;if(!best||gain>best.gain)best={b:b.id,o,gain}}}
     if(best)makeLoan(id,best.b,best.o)}
 })()`;
 const ROW = `(()=>{const n=nations[${id}];if(!n.alive)return {dead:true,y:+(G.day/365).toFixed(1)};const L=n.ledL||{};const r1=x=>Math.round((x||0)*10)/10;
