@@ -1151,18 +1151,18 @@ function aiIndustry(n){const id=n.id;const f=factories(id);n.fac=f;
   if(n.research.length<2+tmods(id).slot){const av=TECH.filter(t=>!n.tech.has(t.id)&&!n.research.some(r=>r.id===t.id)&&(!t.req||t.req.every(r=>n.tech.has(r)))&&t.y<=yearNow()+2&&!(t.grp&&TECH.some(x=>x.grp===t.grp&&(n.tech.has(x.id)||n.research.some(r=>r.id===x.id)))));
     if(av.length){av.sort((a,b)=>a.y-b.y+(rnd()-.5)*6);startResearch(id,av[0].id)}}
   if(rnd()<.15)autoLines(n);
-  const net=n.inc-n.exp;
-  if(n.gold>300+30*(f.civ+f.mil)&&net>5&&rnd()<(n.gold>2000?.7:.25)){const kind=f.civ<f.mil*1.4+2?'civ':'mil';const cand=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&G.civ[p]+G.mil[p]<slotsOf(p)&&!G.builds.some(b=>b.p===p&&(b.kind==='civ'||b.kind==='mil')));if(cand.length){cand.sort((a,b)=>G.pop[b]-G.pop[a]);build(id,cand[0],kind)}}
+  const net=n.inc-n.exp,lean=6*Math.max(10,n.exp||0); // a government with a small budget keeps a reserve of some months' spending, not a fixed sum
+  if(n.gold>Math.min(300,120+lean)+30*(f.civ+f.mil)&&net>Math.min(5,Math.max(1,(n.inc||0)*.12))&&rnd()<(n.gold>2000?.7:.25)){const kind=f.civ<f.mil*1.4+2?'civ':'mil';const cand=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&G.civ[p]+G.mil[p]<slotsOf(p)&&!G.builds.some(b=>b.p===p&&(b.kind==='civ'||b.kind==='mil')));if(cand.length){cand.sort((a,b)=>G.pop[b]-G.pop[a]);build(id,cand[0],kind)}}
   // commercial and industrial investment: ports, commercial and industrial districts where the trade and the factories are.
   // Greedy, small or cautious governments lean to it; a weaker one misjudges where it pays
-  if(!G.enemies[id].size&&n.gold>350&&rnd()<.04+.12*persona(id).greed+(ownedProvs(id).length<=6?.08:0)){const P=persona(id);let best=null,bv=0;
-    for(const p of ownedProvs(id)){if(G.ctrl[p]!==id||G.builds.some(b=>b.p===p&&(SPEC[b.kind]!=null||b.kind==='port')))continue;const fl=G.tflow?G.tflow[p]:0;
-      if(M.pz[p]&&M.pz[p].length&&!G.port[p]){const v=1+Math.sqrt(fl)*.3+P.navalism;if(v>bv){bv=v;best=[p,'port']}}
-      if(G.type[p]!==1&&!(G.type[p]===2&&G.civ[p]>=2)&&!specWhy(p,'trade')){const v=Math.sqrt(fl)*.5+G.pop[p]*.002+(G.port[p]?1:0);if(v>bv){bv=v;best=[p,'trade']}}
+  if(!G.enemies[id].size&&n.gold>Math.min(350,180+lean)&&rnd()<.04+.12*persona(id).greed+(ownedProvs(id).length<=6?.08:0)){const P=persona(id);let best=null,bv=0;
+    for(const p of ownedProvs(id)){if(G.ctrl[p]!==id||G.builds.some(b=>b.p===p&&(SPEC[b.kind]!=null||b.kind==='port')))continue;const fl=G.tflow?G.tflow[p]:0,cf=G.type[p]===1?0:callFlow(p); // shipping it could draw as a commercial harbour
+      if(M.pz[p]&&M.pz[p].length&&!G.port[p]){const v=1+Math.sqrt(fl+cf)*.3+P.navalism;if(v>bv){bv=v;best=[p,'port']}}
+      if(G.type[p]!==1&&!(G.type[p]===2&&G.civ[p]>=2)&&!specWhy(p,'trade')){const v=Math.sqrt(fl+(G.port[p]?cf:0))*.5+G.pop[p]*.002+(G.port[p]?1:0);if(v>bv){bv=v;best=[p,'trade']}}
       if(G.type[p]!==2&&!(G.type[p]===1&&fl>25)&&!specWhy(p,'ind')){const v=G.civ[p]*.8+((n.stock.iron>5)+(n.stock.coal>5))*.5;if(v>bv){bv=v;best=[p,'ind']}}}
-    if(best&&bv+(hash01(id,G.day>>5,31)-.5)*(6-aiIQ(id))*.3>1.5&&n.gold>buildCost(best[0],best[1],id)+250)build(id,best[0],best[1])}
-  if(n.gold>180&&rnd()<.2){const cand=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&G.rsrc[p]>=0&&G.mine[p]<3&&!G.builds.some(b=>b.p===p));if(cand.length)build(id,cand[(rnd()*cand.length)|0],'mine')}
-  if(n.gold>120&&rnd()<.25){const cand=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&!G.rail[p]&&[...M.nb[p]].some(q=>G.rail[q]&&owner[q]===id)&&!G.builds.some(b=>b.p===p&&b.kind==='rail'));if(cand.length)build(id,cand[(rnd()*cand.length)|0],'rail')}
+    if(best&&bv+(hash01(id,G.day>>5,31)-.5)*(6-aiIQ(id))*.3>1.5&&n.gold>buildCost(best[0],best[1],id)+Math.min(250,lean))build(id,best[0],best[1])}
+  if(n.gold>Math.min(180,60+lean)&&rnd()<.2){const cand=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&G.rsrc[p]>=0&&G.mine[p]<3&&!G.builds.some(b=>b.p===p));if(cand.length)build(id,cand[(rnd()*cand.length)|0],'mine')}
+  if(n.gold>Math.min(120,30+lean)&&rnd()<.25){const cand=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&!G.rail[p]&&[...M.nb[p]].some(q=>G.rail[q]&&owner[q]===id)&&!G.builds.some(b=>b.p===p&&b.kind==='rail'));if(cand.length)build(id,cand[(rnd()*cand.length)|0],'rail')}
   for(const r of RES){const s=n.stock[r.k];if(s>120)trade(id,r.k,-Math.round(s-80));else if(s<5&&n.gold>150&&(n.useM[r.k]>0||(r.k==='oil'&&n.oilShort)))trade(id,r.k,Math.min(25,Math.floor((n.gold-100)/G.price[r.k])))}}
 
 /* ---- railways drawing ---- */
@@ -3366,6 +3366,8 @@ const LOAN_YEARS=[2,5,10];
 const debtService=id=>(G.debts||[]).reduce((s,d)=>s+(d.from===id&&!(d.hold>G.day)?d.per:0),0);
 function creditRisk(L,b){const B=nations[b],inc=Math.max(1,B.inc);
   let r=.08+debtService(b)/inc*1.1+(B.gold<0?clamp(-B.gold/(inc*12),0,1)*.35:0)+(G.enemies[b].size?.2:0)+clamp(.45-(B.avgMor??.6),0,.45)*.6+Math.min(.45,remembers(L,b,'default',3650)*.3);
+  // war between them cancels the debt: a borrower far stronger than its lender, and neither its ally nor in its bloc, could walk away from it
+  if(!allied(L,b)&&!sameBloc(L,b))r+=clamp(Math.log2(Math.max(1,sidePower(b))/Math.max(1,sidePower(L)))*.05,0,.25);
   if(isAI(L))r*=1+(hash01(L*13+b,G.day>>7,23)-.5)*(6-aiIQ(L))*.08;
   return clamp(r,0,1)}
 function lendInterest(L,b){let v=0;if(allied(L,b)||sameBloc(L,b))v+=.5;if(nations[b].overlord===L||nations[L].overlord===b)v+=.4;
@@ -3409,6 +3411,14 @@ function askRestructure(d){if(d.ask!=null&&G.day-d.ask<730)return;d.ask=G.day;
         [['Refuse',()=>{G.pending=false;addRel(d.from,player,-5)}],['Agree',()=>{G.pending=false;restructure(d,o)}]]);return}
     restructure(d,o);return}}
 // a computer government short of money looks for a lender among its partners and neighbours, at most once a year
+// a government with idle wealth offers credit, once a year, to a partner in need: allies, neighbours, fellow members, subjects and trade
+// partners. It names the terms its own judgement of the risk allows (loanReply) and the borrower takes them only if it needs them
+function aiLend(n){const id=n.id;if(G.enemies[id].size||n.gold<Math.max(600,(n.exp||0)*24)||(n.lendAt!=null&&G.day-n.lendAt<365))return;n.lendAt=G.day;
+  if(rnd()>.25+.5*persona(id).greed)return;
+  const cands=new Set([...n.allies,...neighbours(id),...subjectsOf(id).map(x=>x.id)]);const o=orgOf(id);if(o)for(const m of o.members)cands.add(m);for(const r of routesOf(id))cands.add(r.a===id?r.b:r.a);
+  let best=null;for(const b of cands){const B=nations[b];if(b===id||!B||!B.alive||!isAI(b)||rel(id,b)<0||atWar(id,b))continue;const want=Math.round(Math.min((n.gold-Math.max(600,(n.exp||0)*24))*.5,Math.max(50,-B.gold+Math.max(20,B.inc)*6)));if(want<50)continue;
+    for(const yrs of [5,2]){const r=loanReply(id,b,want,yrs);if(r.k!=='offer'||!borrowReply(b,id,r))continue;const v=r.total-r.amt*(1+creditRisk(id,b));if(!best||v>best.v)best={b,r,v};break}}
+  if(best&&best.v>0)makeLoan(id,best.b,best.r)}
 function aiLoan(n){const id=n.id;if(n.gold>=0&&!(G.enemies[id].size&&n.gold<150))return;if(n.loanAt!=null&&G.day-n.loanAt<365)return;
   const inc=Math.max(20,n.inc),want=Math.round(Math.max(50,Math.min(-n.gold+inc*6,inc*24)));n.loanAt=G.day;
   const cands=new Set([...n.allies,...neighbours(id)]);if(n.overlord>=0)cands.add(n.overlord);const o=orgOf(id);if(o)for(const m of o.members)cands.add(m);
@@ -3921,7 +3931,7 @@ function aiCoerce(n){const id=n.id;if(n.plan?.stage==='prepare'||n.plan?.stage==
   if(best)sendUltimatum(id,best.t,best.k)}
 function aiDiplo(n){if(!diploTurn(n))return;const id=n.id,iq=aiIQ(id);n.guar=n.guar||new Set();aiReleaseOffers(n);
   for(const t of [...n.guar])if(!nations[t].alive||atWar(id,t)||rel(id,t)<-20)dropGuarantee(id,t,t===player?`${cref(n)} withdraws its guarantee of your independence.`:'');
-  aiCoerce(n);aiLand(n);if(!n.alive)return;aiLoan(n);aiSepAid(n);aiOrgs(n);
+  aiCoerce(n);aiLand(n);if(!n.alive)return;aiLoan(n);aiLend(n);aiSepAid(n);aiOrgs(n);
   // gifts to a nation it would like as an ally but is on poor terms with (the same 50 gold gift the player can send)
   if(n.gold>400&&!G.enemies[id].size&&rnd()<.15){let best=-1,bv=4;for(const y of protectorCands(id)){if(y===id||allied(id,y)||atWar(id,y)||rel(id,y)>20)continue;const v=allyValue(id,y);if(v>bv){bv=v;best=y}}if(best>=0){payGold(id,best,50,'gift');addRel(id,best,15);tally('gift');if(best===player)addLog(`${cref(n)} sends you a gift of 50 gold.`,'good')}}
   if(G.enemies[id].size)return;
@@ -3957,14 +3967,21 @@ const routeCap=id=>Math.min(8,1+commerce(id).slots+Math.floor(ownedProvs(id).len
 const routeBetween=(a,b)=>(G.routes||[]).find(r=>(r.a===a&&r.b===b)||(r.a===b&&r.b===a));
 // what a nation produces apart from trade itself (so trade cannot feed on its own earnings)
 const prodBase=id=>{const n=nations[id],L=n.ledL;return L?Math.max(0,(L.tax||0)+(L.civ||0)):Math.max(0,n.inc*.85)};
+// what a nation brings to a trade route: its own production and the goods it handles for others in its markets and harbours
+// (other nations' routes passing its commercial districts last month; never its own routes, so trade still cannot feed on itself)
+const tradeBase=id=>prodBase(id)+TRADE.hand*Math.sqrt(G&&G.hand?G.hand[id]||0:0);
 // a route earns from both partners' production and the earner's commercial capability; a small trading state with a large partner
 // earns far more than its own size suggests, but never more than a share of what the partner produces
-function routeYield(a,b){const o=orgOf(a),Ab=prodBase(a),Bb=prodBase(b);return (o&&o.members.has(b)?1.2:1)*Math.min(Bb*.2+Ab*.25,.06*Math.sqrt(Ab*Bb)*commerce(a).mult)}
+function routeYield(a,b){const o=orgOf(a),Ab=tradeBase(a),Bb=tradeBase(b);return (o&&o.members.has(b)?1.2:1)*Math.min(Bb*.2+Ab*.25,.06*Math.sqrt(Ab*Bb)*commerce(a).mult)}
 function routeWhy(a,b){if(a===b||!nations[b].alive)return 'Not possible.';if(atWar(a,b))return 'You are at war.';if(routeBetween(a,b))return 'A route already exists.';
   if(routesOf(a).length>=routeCap(a))return `You can have ${routeCap(a)} routes. Ports, railway junctions, factories, trade passing your land and commercial districts add more.`;if(routesOf(b).length>=routeCap(b))return 'They have no free route slot.';return null}
 function openRoute(a,b){tradeAccessCache=null;G.routes=G.routes||[];G.routes.push({a,b,since:G.day});addRel(a,b,8);if(a===player||b===player)addLog(`Trade route opened between ${cref(nations[a])} and ${cref(nations[b])}.`,'good');dirty=true}
 function closeRoute(r,why){tradeAccessCache=null;G.routes=G.routes.filter(x=>x!==r);if(r.a===player||r.b===player)addLog(`Trade route between ${cref(nations[r.a])} and ${cref(nations[r.b])} ended: ${why}.`,'bad')}
-function routeAccepts(a,b){const A=nations[a],B=nations[b];if(rel(b,a)<-5)return {ok:false,why:'relations are too poor'};if(B.inc<A.inc*.12&&aiIQ(b)>=2)return {ok:false,why:'it sees too little to gain'};
+function routeAccepts(a,b){if(rel(b,a)<-5)return {ok:false,why:'relations are too poor'};
+  // a route takes one of the acceptor's slots: it is worth taking when what the acceptor itself would earn is real, and, with its last
+  // free slot, at least half of what its present routes bring (a partner's size alone decides nothing: a small trader can pay well)
+  if(aiIQ(b)>=2){const g=routeYield(b,a),own=routesOf(b),free=routeCap(b)-own.length;let avg=0;for(const r of own)avg+=(r.a===b?r.y:r.y2)||0;avg=own.length?avg/own.length:0;
+    if(g<.3||free<=1&&g<avg*.5)return {ok:false,why:'it sees too little to gain'}}
   if(aiIQ(b)>=3){for(const e of (G.enemies[b]||[]))if(allied(a,e))return {ok:false,why:'you are friends with its enemy'}}return {ok:true}}
 function aiTrade(n){const id=n.id;if(!diploTurn(n))return;
   // close borders to the trade of a bitter enemy whose routes cross our land; reopen once relations mend
@@ -3973,7 +3990,8 @@ function aiTrade(n){const id=n.id;if(!diploTurn(n))return;
   // a free route slot is worth filling when a partner would bring real gold; a sharper government looks more often and further
   if(routesOf(id).length>=routeCap(id)||rnd()>.12+.06*aiIQ(id))return;let best=-1,bv=1;
   const cands=new Set([...neighbours(id),...n.allies,...protectorCands(id)]);
-  if(hasSeaAccess(id)){const big=G.bigEcon&&G.bigEcon.day===G.day?G.bigEcon.l:(G.bigEcon={day:G.day,l:nations.filter(x=>x.alive&&hasSeaAccess(x.id)).sort((x,y)=>prodBase(y.id)-prodBase(x.id)).slice(0,8).map(x=>x.id)}).l;for(const y of big)if(y!==id)cands.add(y)}
+  if(hasSeaAccess(id)){const big=G.bigEcon&&G.bigEcon.day===G.day?G.bigEcon.l:(G.bigEcon={day:G.day,l:nations.filter(x=>x.alive&&hasSeaAccess(x.id)).sort((x,y)=>prodBase(y.id)-prodBase(x.id)).slice(0,24).map(x=>x.id)}).l;
+    let k=0;for(const y of big){if(y===id||routesOf(y).length>=routeCap(y))continue;cands.add(y);if(++k>=8)break}} // the eight largest that still have a free route slot
   for(const y of cands){if(!nations[y].alive||routeWhy(id,y)||rel(id,y)<5||(y===player?G.pending||G.day-(n.tradeAsk??-999)<365:!routeAccepts(id,y).ok)||!routeAccepts(y,id).ok)continue;const v=routeYield(id,y)+rel(id,y)*.05;if(v>bv){bv=v;best=y}}
   if(best===player&&player>=0){
     n.tradeAsk=G.day;G.pending=true;running=false;syncSpeed();
@@ -3988,7 +4006,7 @@ function aiTrade(n){const id=n.id;if(!diploTurn(n))return;
    held by a hostile navy. Distance lowers the yield; every third country the goods pass through, and whoever holds a
    strait on the way, takes a toll out of it. War along the way forces a detour or cuts the route; a blockaded port
    closes the sea lane. Recomputed monthly, so trade reacts to war without any micromanagement. */
-const TRADE={landKm:1,seaKm:.45,portKm:250,maxCost:9000,decayKm:5000,minEff:.35,toll:.05,strToll:.04,railF:.45,riverF:.75};
+const TRADE={landKm:1,seaKm:.45,portKm:250,maxCost:9000,decayKm:5000,minEff:.35,toll:.05,strToll:.04,railF:.45,riverF:.75,call:.3,hand:2.5};
 function tradeHub(id){const n=nations[id];if(n.cap>=0&&owner[n.cap]===id&&G.ctrl[n.cap]===id)return n.cap;let best=-1,bp=-1;for(const p of (G.provsOf[id]||[]))if(owner[p]===id&&G.ctrl[p]===id&&G.pop[p]>bp){bp=G.pop[p];best=p}return best}
 const tradeBlocked=(c,a,b)=>c>=0&&c!==a&&c!==b&&(atWar(c,a)||atWar(c,b)||(G.noTransit&&G.noTransit[c]&&(G.noTransit[c].has(a)||G.noTransit[c].has(b))));
 let trBuf=null;
@@ -4040,17 +4058,27 @@ function routeTransit(r){const t=new Map();if(r.via==='land')for(const p of r.pv
   else if(r.via==='sea')for(const p of laneStraits(r.zs)){const o=G.ctrl[p];if(o>=0&&o!==r.a&&o!==r.b)t.set(o,(t.get(o)||0)+3)}return t}
 function tradeMonth(){for(const _ of tradeSteps());}
 function* tradeSteps(){const P=M.P;if(!G.tflow||G.tflow.length!==P)G.tflow=new Float32Array(P);G.tflow.fill(0);G.tollIn={};
+  // ports of call: working harbours in commercial districts on the coast of each sea zone (their ruler holds them)
+  if(M.Z&&(!G.zflow||G.zflow.length!==M.Z))G.zflow=new Float32Array(M.Z);if(G.zflow)G.zflow.fill(0);
+  const tfo=new Float32Array(P); // goods of other nations passing each province
+  const harb=new Map();if(M.Z)for(const p of portList())if(G.type[p]===1&&owner[p]>=0&&G.ctrl[p]===owner[p])for(const z of M.pz[p]){const l=harb.get(z);if(l)l.push(p);else harb.set(z,[p])}
   let k10=0;for(const r of G.routes||[]){if(++k10%10===0)yield;const A=nations[r.a],B=nations[r.b];r.y=0;r.y2=0;
     const old=r.via;routePlan(r);if(!r.via){r.blk=1;if(old)tally('tradeCut');continue}r.blk=0;
     const eff=clamp(1.15-r.cost/TRADE.decayKm,TRADE.minEff,1.1);r.eff=eff;const tr=routeTransit(r);let tw=0;for(const v of tr.values())tw+=v;const tollShare=tw?Math.min(.3,(r.via==='land'?TRADE.toll:TRADE.strToll)*Math.sqrt(tw)):0;
     let tot=0;for(const [x,y] of [[A,B],[B,A]]){const g=routeYield(x.id,y.id)*eff;const keep=g*(1-tollShare);addGold(x,keep,'trade');tot+=g;if(x===A)r.y=keep;else r.y2=keep}
     if(tw){const pool=tot*tollShare;for(const [o,w] of tr){const v=pool*w/tw;addGold(nations[o],v,'toll');G.tollIn[o]=(G.tollIn[o]||0)+v}}
-    for(const p of r.pv)G.tflow[p]+=tot;if(r.via==='sea')for(const p of laneStraits(r.zs))G.tflow[p]+=tot;
+    for(const p of r.pv){G.tflow[p]+=tot;const o=G.ctrl[p];if(o!==r.a&&o!==r.b)tfo[p]+=tot}if(r.via==='sea'){for(const p of laneStraits(r.zs)){G.tflow[p]+=tot;const o=G.ctrl[p];if(o!==r.a&&o!==r.b)tfo[p]+=tot}
+      // ships on a lane put in at the harbours along it: in each zone they pass, the commercial harbours there share part of the
+      // lane's goods (a well-placed entrepot prospers; none whose ruler fights either partner or has closed its borders to them)
+      const seen=new Set(r.pv);for(const z of r.zs){if(G.zflow)G.zflow[z]+=tot;const l=harb.get(z);if(!l)continue;let k=0;for(const p of l)if(!seen.has(p)&&!tradeBlocked(owner[p],r.a,r.b))k++;if(!k)continue;
+        for(const p of l)if(!seen.has(p)&&!tradeBlocked(owner[p],r.a,r.b)){seen.add(p);G.tflow[p]+=tot*TRADE.call/k;if(owner[p]!==r.a&&owner[p]!==r.b)tfo[p]+=tot*TRADE.call/k}}}
     if(old&&old!==r.via)tally('tradeReroute')}
   // markets and harbours in commercial districts take fees from the goods that pass them, whoever's trade it is: a busy
   // crossroads or a harbour on a sea lane prospers, and loses it when wars or closed borders send the trade elsewhere
   {const fee=new Float64Array(nations.length);for(let p=0;p<P;p++){const f=G.tflow[p];if(f<1||G.type[p]!==1)continue;const o=G.ctrl[p];if(o<0||owner[p]!==o)continue;fee[o]+=Math.sqrt(f)*RULES.marketFee*(.4+.6*G.mor[p])}
     for(const n of nations)if(n.alive&&fee[n.id]>0)addGold(n,fee[n.id],'toll')}
+  // goods handled for others by each nation's markets and harbours (commercial districts it holds), used next month by routeYield
+  {const hand=new Float64Array(nations.length);for(let p=0;p<P;p++){const f=tfo[p];if(f<1||G.type[p]!==1)continue;const o=G.ctrl[p];if(o>=0&&owner[p]===o)hand[o]+=f}G.hand=hand}
   tradeAccessCache=null}
 let tradeAccessCache=null;
 // how well connected a nation is to the market: open routes, a coast with ports
@@ -4058,6 +4086,8 @@ function marketAccess(id){if(!G)return 1;if(!tradeAccessCache){tradeAccessCache=
   let open=0;for(const r of G.routes||[])if((r.a===id||r.b===id)&&!r.blk)open++;v=clamp(.45+.18*open+(hasSeaAccess(id)?.2:0),0,1);tradeAccessCache.set(id,v);return v}
 // what a province is worth for the trade that passes it (feeds province value, so junctions and straits become prizes)
 function tradeValueAt(p){return G&&G.tflow?Math.min(6,Math.sqrt(G.tflow[p])*.9):0}
+// the shipping a harbour here could take in as a port of call (what passes its sea zones, shared with the harbours already there)
+function callFlow(p){if(!G||!G.zflow||!M.pz[p])return 0;let v=0;for(const z of M.pz[p]){const f=G.zflow[z];if(!f)continue;let k=1;for(const q of (M.sea.coast[z]||[]))if(q!==p&&G.port[q]&&G.type[q]===1)k++;v=Math.max(v,f*TRADE.call/k)}return v}
 function drawTrade(){if(!G||!G.routes)return;const s=cam.s;ctx.setTransform(s*dpr,0,0,s*dpr,cam.x*dpr,cam.y*dpr);ctx.lineCap='round';ctx.lineJoin='round';const S=M.sea;
   for(const route of G.routes){const r=route.blk&&route.lastPath?{...route.lastPath,blk:1}:route;if(!r.pv)continue;const tot=(r.y||0)+(r.y2||0);const w=Math.max(1.2,Math.min(7,Math.sqrt(tot)*1.1))/s;ctx.beginPath();
     if(r.via==='land'){r.pv.forEach((p,i)=>i?ctx.lineTo(M.prov.lx[p],M.prov.ly[p]):ctx.moveTo(M.prov.lx[p],M.prov.ly[p]))}
@@ -4148,11 +4178,18 @@ function* aiSteps(n){
   // recruit
   const mine=G.divs.filter(d=>!d.dead&&d.nat===id);const upk=mine.reduce((s,d)=>s+d.st.upkeep,0)+n.queue.reduce((s,q)=>s+BT[q.type].cost*.06*q.count,0);
   const preparing=n.plan?.stage==='prepare',reserve=preparing?campaignReserve(n):0;
-  const budget=Math.max(3,n.inc)*(war?.75:preparing||n.plan?.kind==='deter'?.66:.55)*(1+Math.min(1.5,Math.max(0,n.gold-1500)/3000));
-  if(n.gold<0&&n.inc-n.exp<0&&mine.length){let over=n.exp-n.inc*.9;for(let g=0;g<40&&over>0;g++){const big=mine.filter(d=>!d.dead&&!d.battle).sort((a,b)=>b.st.n-a.st.n)[0];if(!big)break;const k=Object.keys(big.comp).sort((a,b)=>BT[b].cost-BT[a].cost)[0];big.comp[k]--;big.E[k]=Math.min(big.E[k],big.comp[k]);over-=BT[k].cost*.06;n.mp+=BT[k].mp*.5;recalc(big);if(!big.st.n)killDiv(big,'was disbanded')}}
+  // in peacetime a government that lives by commerce (trade, tolls, factories, lending) keeps a leaner army, the more so the greedier
+  // and less ambitious it is; at war or preparing one, it pays what the war needs
+  const L=n.ledL||{},cs=clamp(((L.trade||0)+(L.toll||0)+(L.civ||0)+Math.max(0,L.credit||0))/Math.max(1,n.inc),0,1),P=persona(id),lean=war||preparing||n.plan?.kind==='deter'?1:1-.35*cs*clamp(.6+P.greed-P.ambition*.5,.2,1);
+  const budget=Math.max(3,n.inc)*(war?.75:preparing||n.plan?.kind==='deter'?.66:.55)*lean*(1+Math.min(1.5,Math.max(0,n.gold-1500)/3000));
+  // soldiers eat: at peace, a government whose people are going hungry stands down the troops it cannot feed
+  const hungry=!war&&n.food<=0&&n.fbal<0&&mine.length;
+  if(hungry){let over=-n.fbal;for(let g=0;g<40&&over>0;g++){const big=mine.filter(d=>!d.dead&&!d.battle).sort((a,b)=>b.st.n-a.st.n)[0];if(!big)break;const k=Object.keys(big.comp).sort((a,b)=>BT[b].cost-BT[a].cost)[0];big.comp[k]--;big.E[k]=Math.min(big.E[k],big.comp[k]);over-=RULES.unitFood;n.mp+=BT[k].mp*.5;recalc(big);if(!big.st.n)killDiv(big,'was disbanded')}}
+  else if(n.gold<0&&n.inc-n.exp<0&&mine.length){let over=n.exp-n.inc*.9;for(let g=0;g<40&&over>0;g++){const big=mine.filter(d=>!d.dead&&!d.battle).sort((a,b)=>b.st.n-a.st.n)[0];if(!big)break;const k=Object.keys(big.comp).sort((a,b)=>BT[b].cost-BT[a].cost)[0];big.comp[k]--;big.E[k]=Math.min(big.E[k],big.comp[k]);over-=BT[k].cost*.06;n.mp+=BT[k].mp*.5;recalc(big);if(!big.st.n)killDiv(big,'was disbanded')}}
   else{const r=rnd();let type='inf';if(unitOK('tank',id)&&r<.12)type='tank';else if(unitOK('car',id)&&r<.2)type='car';else if(unitOK('mot',id)&&r<.3)type='mot';else if(unitOK('at',id)&&r<.36)type='at';else{const mx=aiMix(n,mine);if(r<.5&&mx.a<.3)type='art';else if(r<.58&&mx.c<.12)type='cav';else if(mx.c<.06&&r<.7)type='cav';else if(mx.a<.18&&r<.8)type='art'}
     const cnt=2+((rnd()*4)|0);const b=BT[type];const bp=n.cap>=0&&G.bar[n.cap]?n.cap:(G.provsOf[id]||[]).find(p=>G.bar[p]&&owner[p]===id);
-    if(bp!=null&&upk+b.cost*.06*cnt<budget&&n.gold-reserve>b.cost*cnt*1.2&&n.mp>b.mp*cnt*1.5){if(!recruit(id,type,cnt,bp)&&type!=='inf')recruit(id,'inf',cnt,bp)}}
+    const fed=war||n.fbal-cnt*RULES.unitFood>=0||n.food>(cnt*RULES.unitFood-n.fbal)*24; // at peace, no more troops than the harvest feeds (or two years of stores)
+    if(bp!=null&&fed&&upk+b.cost*.06*cnt<budget&&n.gold-reserve>b.cost*cnt*1.2&&n.mp>b.mp*cnt*1.5){if(!recruit(id,type,cnt,bp)&&type!=='inf')recruit(id,'inf',cnt,bp)}}
   // buildings
   if(M.Z&&G.cbat&&n.gold>260&&rnd()<.12){const en=G.enemies[id];const war=en&&(en.size||en.length);
     let cand=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&M.pz[p].length&&G.cbat[p]<2&&!G.builds.some(b=>b.p===p&&b.kind==='cbat')&&M.pz[p].some(z=>fleetsIn(z).some(f=>atWar(id,f.nat))||(G.zctl[z]>=0&&atWar(id,G.zctl[z]))));

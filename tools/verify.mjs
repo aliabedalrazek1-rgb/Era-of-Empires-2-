@@ -972,6 +972,38 @@ scenario('exile: the player may lead the movement in exile as a human government
   const p=C.exile.home.find(q=>owner[q]===a&&G.ctrl[q]===a&&q!==A.cap);C.gold=3000;const w=landDeal(a,c,[p],500);
   return !w&&player===c&&G.exileP===-1&&!G.over&&C.alive||JSON.stringify({w,player})`);
 
+// ---- small-state prosperity, second pass: acceptance by earnings, ports of call, goods handled for others, fed armies, credit ----
+scenario('route acceptance is judged by what the acceptor earns, not by its size; a last free slot is kept for a partner worth it',`${CM}
+  G.routes=[];A.iq=B.iq=4;A.ledL={tax:8,civ:0};B.ledL={tax:600,civ:100};A.inc=10;B.inc=700;addRel(a,b,40);
+  const smallTakesBig=routeAccepts(b,a).ok,bigTakesSmall=routeAccepts(a,b).ok;
+  // fill all but one of the large partner's slots with routes that bring it far more
+  const others=nations.filter(n=>n.alive&&n.id!==a&&n.id!==b).map(n=>n.id);const cap=routeCap(b);for(let i=0;i<cap-1;i++)G.routes.push({a:b,b:others[i],since:0,y:1000,y2:0});
+  const lastSlot=routeAccepts(a,b);G.routes=[];
+  return smallTakesBig&&bigTakesSmall&&!lastSlot.ok&&lastSlot.why==='it sees too little to gain'||JSON.stringify({smallTakesBig,bigTakesSmall,lastSlot})`);
+scenario('ports of call: a commercial harbour on a sea lane takes part of its goods, unless its ruler has closed its borders to a partner; goods handled for others never include a nation own routes',`${CM}
+  const coastOf=id=>mine(id).filter(p=>M.pz[p]&&M.pz[p].length);
+  const [P,Q,T]=nations.filter(n=>n.alive&&n.overlord<0&&coastOf(n.id).length&&!G.enemies[n.id].size);const u=P.id,v=Q.id,t=T.id;P.ledL={tax:100,civ:0};Q.ledL={tax:300,civ:20};
+  const x=coastOf(u)[0],y=coastOf(v)[0],h=coastOf(t)[0];
+  for(const p of [x,y,h])G.port[p]=1;G.type[h]=1;for(const p of mine(u))G.type[p]=0;portL=null;
+  const lane=()=>({a:u,b:v,since:0,via:'sea',pv:[x,y],zs:[M.pz[x][0],M.pz[h][0],M.pz[y][0]],cost:1000,planAt:G.day});
+  G.routes=[lane()];G.noTransit=null;tradeMonth();const got=G.tflow[h],hand=G.hand[t]||0,own=G.hand[u]||0;
+  G.routes=[lane()];G.noTransit={[t]:new Set([u])};tradeMonth();const closed=G.tflow[h];G.noTransit=null;G.routes=[];
+  return got>0&&hand>0&&own===0&&closed===0||JSON.stringify({got,hand,own,closed})`);
+scenario('soldiers eat: at peace a hungry government stands troops down and recruits no more than the harvest feeds',`
+  G.enemies[a]=new Set();recomputeEnemies&&recomputeEnemies();if(G.enemies[a].size)return 'war';
+  const units=()=>G.divs.filter(d=>!d.dead&&d.nat===a).reduce((s,d)=>s+d.st.n,0);if(!units())mkArmy(a,A.cap,{inf:6});indexDivs(true);
+  A.plan=null;A.gold=3000;A.food=0;A.fbal=-1;const u0=units();for(const _ of aiSteps(A));const u1=units();
+  A.food=0;A.fbal=.01;A.gold=3000;A.inc=Math.max(A.inc,400);const q0=A.queue.length;for(const _ of aiSteps(A));const q1=A.queue.length;
+  return u1<u0&&q1===q0||JSON.stringify({u0,u1,q0,q1})`);
+scenario('credit: a borrower far stronger than its lender, and not its ally, is read as a greater risk (war between them cancels the debt)',`
+  for(const d of G.divs)if(!d.dead&&d.nat===a)d.dead=true;_bn=null;mkArmy(b,B.cap,{inf:20,art:6});indexDivs(true);
+  A.allies.delete(b);B.allies.delete(a);const stranger=creditRisk(a,b);A.allies.add(b);B.allies.add(a);const ally=creditRisk(a,b);A.allies.delete(b);B.allies.delete(a);
+  return stranger>ally+.1||JSON.stringify({stranger,ally})`);
+scenario('a government with idle wealth offers credit to a partner in need, on terms its own reading of the risk allows',`
+  G.debts=[];A.gold=20000;A.exp=50;A.lendAt=null;A.pers=Object.assign({},persona(a),{greed:1});G.enemies[a]=new Set();
+  A.allies.add(b);B.allies.add(a);addRel(a,b,60);B.gold=-300;B.inc=Math.max(80,B.inc);B.exp=B.inc;G.enemies[b]=new Set();
+  aiLend(A);const ln=(G.debts||[]).find(x=>x.to===a&&x.from===b);
+  return !!ln&&ln.kind==='loan'&&A.gold<20000||JSON.stringify({debts:G.debts,gold:A.gold})`);
 // the two-year campaign runs last: it changes shared state that later scenarios would inherit
 scenario('fast lookups equal plain searches through two years of wars, subjects and collapses',PLAIN+`
   G.fog=true;player=-1;nations.forEach(n=>n.gold+=500);
