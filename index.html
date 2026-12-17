@@ -999,9 +999,9 @@ const LEDGER={release:'Independence settlements',tax:'Taxes',civ:'Civilian facto
   army:'Army upkeep',admin:'Administration',navy:'Fleet upkeep',blockade:'Blockade and raiding',peace:'Peace terms',reparations:'Reparations',
   ultimatum:'Ultimatums',gift:'Gifts',recruit:'Recruiting',build:'Construction',ships:'Shipbuilding',planes:'Aircraft',upgrade:'Army upgrades',
   settle:'Settlers',spies:'Spies',general:'Generals',event:'Events',aid:'Aid',refund:'Refunds',levy:'Federal levy',fed:'Federal grants',
-  reform:'Reforms',separatists:'Support for separatists',founding:'Founding treasury',split:'Treasury split',annex:'Annexation',land:'Land sales and purchases',credit:'Loans paid out or received',loan:'Loan repayments'};
+  reform:'Reforms',separatists:'Support for separatists',founding:'Founding treasury',split:'Treasury split',annex:'Annexation',land:'Land sales and purchases',credit:'Loans paid out or received',loan:'Loan repayments',merc:'Mercenary contracts (upfront)',mercpay:'Mercenary pay'};
 // recurring items: these make up the monthly income and cost figures
-const LED_REC=new Set(['tax','civ','tribute','tributary','vassal','protectorate','trade','toll','army','admin','navy','blockade','reparations','levy','fed','loan']);
+const LED_REC=new Set(['tax','civ','tribute','tributary','vassal','protectorate','trade','toll','army','admin','navy','blockade','reparations','levy','fed','loan','mercpay']);
 function addGold(n,v,why){if(typeof n==='number')n=nations[n];if(!n||!v||!isFinite(v))return 0;n.gold+=v;const L=n.led||(n.led={});L[why]=(L[why]||0)+v;if(G)G.goldFlow=(G.goldFlow||0)+v;return v}
 // moves up to amt gold from one nation to another; never more than the payer has. Returns what was actually paid.
 function payGold(from,to,amt,why){if(typeof from==='number')from=nations[from];if(typeof to==='number')to=nations[to];if(!from||!to||!(amt>0))return 0;
@@ -2838,12 +2838,19 @@ function coaConquest(id,t){const n=nations[id],pa=persona(id),iq=aiIQ(id);if(t==
   const val=obj.reduce((s,p)=>s+provValue(id,p),0)*(.5+pa.ambition);const risk=(1-pWin)*(8+(G.provsOf[id]||[]).length*.12)*(.5+pa.caution);
   const infamy=Math.max(0,n.ae+coercion(id)*.5+obj.length*.6-9)*1.5*(iq>=3?1:.5);const strain=n.exh*30+n.oe*15+(G.enemies[id].size?20:0)+(n.gold<0?8:0);
   const hist=grievance(id,t)/25*(.5+pa.vengeance)+((n.failed||{})[t]>G.day?-8:0);
-  return {kind:'conquest',t,obj,sea,r,score:pWin*val-risk-infamy-strain+hist-(sea?2:0)-6+(nations[t].vac>0?4:0)}}
+  const dm=pWin>=.5?debtMotive(id,t):0,renege=dm>0?1+persona(id).honour*2+persona(id).caution:0; // repudiating a debt costs trust everywhere
+  return {kind:'conquest',t,obj,sea,r,debt:dm>0,score:pWin*(val+dm)-risk-infamy-strain+hist-(sea?2:0)-6-renege+(nations[t].vac>0?4:0)}}
+// a debtor's reason to fight its creditor: the war cancels the debt (debtMonth drops it), so the more the repayments crush it,
+// the more it is worth. Only a heavy burden counts, honour and caution resist it, and the creditor must still be beatable.
+function debtTo(id,t){let left=0,per=0;for(const d of G.debts||[])if(d.from===id&&d.to===t&&d.left>0){left+=d.left;if(!(d.hold>G.day))per+=d.per}return {left,per}}
+function debtMotive(id,t){const d=debtTo(id,t);if(d.left<=0)return 0;const n=nations[id],inc=Math.max(20,n.inc),crush=Math.max(debtStrain(n),clamp((d.per/inc-.15)/.35,0,1));if(crush<.2)return 0;
+  const pa=persona(id);return Math.min(8,d.left/(inc*12)*5)*crush*(.4+pa.greed*.3+pa.ambition*.3)*(1-pa.honour*.7)}
 function coaDeter(id){const sec=securityNeed(id);if(sec.need<1||sec.who<0)return null;const pa=persona(id);return {kind:'deter',t:sec.who,score:(sec.need-1)*7*(.5+pa.caution)+2}}
 function coaConsolidate(id){const n=nations[id];let lowM=0,c=0;for(const p of (G.provsOf[id]||[]))if(owner[p]===id){c++;if(G.mor[p]<.4)lowM++}const s=n.oe*25+n.exh*25+(c?lowM/c*15:0)+(G.moves||[]).filter(m=>m.nat===id).length*3;return s>4?{kind:'consolidate',score:s}:null}
 function planCands(id){const n=nations[id],out=[{kind:'develop',score:3+persona(id).greed*2}];const d=coaDeter(id);if(d)out.push(d);const c=coaConsolidate(id);if(c)out.push(c);
   if(G.enemies[id].size||n.overlord>=0&&n.subType!=='tributary')return out;const ts=new Set(neighbours(id));
   if(persona(id).navalism>.45&&hasSeaAccess(id))for(const x of protectorCands(id))if(hasSeaAccess(x)&&reachParts(id,x).sea>.4)ts.add(x);
+  for(const d of G.debts||[])if(d.from===id&&d.left>0&&!ts.has(d.to)&&nations[d.to]?.alive&&debtMotive(id,d.to)>0)ts.add(d.to);
   for(const t of ts){const k=coaConquest(id,t);if(k)out.push(k)}return out}
 function aiStrategy(n){const id=n.id,P=n.plan;
   if(P)planStep(n);
@@ -2898,7 +2905,7 @@ function planStep(n){const id=n.id,p=n.plan;
         // a federation member asks its leader first: a computer leader answers at once, the player within 60 days
         const FL=fedLead(id);if(FL>=0){if(FL===player&&G.vreq?.some(q=>q.vas===id))return;if(!vGate(id,'war',t)){if(FL!==player)planEnd(n,'aborted',`${nations[FL].name} withholds its leave`);return}}
         const w=declareWar(id,t,false,false,null,{type:'conquest',provs:p.obj.slice()});
-        if(w){p.stage='war';p.since=G.day;p.pow0=armyPower(id);p.exh0=n.exh;planTrace(n,`declares war on ${T.name} (odds ${r.toFixed(2)}${massed?', army massed on the border':''})`);tally('planWar')}}
+        if(w){p.stage='war';p.since=G.day;p.pow0=armyPower(id);p.exh0=n.exh;planTrace(n,`declares war on ${T.name} (odds ${r.toFixed(2)}${massed?', army massed on the border':''})`);tally('planWar');if(debtTo(id,t).left>0&&debtMotive(id,t)>0){tally('debtWar');memo(t,id,'default',-10);planTrace(n,`the war would cancel its debt to ${T.name}`)}}}
       return}
     if(p.stage==='war'){if(!atWar(id,t)){const got=p.obj.filter(q=>owner[q]===id).length;planEnd(n,got?'done':'failed',got?`peace with ${T.name}: gained ${got} of ${p.obj.length} objectives`:`peace with ${T.name} without gains`);return}
       const heldNow=p.obj.filter(q=>G.ctrl[q]===id);
@@ -3395,6 +3402,156 @@ function borrowReply(b,L,o){const B=nations[b];if(!isAI(b))return true;const nee
 function makeLoan(L,b,o){const A=nations[L],B=nations[b];if(!A.alive||!B.alive||atWar(L,b))return 'Not possible.';if(!(o.amt>0)||A.gold<o.amt)return 'The lender cannot pay that.';
   addGold(A,-o.amt,'credit');addGold(B,o.amt,'credit');G.debts=G.debts||[];G.debts.push({from:b,to:L,left:o.total,per:o.per,miss:0,since:G.day,kind:'loan',rate:o.rate});
   addRel(L,b,4);tally('loan');addLog(`${cref(A)} lends ${cref(B)} ${fmt(o.amt)} gold at ${Math.round(o.rate*100)}% a year over ${o.yrs} years.`,(L===player||b===player)?'good':'info',L===player||b===player);return null}
+/* ---- paid military service (mercenary contracts) ----
+   A government may sell the fighting of its own army. The client must already be at war with the foe; the provider joins that
+   war on the client's side, keeps its own armies and commands them as always, and is paid upfront, monthly or both for a fixed
+   term. Nothing is hired that an alliance, guarantee, league, federation or subject tie already obliges, and nothing that
+   contradicts the provider's other commitments. The contract ends at its term, when the client makes peace with the foe, or by
+   breach: a provider that leaves the war early refunds the unserved part of the upfront with a penalty; a client that stops paying
+   (or cancels) owes its arrears and a penalty. Either breach is a debt, a grievance and a cause for war.
+   Terms are priced by each side's own reading of the war (mercQuote): the provider by its odds, reach, technology and costs, the
+   client by how much the provider's army changes its own odds. The same functions answer the player and the computer. */
+const MERC={miss:3,pen:.25,maxJobs:2,terms:[6,12,24],cool:730};
+const mercsOf=id=>(G.mercs||[]).filter(k=>k.prov===id||k.cli===id);
+function mercDuty(p,c){const P=nations[p],C=nations[c];
+  if(allied(p,c))return 'they are allies and already owe each other help';
+  if(P.guar?.has(c)||C.guar?.has(p))return 'a guarantee already binds them';
+  if(P.overlord===c||C.overlord===p||(P.overlord>=0&&P.overlord===C.overlord))return 'the tie between them already settles it';
+  const o=orgOf(p);if(o&&o.members.has(c))return `they belong to the same ${o.kind==='fed'?'federation':'league'}`;
+  if(P.overlord>=0||isFollower(p))return 'a subject follows its overlord';
+  return null}
+// the hard rules: nothing the diplomatic order forbids or already requires, nothing contradictory
+function mercWhy(p,c,foe){const P=nations[p],C=nations[c],F=nations[foe];
+  if(!P?.alive||!C?.alive||!F?.alive||p===c||p===foe||c===foe)return 'not possible';
+  const w=warOf(c,foe);if(!w)return 'the client is not at war with that nation';
+  if(atWar(p,foe)||atWar(p,c))return 'it is already at war with one of them';
+  const d=mercDuty(p,c);if(d)return d;
+  if(allied(p,foe)||P.guar?.has(foe)||F.guar?.has(p)||F.overlord===p||P.overlord===foe||(orgOf(p)&&orgOf(p)===orgOf(foe)))return 'it is bound to the target';
+  if(truceYoung(p,foe)||truceOn(p,foe))return 'a truce with the target holds';
+  const att=w.att.has(c),O=att?w.def:w.att;
+  if(!sideOK(p,w,att))return 'its federation fights on the other side';
+  for(const x of O)if(x!==foe&&nations[x].alive&&(allied(p,x)||P.guar?.has(x)))return 'a friend of it fights on the other side';
+  if(!vGateCheck(p,'war',foe))return 'its leader withholds leave';
+  const mine=mercsOf(p);if(mine.filter(k=>k.prov===p).length>=MERC.maxJobs)return 'it has taken all the work it can';
+  for(const k of mine){if(k.prov===p&&(k.cli===foe||k.foe===c||(k.cli===c&&k.foe===foe)))return 'it is already committed in a contradictory way';if(k.cli===p&&k.prov===foe)return 'it is already committed in a contradictory way'}
+  if((G.mercCool?.[p*4096+c]||0)>G.day)return 'they fell out over a broken contract';
+  if(rel(p,c)<-25)return 'relations are too poor';
+  return null}
+// each side's reading of the deal. Provider: the least it would take (odds, reach, technology, what the war costs it) and the
+// share it wants upfront. Client: the most it would pay (how much the hired army changes its own odds, set against what is at stake).
+function mercQuote(p,c,foe,months){const why=mercWhy(p,c,foe);if(why)return {ok:false,why};
+  const P=nations[p],C=nations[c],F=nations[foe],w=warOf(c,foe),att=w.att.has(c),S=att?w.att:w.def,O=att?w.def:w.att,pa=persona(p),pc=persona(c);
+  const rch=reach(p,foe,p);if(rch<.25)return {ok:false,why:'it cannot reach that enemy'};
+  let own=0,oppC=0,oppP=0;for(const x of S)if(x!==p&&nations[x].alive)own+=armyPower(x);for(const x of O)if(nations[x].alive){oppC+=seenArmyPower(c,x);oppP+=seenArmyPower(p,x)}
+  const tech=clamp(1+((P.tech?.size||0)-(F.tech?.size||0))*.03,.75,1.5),add=armyPower(p)*rch*tech,pw=r=>r*r/(r*r+1);
+  const dp=pw((own+add)/Math.max(1,oppC))-pw(own/Math.max(1,oppC)),pWin=pw((own+add)/Math.max(1,oppP));
+  let doubt=null;if(pWin<.5+pa.caution*.1-pa.ambition*.1)doubt='it doubts the war can be won';else if(P.exh>.4)doubt='its army is worn out';else if(P.gold<0)doubt='its own treasury is overdrawn';else if(!(armyPower(p)>0))doubt='it has no army';
+  let val=0;for(const d of divsOfNat(p))if(!d.dead)val+=d.st.cost||0;
+  const perM=Math.max(0,P.exp||0)*.25*(1.3-pWin)+Math.max(0,P.inc||0)*.08,risk=(1-pWin)*val*.15*Math.min(2,months/12),a=rel(p,foe);
+  const k=(a<-30?.75:a>20?1+a/100*.8:1)*(grievance(p,foe)>30?.85:1);
+  const min=Math.max(20,(perM*months+risk)*k*(1.2+.35*pa.greed));
+  const distrust=Math.min(.5,remembers(p,c,'breach',3650)*.25+remembers(p,c,'default',3650)*.15)+(C.gold<0?.2:0),upShare=clamp(.2+distrust,.2,.7);
+  const stakes=Math.max(80,Math.max(0,C.inc)*10)+(G.provsOf[c]||[]).length*6;
+  const trust=clamp(.55+(p===player?.1:pa.honour*.35)-remembers(c,p,'breach',3650)*.3,.2,1);
+  const max=dp*stakes*trust*(.85+.3*pc.caution);
+  return {ok:true,min,max,upShare,doubt,upMax:Math.max(0,C.gold)*.6,perMax:Math.max(0,Math.max(0,C.inc)*.45-debtService(c)),dp,pWin,months}}
+// a friend already bound to help that has not yet joined is the dependable source of help: the client turns to it first
+function idleAlly(c,foe){for(const x of nations[c].allies){const X=nations[x];if(x===player||!X.alive||atWar(x,foe)||allied(x,foe)||truceYoung(x,foe)||G.enemies[x].size)continue;if(reach(x,foe,x)>.3&&callChance(x,c,foe,false,x)>.5)return x}return -1}
+// how the computer party answers terms t={up,per,months}: accept, a counter-offer it would take, or refuse. judge: 'prov' or 'cli'
+function mercReply(p,c,foe,t,judge){const q=mercQuote(p,c,foe,t.months);if(!q.ok)return {k:'refuse',why:[q.why]};
+  if(!MERC.terms.includes(t.months)||!(t.up>=0)||!(t.per>=0)||!(t.up+t.per>0))return {k:'refuse',why:['name an upfront sum, a monthly sum or both, and a term of 6, 12 or 24 months']};
+  const total=t.up+t.per*t.months,fit=(up,per)=>up<=q.upMax+1e-9&&per<=q.perMax+1e-9;
+  if(judge==='prov'){if(q.doubt)return {k:'refuse',why:[q.doubt]};
+    if(!fit(t.up,t.per))return {k:'refuse',why:['you could not carry those payments']};
+    if(total>=q.min&&t.up>=q.upShare*total-1e-6)return {k:'accept',terms:t};
+    const T=Math.ceil(Math.max(total,q.min*1.02)),up=Math.ceil(q.upShare*T),per=Math.ceil((T-up)/t.months);
+    if(!fit(up,per))return {k:'refuse',why:['you could not carry what it would need']};return {k:'counter',terms:{up,per,months:t.months}}}
+  const aid=idleAlly(c,foe);if(aid>=0)return {k:'refuse',why:[`${nations[aid].name} is bound to help and will answer first`]};
+  if(q.dp<.03||q.max<20)return {k:'refuse',why:['it does not see that the help would change the war']};
+  if(!fit(t.up,t.per))return {k:'refuse',why:['it cannot afford those payments']};
+  if(total<=q.max)return {k:'accept',terms:t};
+  const T=Math.floor(q.max*.98),up=Math.min(Math.floor(q.upMax),Math.round(T*clamp(t.up/Math.max(1,total),0,1))),per=Math.floor((T-up)/t.months);
+  if(T<20||!fit(up,per)||up+per*t.months<20)return {k:'refuse',why:['it will not pay that much']};return {k:'counter',terms:{up,per,months:t.months}}}
+function mercDesc(k){return `${cref(nations[k.prov])} fights ${cref(nations[k.foe])} for ${cref(nations[k.cli])}: ${k.up?fmt(k.up)+' upfront':''}${k.up&&k.per?' and ':''}${k.per?fmt(k.per)+' a month':''}, until ${fmtDate(k.until)}`}
+function mercSign(p,c,foe,t){const why=mercWhy(p,c,foe);if(why)return why;const P=nations[p],C=nations[c];if(!MERC.terms.includes(t.months)||!(t.up>=0)||!(t.per>=0)||!(t.up+t.per>0))return 'Invalid terms.';
+  if(C.gold<t.up)return 'The client cannot pay the upfront sum.';
+  if(t.up>0&&payGold(c,p,t.up,'merc')<t.up)return 'The client cannot pay the upfront sum.';
+  const w=warOf(c,foe),side=w.att.has(c)?w.att:w.def;side.add(p);
+  for(const s of subjectsOf(p))if(s.subType==='vassal'&&sideOK(s.id,w,w.att.has(c)))side.add(s.id);
+  for(const m of fedFollowers(p))if(sideOK(m,w,w.att.has(c)))side.add(m);
+  recomputeEnemies();(G.mercs=G.mercs||[]).push({id:(G.nextMerc=(G.nextMerc||0)+1),prov:p,cli:c,foe,up:t.up,per:t.per,months:t.months,start:G.day,until:G.day+t.months*30,miss:0,arrears:0});
+  addRel(p,c,3);tally('merc');if(p===player||side.has(player))G.stats.wars++;
+  addLog(`${cref(P)} takes service with ${cref(C)} against ${cref(nations[foe])} for ${t.months} months: ${t.up?fmt(t.up)+' upfront':''}${t.up&&t.per?' and ':''}${t.per?fmt(t.per)+' a month':''}.`,(p===player||c===player)?'good':'info',p===player||c===player);return null}
+// a contract ends: how = 'term' | 'peace' | 'foeGone' | 'void' | 'prov' (provider breach) | 'cli' (client breach)
+function mercEnd(k,how){G.mercs=G.mercs.filter(x=>x!==k);const P=nations[k.prov],C=nations[k.cli],me=k.prov===player||k.cli===player,left=clamp((k.until-G.day)/Math.max(1,k.until-k.start),0,1);
+  if(how==='term'||how==='peace'||how==='foeGone'){tally('mercDone');if(how==='term'){memo(k.cli,k.prov,'hired',8);memo(k.prov,k.cli,'paid',8);addRel(k.prov,k.cli,4)}
+    addLog(`The contract of ${cref(P)} with ${cref(C)} ends: ${how==='term'?'the term is served':how==='peace'?'the client made peace':'the enemy is gone'}.`,me?'info':'info',me);return}
+  if(how==='void'){addLog(`The contract of ${cref(P)} with ${cref(C)} lapses with a nation destroyed.`,'info',me);return}
+  const prov=how==='prov',debtor=prov?k.prov:k.cli,creditor=prov?k.cli:k.prov;
+  const amt=prov?k.up*left+MERC.pen*(k.up+k.per*k.months)*left:k.arrears+MERC.pen*k.per*Math.ceil(left*k.months);
+  if(amt>=1)addDebt(debtor,creditor,Math.round(amt));
+  memo(creditor,debtor,'breach',-40);addRel(creditor,debtor,-30);ultCB(creditor,debtor);G.mercCool=G.mercCool||{};G.mercCool[k.prov*4096+k.cli]=G.day+MERC.cool;G.mercCool[k.cli*4096+k.prov]=G.day+MERC.cool;tally('mercBreach_'+how);
+  addLog(`${cref(nations[debtor])} breaks its contract with ${cref(nations[creditor])}${amt>=1?` and owes ${fmt(Math.round(amt))} gold`:''}.`,(k.prov===player||k.cli===player)?'bad':'info',me)}
+function mercMonth(){if(!G.mercs||!G.mercs.length)return;for(const k of [...G.mercs]){const P=nations[k.prov],C=nations[k.cli];
+    if(!P.alive||!C.alive){mercEnd(k,'void');continue}
+    if(!nations[k.foe].alive){mercEnd(k,'foeGone');continue}
+    if(!atWar(k.cli,k.foe)){mercEnd(k,'peace');continue}
+    if(!atWar(k.prov,k.foe)){mercEnd(k,'prov');continue}
+    if(G.day>=k.until){mercEnd(k,'term');continue}
+    if(k.per>0){const x=payGold(k.cli,k.prov,k.per,'mercpay');if(x+1e-9<k.per){k.miss++;k.arrears+=k.per-x;if(k.miss>=MERC.miss){mercEnd(k,'cli');continue}}else k.miss=0}}}
+// a provider tied to a client by contract does not make a separate peace with the foe unless worn out
+function mercHold(me,e){let h=0;for(const k of G.mercs||[])if(k.prov===me&&k.foe===e&&atWar(k.cli,e)){const n=nations[me];if(n.exh<=.6&&n.gold>=0)h=Math.max(h,10+persona(me).honour*10)}return h}
+const mercClash=(a,y)=>(G.mercs||[]).some(k=>(k.prov===a&&k.foe===y)||(k.prov===y&&k.foe===a));
+// computer initiative. Both start from a war that exists; neither scans the world.
+function mercTerms(q){const T=q.min+(q.max-q.min)*.4,up=Math.min(Math.floor(q.upMax),Math.ceil(q.upShare*T)),per=Math.ceil(Math.max(0,T-up)/q.months);
+  if(up<q.upShare*T-1e-6||per>q.perMax+1e-9)return null;return {up,per,months:q.months}}
+function aiMercHire(n){const id=n.id;if(!G.enemies[id].size||n.gold<=0||G.day<(n.mercEval||0))return;n.mercNo=n.mercNo||{};
+  for(const foe of G.enemies[id]){const w=warOf(id,foe);if(!w||followerIn(id,foe))continue;const att=w.att.has(id),S=att?w.att:w.def,O=att?w.def:w.att;
+    let own=0,opp=0;for(const x of S)if(nations[x].alive)own+=armyPower(x);for(const x of O)if(nations[x].alive)opp+=seenArmyPower(id,x);const r=own/Math.max(1,opp);if(r*r/(r*r+1)>=.62)continue;
+    const aid=idleAlly(id,foe);if(aid>=0){const X=nations[aid],side=S;if(sideOK(aid,w,att)&&vGateCheck(aid,'war',foe)){side.add(aid);recomputeEnemies();tally('joined_attack');addLog(`${cref(X)} answers the call of its ally ${cref(n)} against ${cref(nations[foe])}.`,'info',false)}return}
+    let best=null;for(const p of protectorCands(id)){if(p===id||p===foe)continue;if(!nations[p].alive||nations[p].overlord>=0||n.mercNo[p]>G.day||!(armyPower(p)>0)||nations[p].exh>.4||nations[p].gold<0)continue;
+      const q=mercQuote(p,id,foe,12);if(!q.ok||q.doubt||q.max<q.min)continue;const t=mercTerms(q);if(!t)continue;const v=q.max-q.min;if(!best||v>best.v)best={p,t,v,foe}}
+    if(!best){n.mercEval=G.day+60;return}n.mercNo[best.p]=G.day+120;
+    if(best.p===player){if(G.pending||subFollower(player))return;mercOfferModal(best.p,id,best.foe,best.t,'asks');return}
+    mercSign(best.p,id,best.foe,best.t);return}}
+// a cheap monthly reading of how each side of a war fares, so that only a side in need is ever priced
+const warNeedC=new WeakMap();
+function warNeed(w,i){let c=warNeedC.get(w);if(!c||G.day-c.d>=30){c={d:G.day,r:[0,0]};for(const j of [0,1]){const S=j?w.def:w.att,O=j?w.att:w.def;let own=0,opp=0;for(const x of S)if(nations[x].alive)own+=armyPower(x);for(const x of O)if(nations[x].alive)opp+=armyPower(x);const q=own/Math.max(1,opp);c.r[j]=q*q/(q*q+1)}warNeedC.set(w,c)}return c.r[i]}
+function aiMercOffer(n){const id=n.id;if(n.overlord>=0||n.exh>.3||n.gold<0||G.day<(n.mercEval||0)||!G.wars.length||!(armyPower(id)>0)||mercsOf(id).filter(k=>k.prov===id).length>=MERC.maxJobs)return;
+  if(n.plan&&(n.plan.stage==='prepare'||n.plan.stage==='war'))return;const pa=persona(id);
+  if(!(n.gold<Math.max(200,(n.exp||0)*12)||pa.greed>.55&&pa.ambition<.7))return;n.mercNo=n.mercNo||{};let best=null;
+  for(const w of G.wars){if(w.att.has(id)||w.def.has(id))continue;for(const i of [0,1]){const c=w.lead[i],foe=w.lead[1-i];if(c==null||foe==null||c<0||foe<0||!nations[c]?.alive||!fighting(w,c,foe)||n.mercNo[c]>G.day||warNeed(w,i)>=.7)continue;
+      const q=mercQuote(id,c,foe,12);if(!q.ok||q.doubt||q.max<q.min)continue;const t=mercTerms(q);if(!t)continue;const v=q.max-q.min;if(!best||v>best.v)best={c,t,v,foe}}}
+  if(!best){n.mercEval=G.day+45;return}n.mercNo[best.c]=G.day+180;
+  if(best.c===player){if(G.pending||subFollower(player))return;mercOfferModal(id,best.c,best.foe,best.t,'offers');return}
+  if(mercReply(id,best.c,best.foe,best.t,'cli').k==='accept')mercSign(id,best.c,best.foe,best.t)}
+// a computer proposal to the player: the provider offers its service, or the client asks to hire the player
+function mercOfferModal(p,c,foe,t,verb){const A=nations[p===player?c:p],F=nations[foe];if(!A.alive||!F.alive||mercWhy(p,c,foe))return;G.pending=true;running=false;syncSpeed();
+  const pay=`${t.up?fmt(t.up)+' gold upfront':''}${t.up&&t.per?' and ':''}${t.per?fmt(t.per)+' gold a month':''} for ${t.months} months`;
+  modal(verb==='offers'?`${A.name} offers its army`:`${A.name} asks to hire your army`,`<p>${esc(cref(A))} ${verb==='offers'?`offers to fight ${esc(cref(F))} at your side, under its own command, for ${pay}.`:`asks you to fight ${esc(cref(F))} on its side, under your own command, for ${pay}.`}</p><p class="muted small">${verb==='offers'?'You must keep paying; missing three months is a breach.':'If you leave the war early you refund the unserved part of the upfront with a penalty.'} The contract ends at its term or if the client makes peace.</p>`,
+    [['Decline',()=>{G.pending=false}],['Agree',()=>{G.pending=false;const e=mercSign(p,c,foe,t);if(e)toast(e,'bad');refreshUI()}]])}
+// the player's side of the table: hire a government's army, or offer one's own
+function mercModal(id,mode){const P=player,hire=mode==='hire',n=nations[id];modal(hire?`Hire ${n.name}'s army`:`Offer your army to ${n.name}`,'',[['Close',null]]);const box=$('modalBody').children[1];
+  const foes=[...G.enemies[hire?P:id]].filter(f=>nations[f].alive&&!mercWhy(hire?id:P,hire?P:id,f));
+  if(!foes.length){box.append(el('p','small',`There is no war in which this could be agreed: the client must be at war, and nothing the diplomatic order forbids or already requires may be sold.`));return}
+  box.append(el('p','small',hire?'They keep their own army and command it; it joins your war. Name a target, a term and what you will pay. They answer, counter or refuse.':'Your army keeps its own command and joins their war. Name a target, a term and your price. They accept, counter or refuse.'));
+  const sel=document.createElement('select');for(const f of foes){const o=document.createElement('option');o.value=f;o.textContent=nations[f].name;sel.append(o)}
+  const term=document.createElement('select');for(const m of MERC.terms){const o=document.createElement('option');o.value=m;o.textContent=m+' months';term.append(o)}term.value='12';
+  const mk=v=>{const i=document.createElement('input');i.type='number';i.min='0';i.step='10';i.value=String(v);i.style.width='6em';return i};
+  const up=mk(0),per=mk(Math.max(10,floor10(Math.max(20,nations[hire?P:id].inc)*.2)));
+  const p=el('p','small');p.append('Against ',sel,' for ',term,'. Upfront ',up,' · monthly ',per);box.append(p);const out=el('div','small');box.append(out);
+  const go=el('button','btn primary','Propose');go.type='button';box.append(go);
+  go.onclick=()=>{out.textContent='';const prov=hire?id:P,cli=hire?P:id,foe=+sel.value,t={up:Math.max(0,Math.round(+up.value)||0),per:Math.max(0,Math.round(+per.value)||0),months:+term.value};n.mercAsk=n.mercAsk||{};
+    if(G.day-(n.mercAsk[P]??-999)<30)return void(out.textContent='You asked very recently. Give them a month.');
+    const r=mercReply(prov,cli,foe,t,hire?'prov':'cli');
+    const take=tt=>{const e=mercSign(prov,cli,foe,tt);if(e)out.textContent=e;else{closeModal();refreshUI()}};
+    if(r.k==='refuse'){n.mercAsk[P]=G.day;rich(out,`${cref(n)} refuses: ${r.why.join('; ')}.`);return}
+    if(r.k==='accept'){take(r.terms);return}
+    rich(out,`${cref(n)} would agree to ${r.terms.up?fmt(r.terms.up)+' upfront':''}${r.terms.up&&r.terms.per?' and ':''}${r.terms.per?fmt(r.terms.per)+' a month':''}. `);
+    const ok=el('button','btn primary','Accept this');ok.type='button';ok.onclick=()=>take(r.terms);out.append(ok)}}
+function mercTerminate(k){const P=nations[k.prov],C=nations[k.cli],prov=k.prov===player;
+  modal('End the contract?',`<p>${esc(mercDesc(k))}.</p><p class="muted small">${prov?'Leaving early is a breach: you refund the unserved part of the upfront sum with a 25% penalty, as a debt, and they gain a cause for war against you.':'Cancelling is a breach: you owe what you have missed and a 25% penalty on the remaining payments, as a debt, and they gain a cause for war against you.'}</p>`,
+    [['Keep it',null],['Break the contract',()=>{if(!(G.mercs||[]).includes(k))return;if(prov&&atWar(k.prov,k.foe)){const w=warOf(k.prov,k.foe);if(w)endHostilities(w,[k.prov],[k.foe],'contract')}mercEnd(k,prov?'prov':'cli');refreshUI()}]])}
 // the debtor asks to halve the instalments (taking twice as long) or to defer them for a year
 function restructReply(d,how){const F=nations[d.from],T=nations[d.to],P=persona(d.to);if(!F.alive||!T.alive||!(G.debts||[]).includes(d))return {k:'refuse',why:['not possible']};
   if(d.rs!=null&&G.day-d.rs<730)return {k:'refuse',why:['the terms were changed recently']};
@@ -3463,7 +3620,7 @@ function warAssess(me,e){const n=nations[me],w=warOf(me,e);const iq=aiIQ(me),P=p
   pressure+=(P.caution-.5)*10+planPressure(me,e);
   // early resolve: nations do not give in during the first months unless they are being crushed
   const resolve=12*Math.max(0,1-days/120);
-  return {sc,proj,pressure,will:pressure-proj-resolve,ratio,tr}}
+  return {sc,proj,pressure,will:pressure-proj-resolve-mercHold(me,e),ratio,tr}}
 function alliedHelp(me,e,w){if(!w)return 0;const side=w.att.has(me)?w.att:w.def;let s=0;for(const x of side)if(x!==me&&nations[x].alive&&atWar(x,e))s+=seenArmyPower(me,x)*(sameBloc(x,me)?.9:.6);return s}
 // does b accept terms that give a the advantage? (works for the player's proposals and between AI nations alike)
 function survivesTerms(a,b,terms){
@@ -3825,7 +3982,7 @@ function restoreByLand(id,list,how){const n=nations[id];let seat=list[0];for(con
 // monthly: remember how the occupation balance moves (used to judge momentum)
 function warMonth(){for(const n of nations){if(!n.alive)continue;const ap=armyPower(n.id);n.powH=n.powH||[];n.powH.push(ap);if(n.powH.length>6)n.powH.shift();n.powPk=Math.max(...n.powH);
     if(!G.enemies[n.id].size){n.occH=[];n.lossW=0;continue}n.occH=n.occH||[];n.occH.push(occShare(n.id));if(n.occH.length>4)n.occH.shift()}
-  debtMonth();talksPrune()}
+  debtMonth();mercMonth();talksPrune()}
 
 /* ---- AI ---- */
 // ===== hidden AI intelligence (1-5): never shown to the player =====
@@ -3846,8 +4003,8 @@ function allyValue(a,y){const iq=aiIQ(a);let s=rel(a,y)/6;const me=Math.max(1,si
     for(const e of (G.enemies[y]||[]))if(!atWar(a,e)&&!allied(a,e)&&perceivedSide(a,e)>me*.8)s-=5} // would drag me into a big war
   return s}
 // would y accept an alliance with a? the same test for every proposer
-function allyAccepts(y,a){return !subFollower(y)&&!subFollower(a)&&!sameBloc(a,y)&&!atWar(a,y)&&rel(y,a)>-10&&nations[y].allies.size<3&&nations[a].allies.size<3&&allyValue(y,a)>=3&&fedAllyOK(y,a)}
-function formAlliance(a,y){if(nations[a].allies.size>=3||nations[y].allies.size>=3||atWar(a,y)||allied(a,y)||sameBloc(a,y))return;const A=nations[a],Y=nations[y];A.allies.add(y);Y.allies.add(a);addRel(a,y,25);A.aS=A.aS||{};A.aS[y]=G.day;Y.aS=Y.aS||{};Y.aS[a]=G.day;tally('alliance');
+function allyAccepts(y,a){return !mercClash(y,a)&&!subFollower(y)&&!subFollower(a)&&!sameBloc(a,y)&&!atWar(a,y)&&rel(y,a)>-10&&nations[y].allies.size<3&&nations[a].allies.size<3&&allyValue(y,a)>=3&&fedAllyOK(y,a)}
+function formAlliance(a,y){if(mercClash(a,y)||nations[a].allies.size>=3||nations[y].allies.size>=3||atWar(a,y)||allied(a,y)||sameBloc(a,y))return;const A=nations[a],Y=nations[y];A.allies.add(y);Y.allies.add(a);addRel(a,y,25);A.aS=A.aS||{};A.aS[y]=G.day;Y.aS=Y.aS||{};Y.aS[a]=G.day;tally('alliance');
   addLog(a===player?`${cref(Y)} accepts an alliance with you.`:y===player?`You are now allied with ${cref(A)}.`:`${cref(A)} and ${cref(Y)} form an alliance.`,a===player||y===player?'good':'info',a===player||y===player)}
 function allianceOfferModal(from){
   const n=nations[from];n.allyAsk=n.allyAsk||{};
@@ -3866,7 +4023,7 @@ function aiAllyCheck(n){const id=n.id;n.aS=n.aS||{};
 // who guarantees t, in nation order. Built once for all nations and rebuilt when a guarantee, a nation's life or the game changes (guarV, natV)
 let guarV=0,guC=null;
 function guarOf(t){if(!guC||guC.v!==guarV||guC.nv!==natV||guC.g!==G||guC.n!==nations||guC.len!==nations.length){const m=new Map();for(const n of nations)if(n.alive&&n.guar)for(const x of n.guar){const a=m.get(x);if(a)a.push(n.id);else m.set(x,[n.id])}guC={v:guarV,nv:natV,g:G,n:nations,len:nations.length,m}}const a=guC.m.get(t);return a?a.slice():[]}
-function giveGuarantee(g,t){const n=nations[g];n.guar=n.guar||new Set();if(n.guar.has(t))return;n.guar.add(t);guarV++;addRel(g,t,10);addLog(`${cref(n)} guarantees the independence of ${cref(nations[t])}.`,(t===player)?'good':'info',t===player||g===player)}
+function giveGuarantee(g,t){if(mercClash(g,t))return;const n=nations[g];n.guar=n.guar||new Set();if(n.guar.has(t))return;n.guar.add(t);guarV++;addRel(g,t,10);addLog(`${cref(n)} guarantees the independence of ${cref(nations[t])}.`,(t===player)?'good':'info',t===player||g===player)}
 function dropGuarantee(g,t,why){const n=nations[g];if(!n.guar||!n.guar.has(t))return;n.guar.delete(t);guarV++;if(why&&(g===player||t===player))addLog(why,'bad')}
 /* ---- ultimatums: one judgement for every nation ----
    The target compares the threat it believes it faces (the demander's strength as it sees it, scaled by how well the
@@ -3935,7 +4092,7 @@ function aiCoerce(n){const id=n.id;if(n.plan?.stage==='prepare'||n.plan?.stage==
   if(best)sendUltimatum(id,best.t,best.k)}
 function aiDiplo(n){if(!diploTurn(n))return;const id=n.id,iq=aiIQ(id);n.guar=n.guar||new Set();aiReleaseOffers(n);
   for(const t of [...n.guar])if(!nations[t].alive||atWar(id,t)||rel(id,t)<-20)dropGuarantee(id,t,t===player?`${cref(n)} withdraws its guarantee of your independence.`:'');
-  aiCoerce(n);aiLand(n);if(!n.alive)return;aiLoan(n);aiLend(n);aiSepAid(n);aiOrgs(n);
+  aiCoerce(n);aiLand(n);if(!n.alive)return;aiLoan(n);aiLend(n);aiMercHire(n);aiMercOffer(n);aiSepAid(n);aiOrgs(n);
   // gifts to a nation it would like as an ally but is on poor terms with (the same 50 gold gift the player can send)
   if(n.gold>400&&!G.enemies[id].size&&rnd()<.15){let best=-1,bv=4;for(const y of protectorCands(id)){if(y===id||allied(id,y)||atWar(id,y)||rel(id,y)>20)continue;const v=allyValue(id,y);if(v>bv){bv=v;best=y}}if(best>=0){payGold(id,best,50,'gift');addRel(id,best,15);tally('gift');if(best===player)addLog(`${cref(n)} sends you a gift of 50 gold.`,'good')}}
   if(G.enemies[id].size)return;
@@ -4193,7 +4350,8 @@ function* aiSteps(n){
   else{const r=rnd();let type='inf';if(unitOK('tank',id)&&r<.12)type='tank';else if(unitOK('car',id)&&r<.2)type='car';else if(unitOK('mot',id)&&r<.3)type='mot';else if(unitOK('at',id)&&r<.36)type='at';else{const mx=aiMix(n,mine);if(r<.5&&mx.a<.3)type='art';else if(r<.58&&mx.c<.12)type='cav';else if(mx.c<.06&&r<.7)type='cav';else if(mx.a<.18&&r<.8)type='art'}
     const cnt=2+((rnd()*4)|0);const b=BT[type];const bp=n.cap>=0&&G.bar[n.cap]?n.cap:(G.provsOf[id]||[]).find(p=>G.bar[p]&&owner[p]===id);
     const fed=war||n.fbal-cnt*RULES.unitFood>=0||n.food>(cnt*RULES.unitFood-n.fbal)*24; // at peace, no more troops than the harvest feeds (or two years of stores)
-    if(bp!=null&&fed&&upk+b.cost*.06*cnt<budget&&n.gold-reserve>b.cost*cnt*1.2&&n.mp>b.mp*cnt*1.5){if(!recruit(id,type,cnt,bp)&&type!=='inf')recruit(id,'inf',cnt,bp)}}
+    if(bp!=null&&fed&&upk+b.cost*.06*cnt<budget&&n.gold-reserve>b.cost*cnt*1.2&&n.mp>b.mp*cnt*1.5){if(!recruit(id,type,cnt,bp)&&type!=='inf')recruit(id,'inf',cnt,bp)}
+    }
   // buildings
   if(M.Z&&G.cbat&&n.gold>260&&rnd()<.12){const en=G.enemies[id];const war=en&&(en.size||en.length);
     let cand=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&M.pz[p].length&&G.cbat[p]<2&&!G.builds.some(b=>b.p===p&&b.kind==='cbat')&&M.pz[p].some(z=>fleetsIn(z).some(f=>atWar(id,f.nat))||(G.zctl[z]>=0&&atWar(id,G.zctl[z]))));
@@ -4758,6 +4916,8 @@ function infoNation(host){
       if(po&&po.members.has(id))row.append(btn('Leave the '+po.name,()=>playerLeaveOrg(po),'',false,po.kind==='fed'&&po.lead!==P?`${nations[po.lead].name} decides how to answer: it may let you go, turn hostile, demand compensation or fight to keep you`:''));
       if(po&&po.members.has(id)&&po.kind==='conf'&&po.lead===P&&id!==P)row.append(btn('Propose a federation',()=>{playerDeepen(po);renderInfo()},'',false,'Every member must agree. The league becomes a federation under your leadership: one foreign policy and a shared levy.'))}
     if(!atWar(P,id)){row.append(btn('Request loan…',()=>loanModal(id,'borrow'),'',false,'Ask them to lend you gold, repaid monthly with interest'),btn('Offer loan…',()=>loanModal(id,'lend'),'',false,'Lend them gold at a rate you name; they repay monthly'))}
+    if(!atWar(P,id)&&G.enemies[P].size)row.append(btn('Hire army…',()=>mercModal(id,'hire'),'',false,'Pay them to fight your enemy under their own command'));
+    if(!atWar(P,id)&&G.enemies[id].size)row.append(btn('Offer army…',()=>mercModal(id,'serve'),'',false,'Sell the service of your own army in their war'));
     row.append(btn('Send gift (50 gold)',()=>{if(nations[P].gold<50)return toast('Not enough gold.','bad');payGold(P,id,50,'gift');addRel(P,id,15);toast(`Relations with ${cref(n)} improve.`,'good');renderInfo()}));
     if(!meV&&!isFedFollower(P)&&!isFollower(id)&&!sameBloc(P,id)&&!allied(P,id)&&!n.guar?.has(P)){
       const wait=subAskAllowed(P,id);
@@ -5483,6 +5643,7 @@ function infoDiplo(host){
     r.append(btn('Ask for troops',()=>askOverlord('troops')),btn('Ask for gold',()=>askOverlord('gold')),
       btn('Negotiate independence…',()=>releaseModal(ov.id,'request'),'',false,'End the tie by agreement, paying what you name'),btn(action,()=>modal(action+'?',vassal?`<p>This starts a war against ${esc(cref(ov))} and possibly its allies.</p>`:'<p>Relations fall by 20.</p>',[['Cancel',null],['Confirm',declareIndependence]]),'danger'));
     box.append(r);host.append(el('h3','','Overlord'),box)}
+  {const ms=mercsOf(P);if(ms.length){host.append(el('h3','','Military contracts'));for(const k of ms){const r=el('div','kv');rich(r,mercDesc(k)+(k.miss?` · ${k.miss} payment${k.miss>1?'s':''} missed`:''));r.append(btn('End…',()=>mercTerminate(k)));host.append(r)}}}
   {const ds=debtsOf(P);if(ds.length){host.append(el('h3','','Debts and loans'));
     for(const d of ds){const owe=d.from===P,o=owe?d.to:d.from,r=el('div','kv');r.append(chip(o),el('b',owe?'bad':'good',`${owe?'You owe':'Owes you'} ${fmt(Math.round(d.left))} · ${fmt(d.per)}/month${d.kind==='loan'?' · loan '+Math.round(d.rate*100)+'%':' · reparations'}${d.hold>G.day?' · deferred':''}${d.miss?' · '+d.miss+' missed':''}`));host.append(r);
       if(owe){const row=el('div','row');for(const [how,lab] of [['halve','Ask to stretch'],['defer','Ask to defer a year']])row.append(btn(lab,()=>{const o=restructReply(d,how);
@@ -5840,7 +6001,7 @@ const UNIT_LEGEND=()=>`<table><tr><th>Symbol</th><th>Unit</th><th>Colour in the 
 /* ---- encyclopedia: chapters and sections come from manual.js, fed the live rule tables ---- */
 let MAN=null,MSEC=[],gPage=0,gQuery='';
 function manual(){if(MAN)return MAN;
-  const K={RULES,BT,BTK,SHIPS,PLANES,PLK,MISSIONS,TECH,TERR,RES,EQ,UEQ,OILU,POLICY,BDAYS,BNAME,BCOST,BLEVEL,REFUND,SUBJECT_RATE,SUB_GAP,SWITCH_GAP,ULT,SEP,MOVE_OPTS,ORG,TRADE,EXILE,LOAN_YEARS,HOP_KM,HOP_GAP,FREE_SEA_KM,SHIP_DAY,ADRIFT_LOSS,TRUCE_D,GIVE_CD,AIR_R,SPEEDS,TRAITS,EVENTS:EVENTS.map(e=>e.t),GOALS,DIFF_HINT,COUNTER_SVG,UNIT_LEGEND,BUILD_LEGEND};
+  const K={RULES,BT,BTK,SHIPS,PLANES,PLK,MISSIONS,TECH,TERR,RES,EQ,UEQ,OILU,POLICY,BDAYS,BNAME,BCOST,BLEVEL,REFUND,SUBJECT_RATE,SUB_GAP,SWITCH_GAP,ULT,SEP,MOVE_OPTS,ORG,TRADE,EXILE,LOAN_YEARS,MERC,HOP_KM,HOP_GAP,FREE_SEA_KM,SHIP_DAY,ADRIFT_LOSS,TRUCE_D,GIVE_CD,AIR_R,SPEEDS,TRAITS,EVENTS:EVENTS.map(e=>e.t),GOALS,DIFF_HINT,COUNTER_SVG,UNIT_LEGEND,BUILD_LEGEND};
   try{MAN=typeof window.EOE_MANUAL==='function'?window.EOE_MANUAL(K):[]}catch(e){console.error(e);MAN=[]}
   if(!MAN.length)MAN=[{id:'none',t:'Manual',secs:[{id:'none',t:'Manual unavailable',html:'<p>The file manual.js could not be loaded. Keep it next to index.html.</p>'}]}];
   MSEC=[];for(const c of MAN)for(const s of c.secs){s.ch=c;MSEC.push(s)}return MAN}

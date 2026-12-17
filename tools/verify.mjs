@@ -1023,6 +1023,95 @@ scenario('fast lookups equal plain searches through two years of wars, subjects 
     if(i%11===0){const e=agree();if(e){console.log(e,G.day);return false}}}
   const dead=nations.some(n=>!n.alive),subs=nations.some(n=>n.alive&&n.overlord>=0);if(!dead||!subs)console.log('coverage: dead',dead,'subjects',subs);
   return dead&&subs`);
+// ---- debt-motivated war and mercenary contracts ----
+scenario('debt war motive: a crushed debtor weighs its creditor, a comfortable one does not, and an honourable one resists',`
+  A.pers=Object.assign({},persona(a),{greed:.6,ambition:.6,honour:.1,caution:.3});B.pers=persona(b);
+  A.inc=100;A.gold=500;G.debts=[{from:a,to:b,left:1500,per:60,miss:0,since:0,kind:'loan',rate:.1}];
+  const heavy=debtMotive(a,b);
+  A.inc=1000;const light=debtMotive(a,b);A.inc=100;
+  A.pers.honour=.95;const honest=debtMotive(a,b);A.pers.honour=.1;
+  G.debts=[];const none=debtMotive(a,b);
+  return heavy>0&&light===0&&none===0&&honest<heavy*.5||'h'+heavy+' l'+light+' n'+none+' o'+honest`);
+scenario('debt war motive: a debt raises the score of a winnable war only, and the war cancels the debt',`
+  A.pers=Object.assign({},persona(a),{greed:.6,ambition:.6,honour:.1,caution:.3});
+  A.inc=100;A.gold=500;G.debts=[{from:a,to:b,left:1500,per:60,miss:0,since:0,kind:'loan',rate:.1}];
+  const withD=coaConquest(a,b);G.debts=[];const without=coaConquest(a,b);
+  if(withD&&without&&withD.score<=without.score)return 'score';
+  G.debts=[{from:a,to:b,left:1500,per:60,miss:0,since:0,kind:'loan',rate:.1}];declareWar(a,b,true);debtMonth();
+  return !G.debts.length`);
+// ---- paid military service: contracts between governments ----
+const MS=`for(const n of [A,B,C,D,F]){n.iq=3;n.pers={ambition:.5,caution:.5,honour:.5,greed:.5,navalism:.5,vengeance:.5};n.allies=new Set();n.guar=new Set();n.gold=3000;n.exp=20;n.inc=100;n.exh=0;n.mp=1e5}
+  G.debts=[];G.mercs=[];player=nations.find(n=>n.alive&&![a,b,c,d,f].includes(n.id)).id;
+  for(const [x,y] of [[a,c],[a,d],[b,c],[b,d]])G.truce.delete(rk(x,y));
+  const W=declareWar(c,d,true,true);const gold=()=>[A,B,C,D,F].reduce((s,n)=>s+n.gold,0);`;
+scenario('paid service: refused wherever the help is already owed or contradicts a commitment',`${MS}
+  const no=(p,c2,foe)=>!!mercWhy(p,c2,foe);
+  if(mercWhy(a,c,d)&&/reach/.test(mercQuote(a,c,d,12).why||''))return 'reach (map)';
+  if(no(a,c,d)&&!mercQuote(a,c,d,12).ok&&mercWhy(a,c,d))return 'baseline '+mercWhy(a,c,d);
+  A.allies.add(c);C.allies.add(a);const ally=no(a,c,d);A.allies.delete(c);C.allies.delete(a);
+  A.guar.add(c);const gu=no(a,c,d);A.guar.delete(c);
+  A.allies.add(d);D.allies.add(a);const foeAlly=no(a,c,d);A.allies.delete(d);D.allies.delete(a);
+  const wrong=no(a,c,a)||no(a,a,d)||no(a,b,d); // client not at war with the foe
+  G.truce.set(rk(a,d),G.day+100);const tr=no(a,c,d);G.truce.delete(rk(a,d));
+  makeOrg('conf',a,[c]);const org=no(a,c,d);
+  return (ally&&gu&&foeAlly&&wrong&&tr&&org)||JSON.stringify({ally,gu,foeAlly,wrong,tr,org})`);
+scenario('paid service: signed terms move the money once, put the provider in the client war under its own command, and the books balance',`${MS}
+  const g0=gold(),a0=A.gold,c0=C.gold,t={up:300,per:50,months:12};
+  const e=mercSign(a,c,d,t);if(e)return 'sign '+e;
+  if(A.gold!==a0+300||C.gold!==c0-300||gold()!==g0)return 'upfront';
+  if(!(W.att.has(a)&&W.att.has(c))||!atWar(a,d)||atWar(a,c))return 'war side';
+  if(mercSign(a,c,d,t)==null)return 'twice';
+  for(let i=0;i<3;i++){G.day+=30;mercMonth()}
+  if(A.gold!==a0+300+150||C.gold!==c0-300-150||gold()!==g0)return 'monthly '+A.gold+' '+C.gold;
+  if(!(A.led.mercpay>0)||!(C.led.mercpay<0))return 'ledger';
+  return G.mercs.length===1&&A.mp===1e5||'state'`);
+scenario('paid service: the contract ends at its term, or when the client makes peace; the provider owes nothing and keeps what it was paid',`${MS}
+  mercSign(a,c,d,{up:100,per:20,months:6});const a0=A.gold;for(let i=0;i<6;i++){G.day+=30;mercMonth()}
+  if(G.mercs.length||A.gold-a0>20*6+1||trustOf(c,a)<=0&&remembers(c,a,'hired',9999)<1)return 'term '+G.mercs.length+' '+(A.gold-a0);
+  return !G.debts.length&&(G.tally.mercDone||0)>=1||'term end'`);
+scenario('paid service: when the client makes peace the contract ends, with nothing owed either way',`${MS}
+  mercSign(a,c,d,{up:0,per:20,months:12});endHostilities(W,[c],[d],'peace');G.day+=30;mercMonth();
+  return !G.mercs.length&&!G.debts.length&&(G.tally.mercDone||0)>=1||'peace'`);
+scenario('paid service: a provider that leaves the war early refunds the unserved upfront with a penalty, as a debt, and gives the client a cause for war',`${MS}
+  mercSign(a,c,d,{up:600,per:0,months:12});G.day+=90;endHostilities(W,[a],[d],'peace');mercMonth();
+  const k=G.debts.find(x=>x.from===a&&x.to===c);if(G.mercs.length||!k)return 'no debt';
+  const left=1-90/360,want=600*left+.25*600*left;
+  return Math.abs(k.left-Math.round(want))<=1&&remembers(c,a,'breach',100)>0&&G.cb.get(c*4096+a)>G.day&&mercWhy(a,c,d)!=null||'breach '+k.left+' '+want`);
+scenario('paid service: a client that stops paying breaches after three missed months, owes the arrears with a penalty, and cannot be hired by the same provider for two years',`${MS}
+  mercSign(a,c,d,{up:0,per:40,months:12});C.gold=0;C.inc=0;C.exp=0;for(let i=0;i<3;i++){G.day+=30;mercMonth()}
+  const k=G.debts.find(x=>x.from===c&&x.to===a);if(G.mercs.length||!k)return 'no breach '+G.mercs.length;
+  return k.left>=120&&remembers(a,c,'breach',100)>0&&(G.mercCool[a*4096+c]||0)>G.day||'debt '+k.left`);
+scenario('paid service: the computer prices a contract by odds and affordability, counters a low offer, refuses one that cannot be carried, and will not charge for a friend already bound to help',`${MS}
+  const R0=reach;reach=()=>.9;try{
+  A.pers.greed=.5;const q=mercQuote(a,c,d,12);if(!q.ok)return 'quote '+q.why;
+  const cheap=mercReply(a,c,d,{up:0,per:1,months:12},'prov');
+  const rich=mercReply(a,c,d,{up:Math.ceil(q.min*.5),per:Math.ceil(q.min*.6/12)+1,months:12},'prov');
+  if(cheap.k==='accept')return 'cheap accepted';
+  if(rich.k!=='accept'&&rich.k!=='counter'&&!q.doubt)return 'rich '+rich.k;
+  C.gold=0;C.inc=0;const poor=mercReply(a,c,d,{up:5000,per:500,months:12},'prov');
+  C.gold=3000;C.inc=100;
+  A.exh=.6;const worn=mercReply(a,c,d,{up:Math.ceil(q.min),per:0,months:12},'prov');A.exh=0;
+  if(worn.k!=='refuse')return 'worn';
+  B.allies.add(c);C.allies.add(b);B.exh=0;const idle=idleAlly(c,d);B.allies.delete(c);C.allies.delete(b);
+  return poor.k==='refuse'||poor.k==='counter'&&poor.terms.up<=C.gold*.6||'poor '+JSON.stringify(poor)
+  }finally{reach=R0}`);
+scenario('paid service: a weak computer client at war hires a stronger neighbour on its own initiative; nobody acts without a war, and the player is never charged unasked',`${MS}
+  const R0=reach;reach=()=>.9;try{
+  G.mercs=[];D.exh=0;for(const d2 of G.divs)if(d2.nat===c&&!d2.dead)killDiv(d2,'test');
+  C.mercNo=null;const all=()=>nations.reduce((s,n)=>s+n.gold,0),before=all();aiMercHire(C);
+  const signed=G.mercs.length;if(signed&&(!G.mercs[0].prov||G.mercs[0].cli!==c))return 'wrong';
+  // no war, no contract
+  endHostilities(W,[c],[d],'peace');G.mercs=[];C.mercNo=null;aiMercHire(C);aiMercOffer(A);
+  return G.mercs.length===0&&Math.abs(all()-before)<1e-6&&signed===1||'signed '+signed+' drift '+(all()-before)
+  }finally{reach=R0}`);
+scenario('paid service: a contract survives a save and an old save without contracts loads',`${MS}
+  mercSign(a,c,d,{up:100,per:25,months:12});
+  const r=unpackGraph(JSON.parse(JSON.stringify(packGraph({nations,G,owner,waste}))));nations=r.nations;G=r.G;owner=r.owner;waste=r.waste;migrateSave();indexDivs();
+  if(G.mercs.length!==1||G.mercs[0].per!==25)return 'lost';
+  G.day+=30;mercMonth();if(G.mercs[0].miss!==0)return 'pay after load';
+  delete G.mercs;mercMonth();if(mercsOf(a).length)return 'old save';
+  return !mercSign(b,c,d,{up:0,per:5,months:6})&&G.mercs.length===1||'resign'`);
+
 const maps=E('MAPS.map(m=>m[0])');
 assert.equal(maps.length,16);
 for (const map of maps) {

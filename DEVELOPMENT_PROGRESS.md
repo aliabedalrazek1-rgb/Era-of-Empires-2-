@@ -1106,10 +1106,20 @@ Military rules, surrender and occupation are unchanged. The new rules apply equa
 - **The ledger counts loan principal repaid as income,** so a heavy lender's income figure is inflated. `tools/smallstate.mjs` reports income both with and without loan receipts.
 - **AI Malta hoards gold:** it has no one nearby it trusts enough to lend to.
 - **One seed per map,** and one browser run per build on a machine short of memory.
-- **The AI does not deliberately go to war to cancel its debts.** The repudiation risk is only priced into lenders' decisions.
+- **Debt-motivated war is rare.** `debtMotive` adds the value of a cancelled debt to a conquest plan against the creditor only when repayments are crushing (strain or service above ~15% of income), the odds are favourable, and the ruler's honour and caution do not resist; it also pays a trust cost. No debt war occurred in 10-year Europe or World runs (seed 1).
 
 ### Phase checklist
 - [x] Profile and exact optimisations (`de4e5d0`)
 - [x] Small-state commerce, credit, fed armies (`1ac725a`)
 - [x] Civil war from broad regional crisis (`939d771`)
 - [x] World and browser verification, this record (this commit)
+
+
+### Paid military service and debt-motivated war
+- **Debt war** (`debtMotive`, a term in `coaConquest`): a debtor with crushing repayments adds the value of a cancelled debt to a winnable conquest plan against its creditor, less a trust cost; honour and caution resist. Rare by design: none in 10-year Europe and World runs.
+- **Paid military service** replaces an earlier manpower-sale draft. A client at war hires a provider that joins the client's war on its side and commands its own army. Terms: target, 6/12/24 months, upfront and/or monthly. Both player and AI propose, counter, accept and breach through the same functions (`mercWhy`, `mercQuote`, `mercReply`, `mercSign`, `mercMonth`, `mercEnd`). Details are in the encyclopedia entry *Paid military service*.
+  - **Existing diplomacy comes first:** nothing is charged that an alliance, guarantee, league, federation or subject tie already owes; federation leave, truces, friends on the other side, and a provider's other contracts are respected; a provider with a contract cannot ally with or guarantee its target.
+  - **Breach:** refund of the unserved upfront plus 25%, or arrears plus 25% of the rest, as a debt; a cause for war, a lasting grievance and a two-year bar.
+  - **Cost control:** no search of the world. Clients look at their own wars; providers at existing wars whose side is in need (`warNeed`, cached monthly); a failed search is not repeated for 45–60 days; a refused pair waits months.
+  - **Evidence:** `tools/verify.mjs` 156 of 156 (8 new scenarios: refusals, money and war participation, term and peace, provider breach, client default, pricing and counters, AI initiative, save round trip and old save). 10-year campaigns, seed 1: Europe 5 contracts (3 completed, 2 provider breaches); World 25–28 (about 21 completed, 7 breaches); treasury drift 0; World 10.3–10.9 ms/day against 9.8–11.2 for the build before (machine noise about 10%).
+  - **A first version of the AI search cost about 25% of World time** (a scan of every division per quote, and pricing wars that needed no help); both were removed.
