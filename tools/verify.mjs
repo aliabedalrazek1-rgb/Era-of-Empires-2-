@@ -858,6 +858,31 @@ scenario('giving away the last province ends the state; a player doing so gets t
   if(!Z)return 'nod';const z=Z.id,to=neighbours(z).find(x=>!atWar(x,z));player=z;G.over=false;G.giftAt=new Map();
   const e=giftProvinces(z,ownedProvs(z),to);if(e)return 'e:'+e;const r=!Z.alive&&Z.gone&&G.over;player=nations.find(n=>n.alive).id;G.over=false;return r||'r'`);
 
+// ---- loans, restructuring, recovery ----
+const LN=`for(const n of [A,B,C]){n.iq=3;n.pers={ambition:.5,caution:.5,honour:.5,greed:.5,navalism:.5,vengeance:.5}}G.debts=[];
+  player=nations.find(n=>n.alive&&![a,b,c].includes(n.id)).id;for(const n of [A,B])n.exp=10;`;
+scenario('a government lends what it can spare at a rate set by risk; repayment is exact and the books balance',`${LN}
+  A.gold=5000;B.gold=100;B.inc=200;B.avgMor=.7;const safe=loanReply(a,b,600,5);if(safe.k!=='offer')return 'safe:'+safe.why;
+  B.gold=-3000;B.inc=60;B.avgMor=.3;const risky=loanReply(a,b,600,5);if(risky.k==='offer'&&risky.rate<=safe.rate)return 'rate';
+  if(loanReply(a,b,9000,5).k!=='refuse')return 'spare';
+  B.gold=100;B.inc=200;B.avgMor=.7;const tot=A.gold+B.gold,g=A.gold;if(makeLoan(a,b,safe))return 'make';if(A.gold!==g-600||A.gold+B.gold!==tot)return 'paid';
+  B.gold=1e5;let paid=0;for(let i=0;i<200&&G.debts.length;i++){const x=A.gold;debtMonth();paid+=A.gold-x}
+  return !G.debts.length&&Math.abs(paid-safe.total)<1e-6&&A.led.loan>0||'repay '+paid+'/'+safe.total`);
+scenario('an overdrawn treasury pays its instalments from the monthly surplus; one that cannot pay defaults after six misses',`${LN}
+  addDebt(b,a,600);const dt=G.debts[0];B.gold=-200;B.inc=80;B.exp=10;B.ledL={};const x=A.gold;debtMonth();if(!(A.gold-x===dt.per||A.gold-x===Math.min(dt.per,70)))return 'surplus '+(A.gold-x);
+  B.inc=0;B.exp=10;for(let i=0;i<7;i++)debtMonth();return !G.debts.length&&remembers(a,b,'default',100)>0`);
+scenario('restructuring: a creditor stretches a debt it would otherwise lose, refuses one that can be paid, and charges for the wait',`${LN}
+  addDebt(b,a,1200);const dt=G.debts[0];B.gold=-500;B.inc=30;B.exp=25;
+  const o=restructReply(dt,'halve');if(o.k!=='offer')return 'refused:'+o.why;if(!(o.per<dt.per&&o.left>=dt.left))return 'terms';
+  const left=dt.left;if(restructure(dt,o))return 'apply';if(dt.per!==o.per||dt.left!==o.left||dt.rs!==G.day)return 'set';
+  if(restructReply(dt,'defer').k!=='refuse')return 'too soon';
+  addRel(a,b,-rel(a,b));G.debts=[];addDebt(b,a,1200);const et=G.debts[0];B.gold=5000;B.inc=400;B.exp=50;return restructReply(et,'halve').k==='refuse'`);
+scenario('recovery rules: debt weighs by its size, a government without barracks builds them, and none squeezes a disloyal people',`${LN}
+  A.inc=100;A.gold=-150;if(debtStrain(A)!==0)return 'small debt';A.gold=-2000;if(debtStrain(A)!==1)return 'big debt';
+  A.gold=500;A.avgMor=.12;A.tax=1;if(aiTax(A)===2)return 'squeeze';A.avgMor=.75;
+  for(const p of G.provsOf[a])G.bar[p]=0;G.builds=G.builds.filter(x=>x.nat!==a);A.gold=400;aiMonth(A);
+  return G.builds.some(x=>x.nat===a&&x.kind==='barracks')||'nobarracks'`);
+
 // the two-year campaign runs last: it changes shared state that later scenarios would inherit
 scenario('fast lookups equal plain searches through two years of wars, subjects and collapses',PLAIN+`
   G.fog=true;player=-1;nations.forEach(n=>n.gold+=500);
