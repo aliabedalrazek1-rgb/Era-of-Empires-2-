@@ -1004,6 +1004,16 @@ scenario('a government with idle wealth offers credit to a partner in need, on t
   A.allies.add(b);B.allies.add(a);addRel(a,b,60);B.gold=-300;B.inc=Math.max(80,B.inc);B.exp=B.inc;G.enemies[b]=new Set();
   aiLend(A);const ln=(G.debts||[]).find(x=>x.to===a&&x.from===b);
   return !!ln&&ln.kind==='loan'&&A.gold<20000||JSON.stringify({debts:G.debts,gold:A.gold})`);
+scenario('civil war: a broad disaffected region rises against a state at war though the country as a whole is not in despair; at peace and solvent it does not',`
+  let big=null,np=0;for(const n of nations){if(!n.alive||n.cap<0)continue;const k=(G.provsOf[n.id]||[]).filter(p=>owner[p]===n.id&&G.ctrl[p]===n.id).length;if(k>np){np=k;big=n}}
+  if(!big||np<16)return 'no large state';G.sep=G.sep||new Float32Array(M.P);G.sepCool=G.sepCool||new Int32Array(M.P);G.auto=G.auto||new Uint8Array(M.P);const id=big.id,provs=(G.provsOf[id]||[]).filter(p=>owner[p]===id);G.ctrl[big.cap]=id;
+  const dist=capDist(),order=provs.slice().sort((x,y)=>(dist[y]||0)-(dist[x]||0));let w=0;for(const p of provs)w+=G.pop[p];
+  let dw=0;for(const p of provs)G.mor[p]=.9;for(const p of order){if(dw>=w*.45)break;G.mor[p]=.1;dw+=G.pop[p]}
+  big.exh=0;big.gold=Math.max(500,big.inc*3);G.debts=[];big.cwAt=null;G.enemies[id]=new Set();const n0=nations.length;
+  for(let i=0;i<300;i++)civilWarCheck(big);const calm=nations.length===n0&&big.cwAt==null;
+  const foe=nations.find(x=>x.alive&&x.id!==id);G.enemies[id]=new Set([foe.id]);let tries=0;while(big.cwAt==null&&tries<300){tries++;civilWarCheck(big)}
+  const rose=big.cwAt!=null&&nations.length>n0,R=nations[nations.length-1],took=rose?(G.provsOf[R.id]||[]).filter(p=>owner[p]===R.id).length:0;
+  return calm&&rose&&took>=4&&took<=Math.floor(np*.45)&&tries>1||JSON.stringify({calm,rose,took,np,tries})`);
 // the two-year campaign runs last: it changes shared state that later scenarios would inherit
 scenario('fast lookups equal plain searches through two years of wars, subjects and collapses',PLAIN+`
   G.fog=true;player=-1;nations.forEach(n=>n.gold+=500);

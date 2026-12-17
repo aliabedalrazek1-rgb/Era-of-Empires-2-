@@ -3044,7 +3044,11 @@ function revolt(mv,exId,scale){const from=mv.nat,F=nations[from];endMove(mv);
 }
 // civil war: a whole country loses its legitimacy and splits along its most disaffected region
 function civilWarCheck(n){const id=n.id,provs=(G.provsOf[id]||[]).filter(p=>owner[p]===id);if(provs.length<16||n.cap<0)return;let s=0,w=0;for(const p of provs){s+=G.mor[p]*G.pop[p];w+=G.pop[p]}const L=w?s/w:1;
-  if(G.day-(n.cwAt??-1e9)<3650||!(L<.3&&(n.exh>.5||n.gold<-n.inc*6||(n.cap>=0&&G.ctrl[n.cap]!==id))))return;if(rnd()>.25)return;
+  // a legitimacy crisis: the whole country in despair under strain; or a broad region of it (40% of the people or more at morale below
+  // 30%) while the state fights a war, is worn out, deep in debt or has lost its capital. The second is a slower fuse
+  let dw=0;for(const p of provs)if(G.mor[p]<.3)dw+=G.pop[p];const D=w?dw/w:0,capLost=G.ctrl[n.cap]!==id;
+  const whole=L<.3&&(n.exh>.5||n.gold<-n.inc*6||capLost),broad=D>=.4&&(G.enemies[id].size>0||n.exh>.4||debtStrain(n)>.5||capLost);
+  if(G.day-(n.cwAt??-1e9)<3650||!(whole||broad))return;if(rnd()>(whole?.25:.1))return;
   const dist=capDist();let seat=-1,bv=-1;for(const p of provs)if(G.mor[p]<L&&(dist[p]||0)>=3){const v=G.pop[p]*(1+dist[p]*.05);if(v>bv){bv=v;seat=p}}if(seat<0)return;
   const lim=Math.floor(provs.length*.45),grp=[seat],seen=new Set([seat]);for(let i=0;i<grp.length&&grp.length<lim;i++)for(const q of M.nb[grp[i]]){if(seen.has(q))continue;seen.add(q);if(owner[q]===id&&G.ctrl[q]===id&&q!==n.cap&&G.mor[q]<L+.12&&(dist[q]||0)*2>=(dist[seat]||0)){grp.push(q);if(grp.length>=lim)break}}
   if(grp.length<4)return;n.cwAt=G.day;const nm=n.name.replace(/^(Republic of |Kingdom of |Free )/,'');const {R,def}=breakaway(id,grp,'Republic of '+(M.prov.n[seat]===nm?M.units[M.prov.u[seat]]:M.prov.n[seat]),'civil',exileFor(grp,id));tally('civilWar');
