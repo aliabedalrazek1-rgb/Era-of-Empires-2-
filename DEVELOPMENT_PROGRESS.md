@@ -1007,3 +1007,109 @@ Real Chrome 8× (`tools/perf.mjs`, World, fog on, France, 2 years in, 12 s, 1280
 - [x] Stateless nations and restoration (`ab0e8d1`)
 - [x] Rebel arsenals (`d3472e9`)
 - [x] Exile calibration, path-search speed-up, manual, equality table, campaigns and browser checks (this commit)
+
+## Performance, small-state prosperity and geopolitical verification (`ca20711` → this build)
+
+The evidence below is kept in three groups: what is **in the code**, what was **shown in controlled scenarios** (`tools/verify.mjs`, `tools/smallstate.mjs`) and what was **seen in campaigns** (`tools/sim.mjs`, one seed per map).
+
+### Performance (`de4e5d0`, which preserves behaviour exactly)
+- **Profile.** In a 40-year Europe campaign, `ca20711` used 113 s of CPU against 77 s for `b78bf04`. The growth came from several places:
+  - trade route planning: `routePlan` 6.4 → 11.8 s, of which the land path search went 4.9 → 8.3 s;
+  - inlined military code in `daySteps`: +4.5 s;
+  - `divsAt` called from `sepMonth`: +1.3 s;
+  - `sepMonth` itself: +1.6 s.
+
+  The world had also grown: 414 divisions against 267 at year 40, more nations and more routes. Most of the regression is genuine extra complexity rather than one inefficient spot.
+- **In the code:**
+  - The trade A\* search stops once the next node's estimated cost passes the cost limit. This is safe because the heuristic is consistent.
+  - The search caches its heuristic per node and keeps neighbour lists with the edge cache.
+  - `routeOpen` skips repeated owners along a route.
+  - `sepMonth` uses the garrison index instead of scanning divisions.
+  - The per-division daily loop is a plain function that can resume where it paused.
+  - The recruitment queue no longer allocates a new list every day.
+- **Measured:**
+  - **Identical outcomes.** Every comparison ended in the same final state hash as `ca20711`. `tools/pairbench.mjs` also hashed both worlds every 30 days and found no difference, including over years 26–29 after a 25-year lead-in.
+  - **40-year Europe, separate processes:**
+    - 6.33 → 5.76 ms/day;
+    - month turns 95.5 → 86.3 ms;
+    - worst day 1232 → 424 ms.
+  - **Paired, lockstep in one process:**
+    - years 9–11: time ratio 0.93, month turns 68.6 → 61.5 ms, worst day 206 → 127 ms;
+    - mature years 26–29: ratio 0.94, with no gain in month turns.
+- **Browser, 8×, Europe, France, against `ca20711`.** One run per build, on a machine with only 450–650 MB of free memory and heavy paging. The worlds diverge, so this compares typical play, not identical states.
+
+  | Campaign | Build | days/s | fps | longest frame interval |
+  |---|---|---|---|---|
+  | Early (year 1) | `ca20711` | 12.0 | 41.6 | 900 ms |
+  | Early (year 1) | this build | 12.4 | 56.2 | 50 ms |
+  | Mature (year 15) | `ca20711` | 13.2 | 50 | — |
+  | Mature (year 15) | this build | 16.1 | 53.3 | — |
+
+  Panning at 8× in the mature campaign gave 11.5 against 15.8 days/s, with about 40 fps in both builds. Isolated stalls of 0.5–1 s occur in both builds; they line up with page-ins, not with game code. The date gap's 95th percentile is 54–100 ms in both. Heap is 23–30 MB in both.
+- **Conclusion.** About 6–9% of the simulation cost was recovered without changing the game, and the worst stalls of month turns are gone. The rest of the slowdown against `b78bf04` is the larger, busier world, which I did not cut down. **The regression is not fully resolved in headless ms/day.** In the browser at 8× the date keeps pace no worse than `ca20711` in these runs.
+
+### Small-state prosperity (`1ac725a`)
+- **In the code:**
+  - **Ports of call.** A sea route shares part of its goods (`TRADE.call`) with the commercial harbours along the sea zones it crosses.
+  - **Goods handled for others.** Goods of other nations passing through a nation's commercial provinces raise its trade base by `TRADE.hand`×√(goods). This works for land states too.
+  - **Route acceptance by earnings.** A trading nation accepts a route if the route earns it something. It refuses only when the route would take its last free slot for less than half its average route. Size no longer decides acceptance.
+  - **The AI looks wider for partners.** It considers the 24 largest economies with sea access.
+  - **Building reserves scale with spending,** so a small treasury can still build.
+  - **Commercial states keep leaner armies in peacetime.**
+  - **Soldiers eat.** A hungry state at peace stands troops down, and recruits no more than its food can feed.
+  - **Credit risk.** A borrower much stronger than its lender, and not its ally, is read as a riskier debtor, because it could cancel the debt by war.
+  - **The AI lends idle wealth** (`aiLend`).
+
+  These rules apply to every nation and give no bonus for size. A first calibration raised world income by 27% after 10 years. It was moderated to about +6% (trade +12%, tolls +16%).
+- **Scenarios (Europe, seed 1, 20 years):**
+
+  | State | Policy | Income | Rank | Outcome |
+  |---|---|---|---|---|
+  | Malta, before | AI | — | — | A one-division army cost 8 against 5 tax. Later it raised 11 units and starved (population 205 → 115). |
+  | Malta | AI | 5 → 37 | ~56/94 | Population stable, 4.8k gold hoarded. It never lends: it has no allies or neighbours. |
+  | Malta | skilled, no army | 57 (excluding loan receipts) | 47 | 16k treasury, owed 29k. |
+  | Luxembourg (landlocked) | AI | 36 | 43 | Rank reached by year 4, then **conquered** by about year 5: a failure case. |
+
+  At the start the top-20 income threshold is 84, rising to 225–460 by year 20.
+- **Campaigns:**
+  - Small commercial states earn well: Serbia (1 province, 76 a month, mostly trade and tolls) and Free Turkey (2 provinces, 93).
+  - **No state with three provinces or fewer reached the world's top 20 income.** "Extraordinarily wealthy" is possible in relative terms (top half, large treasuries), but it was not seen at the very top.
+
+### Rebellions and civil wars (`939d771`)
+- **Evidence, 40-year Europe, `ca20711`:**
+  - 68 revolts, median 3 provinces, largest 10 (16% of the parent);
+  - **no civil wars.**
+
+  Instrumentation showed why. National average morale below 30% happened 5 times in 25 years, and only 3 times together with the required strain. Broad regional despair was common, but 71 of 84 such checks fell during a war, which the rule did not count.
+- **In the code.** A civil war can now also start when a region holding 40% or more of the people is below 30% morale while the state is at war, worn out, under debt strain or without its capital. This path is slower (10% per check, against 25% for national despair). The other limits are unchanged: 16 or more provinces, a seat far from the capital, a group of at least 4, at most 45% of provinces, one civil war per ten years. Small revolts are untouched.
+- **Scenario.** A broad disaffected region rises against a state at war. The same region at peace and solvent does not rise. The size of the rising is bounded.
+- **Campaigns:**
+  - **Europe, 40 years:** 60 revolts and 3 civil wars.
+    - Germany lost the Republic of Paris: 32 provinces, peaking at 50. After 5 years it held 36 against Germany's 69.
+    - Ukraine lost Rostov, which grew from 8 to 35 provinces while Ukraine fell to 2.
+    - Poland lost Kyiv: 19 provinces, 44% of Poland.
+    - 27 of 41 new states were alive after 10 years.
+    - The largest nation's share of land fell from 22% to 12%.
+  - **World, 30 years:** 32 revolts and 7 civil wars, against 47 revolts and none before the change.
+    - Chile lost Córdoba: 22 provinces with 37 defecting units, peaking at 38.
+    - Thailand lost Guangzhou, from 10 provinces to a peak of 26.
+    - Ethiopia lost Khartoum: 20 provinces.
+    - Bolivia lost São Paulo: 10 provinces.
+
+    There were no errors and treasury drift was 0. The top-5 share of land was 0.30, against 0.31 before.
+- **Organic decline.** Empires shrank and fragmented through civil war, revolts and conquest, with no scripted collapse. Organisations rose and fell in membership; the World run ended with 18 organisations.
+
+### Defeat, features and saves
+Military rules, surrender and occupation are unchanged. The new rules apply equally to the player and the AI, apart from AI choices such as lending and army leanness. New state fields are created on demand, so older saves load. The regression suite passes 145 of 145, with 6 new scenarios.
+
+### Limitations
+- **The ledger counts loan principal repaid as income,** so a heavy lender's income figure is inflated. `tools/smallstate.mjs` reports income both with and without loan receipts.
+- **AI Malta hoards gold:** it has no one nearby it trusts enough to lend to.
+- **One seed per map,** and one browser run per build on a machine short of memory.
+- **The AI does not deliberately go to war to cancel its debts.** The repudiation risk is only priced into lenders' decisions.
+
+### Phase checklist
+- [x] Profile and exact optimisations (`de4e5d0`)
+- [x] Small-state commerce, credit, fed armies (`1ac725a`)
+- [x] Civil war from broad regional crisis (`939d771`)
+- [x] World and browser verification, this record (this commit)
