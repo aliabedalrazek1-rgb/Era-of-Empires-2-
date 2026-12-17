@@ -1018,7 +1018,7 @@ const RULES={incPop:.008,taxInc:[.6,1,1.4],taxMor:[.1,0,-.14],typeInc:[1,1.6,1.9
   morBase:.72,morCore:.08,morNonCore:-.25,morDist:.006,morDistMax:.25,morOE:.35,morOEMax:.45,morExh:.25,morStarve:.15,morDebt:.1,morGolden:.15,morVac:.1,morGarrison:.04,morOcc:.3,morRate:.15,
   coreDays:3650,coreGolden:1825,coreMor:.5,exhBase:.006,exhOcc:.05,exhLossMax:.05,exhDecay:.03,exhIncome:.12,aeDecay:.97,coalAE:18,coalMax:6,coalDays:3650,
   capitulate:.22,vacLoss:.25,vacDays:1825,goldenChance:.012,goldenDays:3650,civGold:2,resBase:1.6,mineBoost:.6,settleGold:4,settlePop:.05,settleMp:300,settleDays:25,
-  eventChance:.08,supCap:14,supPort:5,supCity:250000,supRange:1100,lowSup:.35,attrition:.004};
+  marketFee:.9,indPrice:.5,eventChance:.08,supCap:14,supPort:5,supCity:250000,supRange:1100,lowSup:.35,attrition:.004};
 function lostOrder(n,cost,what,kind){const g=addGold(n,Math.max(0,cost)*REFUND,'refund');if(n.id===player)addLog(`Work on ${what} was lost with the province. ${goldTxt(g)} gold was recovered.`,'bad')}
 
 /* ================= INDUSTRY & TECHNOLOGY ================= */
@@ -1110,11 +1110,15 @@ function* industrySteps(){
   const sup={iron:0,coal:0,oil:0,rubber:0},dem={iron:0,coal:0,oil:0,rubber:0};
   const fac=nations.map(()=>({civ:0,mil:0}));
   for(const n of nations)if(n.alive){n.resM={iron:0,coal:0,oil:0,rubber:0};n.useM={iron:0,coal:0,oil:0,rubber:0}}
-  for(let p=0;p<M.P;p++){const o=owner[p];if(o<0||!landP(p)||G.ctrl[p]!==o)continue;const n=nations[o];fac[o].civ+=G.civ[p];fac[o].mil+=G.mil[p];
+  const indF=new Float32Array(nations.length);
+  for(let p=0;p<M.P;p++){const o=owner[p];if(o<0||!landP(p)||G.ctrl[p]!==o)continue;const n=nations[o];fac[o].civ+=G.civ[p];fac[o].mil+=G.mil[p];if(G.type[p]===2)indF[o]+=G.civ[p];
     if(G.rsrc[p]>=0){const r=RES[G.rsrc[p]].k;const v=RULES.resBase*(1+G.mine[p]*RULES.mineBoost)*(1+tmods(o).mine+polOf(nations[o]).mine)*(.4+.6*G.mor[p]);n.resM[r]+=v;n.stock[r]+=v;sup[r]+=v}}
   yield;const oilUse=new Float64Array(nations.length);for(const d of G.divs)if(!d.dead)for(const k in OILU)if(d.comp[k])oilUse[d.nat]+=d.comp[k]*OILU[k];
   let k50=0;for(const n of nations){if(!n.alive||!n.stock)continue;if(++k50%50===0)yield;const id=n.id,m=tmods(id);n.fac=fac[id];
-    n.civGold=fac[id].civ*RULES.civGold*(1+m.civ)*(.4+.6*(n.avgMor||.7));addGold(n,n.civGold,'civ');
+    n.civGold=fac[id].civ*RULES.civGold*(1+m.civ)*(.4+.6*(n.avgMor||.7));
+    // factories in industrial districts sell manufactures: they earn more when iron and coal are dear and the nation has them
+    if(indF[id]){const pr=(G.price.iron+G.price.coal)/3.5,own=(n.stock.iron>5?.5:0)+(n.stock.coal>5?.5:0)+(n.blockade>=.5?-.3:0);n.civGold+=indF[id]*RULES.civGold*RULES.indPrice*pr*(.5+own)*(.4+.6*(n.avgMor||.7))}
+    addGold(n,n.civGold,'civ');
     // oil upkeep for motorised/armour
     const oil=oilUse[id];
     dem.oil+=oil;const og=Math.min(oil,n.stock.oil);n.stock.oil-=og;n.useM.oil+=og;n.oilShort=oil>0&&og<oil*.8;
@@ -1149,6 +1153,14 @@ function aiIndustry(n){const id=n.id;const f=factories(id);n.fac=f;
   if(rnd()<.15)autoLines(n);
   const net=n.inc-n.exp;
   if(n.gold>300+30*(f.civ+f.mil)&&net>5&&rnd()<(n.gold>2000?.7:.25)){const kind=f.civ<f.mil*1.4+2?'civ':'mil';const cand=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&G.civ[p]+G.mil[p]<slotsOf(p)&&!G.builds.some(b=>b.p===p&&(b.kind==='civ'||b.kind==='mil')));if(cand.length){cand.sort((a,b)=>G.pop[b]-G.pop[a]);build(id,cand[0],kind)}}
+  // commercial and industrial investment: ports, commercial and industrial districts where the trade and the factories are.
+  // Greedy, small or cautious governments lean to it; a weaker one misjudges where it pays
+  if(!G.enemies[id].size&&n.gold>350&&rnd()<.04+.12*persona(id).greed+(ownedProvs(id).length<=6?.08:0)){const P=persona(id);let best=null,bv=0;
+    for(const p of ownedProvs(id)){if(G.ctrl[p]!==id||G.builds.some(b=>b.p===p&&(SPEC[b.kind]!=null||b.kind==='port')))continue;const fl=G.tflow?G.tflow[p]:0;
+      if(M.pz[p]&&M.pz[p].length&&!G.port[p]){const v=1+Math.sqrt(fl)*.3+P.navalism;if(v>bv){bv=v;best=[p,'port']}}
+      if(G.type[p]!==1&&!(G.type[p]===2&&G.civ[p]>=2)&&!specWhy(p,'trade')){const v=Math.sqrt(fl)*.5+G.pop[p]*.002+(G.port[p]?1:0);if(v>bv){bv=v;best=[p,'trade']}}
+      if(G.type[p]!==2&&!(G.type[p]===1&&fl>25)&&!specWhy(p,'ind')){const v=G.civ[p]*.8+((n.stock.iron>5)+(n.stock.coal>5))*.5;if(v>bv){bv=v;best=[p,'ind']}}}
+    if(best&&bv+(hash01(id,G.day>>5,31)-.5)*(6-aiIQ(id))*.3>1.5&&n.gold>buildCost(best[0],best[1],id)+250)build(id,best[0],best[1])}
   if(n.gold>180&&rnd()<.2){const cand=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&G.rsrc[p]>=0&&G.mine[p]<3&&!G.builds.some(b=>b.p===p));if(cand.length)build(id,cand[(rnd()*cand.length)|0],'mine')}
   if(n.gold>120&&rnd()<.25){const cand=(G.provsOf[id]||[]).filter(p=>owner[p]===id&&!G.rail[p]&&[...M.nb[p]].some(q=>G.rail[q]&&owner[q]===id)&&!G.builds.some(b=>b.p===p&&b.kind==='rail'));if(cand.length)build(id,cand[(rnd()*cand.length)|0],'rail')}
   for(const r of RES){const s=n.stock[r.k];if(s>120)trade(id,r.k,-Math.round(s-80));else if(s<5&&n.gold>150&&(n.useM[r.k]>0||(r.k==='oil'&&n.oilShort)))trade(id,r.k,Math.min(25,Math.floor((n.gold-100)/G.price[r.k])))}}
@@ -1616,7 +1628,7 @@ function* daySteps(){if(G.vreq&&G.vreq.length)vreqTick();if(G.day%5===0)compactD
   // construction in a province its builder no longer owns is cancelled: half the cost is refunded (land given away voluntarily gives no refund)
   G.builds=G.builds.filter(b=>{if(owner[b.p]===b.nat)return true;if(nations[b.nat].alive)lostOrder(nations[b.nat],b.cost||buildCost(b.p,b.kind,b.nat),`the ${BNAME[b.kind].toLowerCase()} in ${M.prov.n[b.p]}`,'build');return false});
   for(const b of G.builds){const nn=nations[b.nat];const f=nn.fac?nn.fac.civ:0;b.days-=(1+Math.min(1.2,f*.03))*(1+tmods(b.nat).build)}
-  for(const b of G.builds.filter(b=>b.days<=0)){if(owner[b.p]===b.nat){const k=b.kind;if(k==='fort')G.fort[b.p]=Math.min(3,G.fort[b.p]+1);else if(k==='barracks')G.bar[b.p]=1;else if(k==='civ')G.civ[b.p]++;else if(k==='mil')G.mil[b.p]++;else if(k==='mine')G.mine[b.p]++;else if(k==='rail'){G.rail[b.p]=1;G.railDirty=true}else if(k==='port'){G.port[b.p]=1;portL=null}else if(k==='cbat')G.cbat[b.p]=Math.min(3,G.cbat[b.p]+1);else if(k==='air')G.abase[b.p]=Math.min(3,G.abase[b.p]+1);
+  for(const b of G.builds.filter(b=>b.days<=0)){if(owner[b.p]===b.nat){const k=b.kind;if(k==='fort')G.fort[b.p]=Math.min(3,G.fort[b.p]+1);else if(k==='barracks')G.bar[b.p]=1;else if(k==='civ')G.civ[b.p]++;else if(k==='mil')G.mil[b.p]++;else if(k==='mine')G.mine[b.p]++;else if(k==='rail'){G.rail[b.p]=1;G.railDirty=true}else if(k==='port'){G.port[b.p]=1;portL=null}else if(k==='cbat')G.cbat[b.p]=Math.min(3,G.cbat[b.p]+1);else if(k==='air')G.abase[b.p]=Math.min(3,G.abase[b.p]+1);else if(SPEC[k]!=null){G.type[b.p]=SPEC[k];if(G.comC)G.comC.day=-1}
     if(badgeShown(b.p))dirty=true;if(b.nat===player)addLog(`${BNAME[k]} finished in ${M.prov.n[b.p]}.`,'good')}}
   yield;researchDay();navyDay();seaTick();yield;navyTick();airDay();yield;
   G.builds=G.builds.filter(b=>b.days>0);
@@ -3825,11 +3837,25 @@ function aiEcon(n){const id=n.id,iq=aiIQ(id);if(polWhy(n))return;const war=G.ene
   if(w!==(n.pol||'bal'))setPolicy(id,w)}
 // ---- trade routes: both sides earn gold, and a short nation can buy a partner's surplus resources cheaply
 const routesOf=id=>(G.routes||[]).filter(r=>r.a===id||r.b===id);
-const routeCap=id=>Math.min(4,1+Math.floor((G.provsOf[id]||[]).length/10));
+/* Commercial capability, not size, decides how much trade a nation can carry and how much it earns from it: working
+   ports, railway junctions, the trade that already passes its land (a sea lane's harbour, an overland corridor), its
+   factories and its trade technology. A port city or an inland railway crossroads can carry more trade than a large
+   agrarian empire; a landlocked state earns from corridors and industry, a maritime one from its harbours. */
+function commerce(id){const c=G.comC||(G.comC={day:-1,m:new Map()});if(c.day!==G.day||c.ctl!==(G.ctrlV||0)){c.day=G.day;c.ctl=G.ctrlV||0;c.m.clear()}let v=c.m.get(id);if(v)return v;
+  let ports=0,rail=0,flow=0,civ=0,trade=0;for(const p of (G.provsOf[id]||[])){if(owner[p]!==id||G.ctrl[p]!==id)continue;if(G.port&&G.port[p])ports++;
+    if(G.rail&&G.rail[p]){let k=0;for(const q of M.nb[p])if(G.rail[q])k++;if(k>=3)rail++}flow+=G.tflow?G.tflow[p]:0;civ+=G.civ[p];if(G.type[p]===1)trade++}
+  const tech=tmods(id).trade||0;
+  v={slots:Math.min(3,ports)+Math.min(2,rail)+Math.min(2,Math.floor(civ/4))+Math.min(2,Math.floor(Math.sqrt(flow)/8))+Math.min(1,trade>>1),
+    mult:clamp(.7+.22*Math.min(3,ports)+.12*Math.min(3,rail)+.05*Math.min(6,civ)+.05*Math.min(6,trade)+Math.min(.5,Math.sqrt(flow)*.02)+tech,.7,2.2)};c.m.set(id,v);return v}
+const routeCap=id=>Math.min(8,1+commerce(id).slots+Math.floor(ownedProvs(id).length/12));
 const routeBetween=(a,b)=>(G.routes||[]).find(r=>(r.a===a&&r.b===b)||(r.a===b&&r.b===a));
-function routeYield(a,b){const A=nations[a],B=nations[b];const o=orgOf(a);return (o&&o.members.has(b)?1.2:1)*Math.min(Math.max(0,A.inc)*.25,.06*Math.sqrt(Math.max(0,A.inc)*Math.max(0,B.inc)))}
+// what a nation produces apart from trade itself (so trade cannot feed on its own earnings)
+const prodBase=id=>{const n=nations[id],L=n.ledL;return L?Math.max(0,(L.tax||0)+(L.civ||0)):Math.max(0,n.inc*.85)};
+// a route earns from both partners' production and the earner's commercial capability; a small trading state with a large partner
+// earns far more than its own size suggests, but never more than a share of what the partner produces
+function routeYield(a,b){const o=orgOf(a),Ab=prodBase(a),Bb=prodBase(b);return (o&&o.members.has(b)?1.2:1)*Math.min(Bb*.2+Ab*.25,.06*Math.sqrt(Ab*Bb)*commerce(a).mult)}
 function routeWhy(a,b){if(a===b||!nations[b].alive)return 'Not possible.';if(atWar(a,b))return 'You are at war.';if(routeBetween(a,b))return 'A route already exists.';
-  if(routesOf(a).length>=routeCap(a))return `You can have ${routeCap(a)} routes (more with more provinces).`;if(routesOf(b).length>=routeCap(b))return 'They have no free route slot.';return null}
+  if(routesOf(a).length>=routeCap(a))return `You can have ${routeCap(a)} routes. Ports, railway junctions, factories, trade passing your land and commercial districts add more.`;if(routesOf(b).length>=routeCap(b))return 'They have no free route slot.';return null}
 function openRoute(a,b){tradeAccessCache=null;G.routes=G.routes||[];G.routes.push({a,b,since:G.day});addRel(a,b,8);if(a===player||b===player)addLog(`Trade route opened between ${cref(nations[a])} and ${cref(nations[b])}.`,'good');dirty=true}
 function closeRoute(r,why){tradeAccessCache=null;G.routes=G.routes.filter(x=>x!==r);if(r.a===player||r.b===player)addLog(`Trade route between ${cref(nations[r.a])} and ${cref(nations[r.b])} ended: ${why}.`,'bad')}
 function routeAccepts(a,b){const A=nations[a],B=nations[b];if(rel(b,a)<-5)return {ok:false,why:'relations are too poor'};if(B.inc<A.inc*.12&&aiIQ(b)>=2)return {ok:false,why:'it sees too little to gain'};
@@ -3838,8 +3864,11 @@ function aiTrade(n){const id=n.id;if(!diploTurn(n))return;
   // close borders to the trade of a bitter enemy whose routes cross our land; reopen once relations mend
   const nt=G.noTransit&&G.noTransit[id];if(nt)for(const x of [...nt])if(!nations[x].alive||rel(id,x)>-20)toggleTransit(id,x);
   for(const r of G.routes||[]){if(r.via!=='land'||!r.pv||r.a===id||r.b===id)continue;if(!r.pv.some(p=>G.ctrl[p]===id))continue;for(const x of [r.a,r.b])if(rel(id,x)<-60&&!G.noTransit?.[id]?.has(x)){toggleTransit(id,x);tally('closeTransit')}}
-  if(rnd()>.08||routesOf(id).length>=routeCap(id))return;let best=-1,bv=-1;
-  for(const y of new Set([...neighbours(id),...n.allies,...protectorCands(id)])){if(!nations[y].alive||routeWhy(id,y)||rel(id,y)<5||(y===player?G.pending||G.day-(n.tradeAsk??-999)<365:!routeAccepts(id,y).ok)||!routeAccepts(y,id).ok)continue;const v=routeYield(id,y)+rel(id,y)*.05;if(v>bv){bv=v;best=y}}
+  // a free route slot is worth filling when a partner would bring real gold; a sharper government looks more often and further
+  if(routesOf(id).length>=routeCap(id)||rnd()>.12+.06*aiIQ(id))return;let best=-1,bv=1;
+  const cands=new Set([...neighbours(id),...n.allies,...protectorCands(id)]);
+  if(hasSeaAccess(id)){const big=G.bigEcon&&G.bigEcon.day===G.day?G.bigEcon.l:(G.bigEcon={day:G.day,l:nations.filter(x=>x.alive&&hasSeaAccess(x.id)).sort((x,y)=>prodBase(y.id)-prodBase(x.id)).slice(0,8).map(x=>x.id)}).l;for(const y of big)if(y!==id)cands.add(y)}
+  for(const y of cands){if(!nations[y].alive||routeWhy(id,y)||rel(id,y)<5||(y===player?G.pending||G.day-(n.tradeAsk??-999)<365:!routeAccepts(id,y).ok)||!routeAccepts(y,id).ok)continue;const v=routeYield(id,y)+rel(id,y)*.05;if(v>bv){bv=v;best=y}}
   if(best===player&&player>=0){
     n.tradeAsk=G.day;G.pending=true;running=false;syncSpeed();
     modal('Trade proposal',`<p>${esc(cref(n))} proposes a trade route. Both sides earn gold when the route is open. It uses one route slot.</p>`,[
@@ -3905,6 +3934,10 @@ function* tradeSteps(){const P=M.P;if(!G.tflow||G.tflow.length!==P)G.tflow=new F
     if(tw){const pool=tot*tollShare;for(const [o,w] of tr){const v=pool*w/tw;addGold(nations[o],v,'toll');G.tollIn[o]=(G.tollIn[o]||0)+v}}
     for(const p of r.pv)G.tflow[p]+=tot;if(r.via==='sea')for(const p of laneStraits(r.zs))G.tflow[p]+=tot;
     if(old&&old!==r.via)tally('tradeReroute')}
+  // markets and harbours in commercial districts take fees from the goods that pass them, whoever's trade it is: a busy
+  // crossroads or a harbour on a sea lane prospers, and loses it when wars or closed borders send the trade elsewhere
+  {const fee=new Float64Array(nations.length);for(let p=0;p<P;p++){const f=G.tflow[p];if(f<1||G.type[p]!==1)continue;const o=G.ctrl[p];if(o<0||owner[p]!==o)continue;fee[o]+=Math.sqrt(f)*RULES.marketFee*(.4+.6*G.mor[p])}
+    for(const n of nations)if(n.alive&&fee[n.id]>0)addGold(n,fee[n.id],'toll')}
   tradeAccessCache=null}
 let tradeAccessCache=null;
 // how well connected a nation is to the market: open routes, a coast with ports
@@ -4066,10 +4099,16 @@ function aiMil(n){
 function recruitCost(type,count,id){const b=BT[type];const m=id!=null&&nations[id].mods?nations[id].mods:{infCost:0};return {gold:b.cost*count*(type==='inf'?1-m.infCost:1),mp:b.mp*count,days:b.days+Math.round(count*1.5),eq:eqNeed(type,count)}}
 function recruitErr(id,type,count){const n=nations[id],c=recruitCost(type,count,id);if(!unitOK(type,id))return BT[type].n+' needs research first.';if(n.gold<c.gold)return `Not enough gold: need ${Math.ceil(c.gold)}.`;if(n.mp<c.mp)return 'Not enough manpower.';for(const e in c.eq)if((n.eq?n.eq[e]:0)<c.eq[e])return `Not enough ${EQ[e].n.toLowerCase()}: need ${Math.ceil(c.eq[e])}, have ${Math.floor(n.eq[e])}. Produce more in the Industry tab.`;return null}
 function recruit(id,type,count,prov){const n=nations[id],c=recruitCost(type,count,id);if(count<1||recruitErr(id,type,count))return false;addGold(n,-c.gold,'recruit');n.mp-=c.mp;for(const e in c.eq)n.eq[e]-=c.eq[e];n.queue.push({type,count,days:c.days,prov});return true}
-const BNAME={fort:'Fort',barracks:'Barracks',civ:'Civilian factory',mil:'Military factory',mine:'Mine',rail:'Railway',port:'Port',cbat:'Coastal battery'};const BDAYS={fort:120,barracks:90,civ:180,mil:180,mine:120,rail:60,port:120,cbat:150};
-const BCOST={fort:45,barracks:70,civ:120,mil:140,mine:60,rail:30,port:80,cbat:70,air:90},BLEVEL={fort:3,mine:3,cbat:3,air:3}; // levelled buildings cost base x (current level + 1)
+const BNAME={fort:'Fort',barracks:'Barracks',civ:'Civilian factory',mil:'Military factory',mine:'Mine',rail:'Railway',port:'Port',cbat:'Coastal battery',trade:'Commercial district',ind:'Industrial district',farm:'Return to farmland'};const BDAYS={fort:120,barracks:90,civ:180,mil:180,mine:120,rail:60,port:120,cbat:150,trade:360,ind:360,farm:120};
+const SPEC={trade:1,ind:2,farm:0};
+// what a province needs to be turned into a commercial or industrial district
+function specWhy(p,kind){const t=SPEC[kind];if(G.type[p]===t)return 'This province already has that character.';if(kind==='farm')return null;
+  if(kind==='trade'){let rk=0;for(const q of M.nb[p])if(G.rail[q])rk++;if(!(G.port&&G.port[p])&&!(G.rail[p]&&rk>=2)&&!((G.tflow?G.tflow[p]:0)>=6)&&!(M.rivPairs&&[...M.nb[p]].some(q=>riverBetween(p,q))&&G.rail[p]))return 'A commercial district needs a port, a railway junction, a river with a railway, or trade already passing.';return null}
+  const ci=M.prov.city[p],cp=ci>=0?M.cities[ci][3]:0;if(!G.rail[p])return 'An industrial district needs a railway.';if(cp<120000&&G.civ[p]+G.mil[p]<2)return 'An industrial district needs a city or at least two factories.';return null}
+const BCOST={fort:45,barracks:70,civ:120,mil:140,mine:60,rail:30,port:80,cbat:70,air:90,trade:180,ind:220,farm:40},BLEVEL={fort:3,mine:3,cbat:3,air:3}; // levelled buildings cost base x (current level + 1)
 const buildCost=(p,kind,id)=>kind==='cbat'?BCOST.cbat*((G.cbat?G.cbat[p]:0)+1):kind==='air'?BCOST.air*((G.abase?G.abase[p]:0)+1):kind==='fort'?BCOST.fort*(G.fort[p]+1):kind==='mine'?BCOST.mine*(G.mine[p]+1):kind==='rail'?Math.round(BCOST.rail*(1-(id!=null?tmods(id).railCost:0))):BCOST[kind];
 function buildErr(id,p,kind){const n=nations[id],c=buildCost(p,kind,id);if(G.builds.some(b=>b.p===p&&b.kind===kind))return `A ${BNAME[kind].toLowerCase()} is already being built here.`;
+  if(SPEC[kind]!=null){if(G.builds.some(b=>b.p===p&&SPEC[b.kind]!=null))return 'This province is already being changed.';const w=specWhy(p,kind);if(w)return w;if(n.gold<c)return `Not enough gold: you need ${c}, you have ${Math.floor(n.gold)}.`;return null}
   if((kind==='civ'||kind==='mil')&&G.civ[p]+G.mil[p]+G.builds.filter(b=>b.p===p&&(b.kind==='civ'||b.kind==='mil')).length>=slotsOf(p))return 'No free factory space in this province. Bigger cities have more space.';
   if(kind==='mine'&&(G.rsrc[p]<0||G.mine[p]>=3))return G.rsrc[p]<0?'This province has no resource to mine.':'The mine is already at its highest level.';if(kind==='rail'&&G.rail[p])return 'This province already has a railway.';if(kind==='port'&&(!M.pz[p]||!M.pz[p].length))return 'Only coastal provinces can have a port.';if(kind==='port'&&G.port[p])return 'This province already has a port.';if(kind==='cbat'&&(!M.pz[p]||!M.pz[p].length))return 'Only coastal provinces can have a coastal battery.';if(kind==='cbat'&&G.cbat[p]>=3)return 'The coastal battery is already at its highest level.';if(kind==='air'&&!planeOK('ftr',id))return 'Airbases need the technology Military aviation.';if(kind==='air'&&G.abase[p]>=3)return 'The airbase is already at its highest level.';if(n.gold<c)return `Not enough gold: you need ${c}, you have ${Math.floor(n.gold)}.`;return null}
 function build(id,p,kind){if(buildErr(id,p,kind))return false;const n=nations[id],c=buildCost(p,kind,id);addGold(n,-c,'build');G.builds.push({nat:id,p,kind,days:BDAYS[kind],cost:c});return true}
@@ -4482,7 +4521,7 @@ function infoProv(host){
     if(o===player&&G.ctrl[p]===player){const bf=G.builds.find(b=>b.p===p&&b.kind==='fort'),bb=G.builds.find(b=>b.p===p&&b.kind==='barracks');
       if(bf)r.append(btn(`Fort under construction · ${Math.ceil(bf.days)} days`,null,'',true));else if(G.fort[p]<3)r.append(btn(`Build fort (${buildCost(p,'fort')} gold)`,()=>{const e=buildErr(player,p,'fort');if(e)toast(e,'bad');else{build(player,p,'fort');toast(`Fort ordered in ${M.prov.n[p]}, ready in 120 days.`,'good');dirty=true}renderInfo()}));
       if(bb)r.append(btn(`Barracks under construction · ${Math.ceil(bb.days)} days`,null,'',true));else if(!G.bar[p])r.append(btn('Build barracks (70 gold)',()=>{const e=buildErr(player,p,'barracks');if(e)toast(e,'bad');else{build(player,p,'barracks');toast(`Barracks ordered in ${M.prov.n[p]}, ready in 90 days.`,'good');dirty=true}renderInfo()}));
-      if(G.civ[p]+G.mil[p]<slotsOf(p)||G.builds.some(b=>b.p===p&&(b.kind==='civ'||b.kind==='mil'))){r.append(buildBtn(p,'civ'),buildBtn(p,'mil'))}if(G.rsrc[p]>=0&&G.mine[p]<3)r.append(buildBtn(p,'mine'));if(!G.rail[p])r.append(buildBtn(p,'rail'));if(M.pz[p]&&M.pz[p].length&&!G.port[p])r.append(buildBtn(p,'port'));if(M.Z&&M.pz[p]&&M.pz[p].length&&G.cbat[p]<3)r.append(buildBtn(p,'cbat'));if(planeOK('ftr',player)&&G.abase[p]<3)r.append(buildBtn(p,'air'));
+      if(G.civ[p]+G.mil[p]<slotsOf(p)||G.builds.some(b=>b.p===p&&(b.kind==='civ'||b.kind==='mil'))){r.append(buildBtn(p,'civ'),buildBtn(p,'mil'))}if(G.rsrc[p]>=0&&G.mine[p]<3)r.append(buildBtn(p,'mine'));if(!G.rail[p])r.append(buildBtn(p,'rail'));if(M.pz[p]&&M.pz[p].length&&!G.port[p])r.append(buildBtn(p,'port'));for(const k of ['trade','ind','farm'])if(G.type[p]!==SPEC[k]&&(k!=='farm'||G.type[p]!==0)&&!specWhy(p,k))r.append(buildBtn(p,k));if(M.Z&&M.pz[p]&&M.pz[p].length&&G.cbat[p]<3)r.append(buildBtn(p,'cbat'));if(planeOK('ftr',player)&&G.abase[p]<3)r.append(buildBtn(p,'air'));
       if(G.bar[p])r.append(btn('Recruit here',()=>{G.recruitAt=p;selDivs.clear();selBattle=null;setTab('army');const h=$('recruitBox');if(h){h.scrollIntoView({block:'start',behavior:'smooth'});h.classList.add('flash')}toast(`Choose units to train in ${M.prov.n[p]}.`,'good')}))}
     if(o===player&&G.ctrl[p]===player&&!G.over)r.append(btn('Give up land…',()=>giveLandModal(p),'',false,'Give this province to another nation, or release it as a new nation'));
     if(o===player&&G.ctrl[p]===player&&!G.over)r.append(btn('Sell land…',()=>landModal(p,'sell'),'',false,'Offer this province to another nation for a price'));
@@ -4502,7 +4541,7 @@ function infoNation(host){
     host.append(el('div','hintline','Low tax raises morale; high tax raises gold but lowers morale.'));
     host.append(el('h3','','Economic policy'));const pg=el('div','seg');const pw=polWhy(n);for(const k in POLICY){const b=btn(POLICY[k].n,()=>{if((n.pol||'bal')===k)return;const w=polWhy(n);if(w)return toast(w,'bad');setPolicy(player,k);renderInfo()},(n.pol||'bal')===k?'on':'');b.title=POLICY[k].d;pg.append(b)}host.append(pg,el('div','hintline',polOf(n).d+(pw?' '+pw:' You can change it once a year.')));
     host.append(el('h3','','Trade routes'));{const rs=routesOf(id);if(!rs.length)host.append(el('div','hintline','No routes yet. Open them from another nation’s Diplomacy panel. Each route gives both sides gold and lets a short nation buy surplus resources cheaply.'));
-      for(const r of rs){const o=r.a===id?r.b:r.a;const y=r.a===id?r.y:r.y2;kv(host,cref(nations[o]),r.blk?'cut: no open path (war or blockade on the way)':'+'+(y||0).toFixed(1)+' gold/month · '+(r.via==='sea'?'by sea':'overland')+(r.eff?' · '+Math.round(r.eff*100)+'% after distance':''),r.blk?'bad':'good')}host.append(el('div','hintline',`Routes: ${rs.length} of ${routeCap(id)} (more provinces give more slots). See them on the Trade map mode.`))
+      for(const r of rs){const o=r.a===id?r.b:r.a;const y=r.a===id?r.y:r.y2;kv(host,cref(nations[o]),r.blk?'cut: no open path (war or blockade on the way)':'+'+(y||0).toFixed(1)+' gold/month · '+(r.via==='sea'?'by sea':'overland')+(r.eff?' · '+Math.round(r.eff*100)+'% after distance':''),r.blk?'bad':'good')}host.append(el('div','hintline',`Routes: ${rs.length} of ${routeCap(id)} (ports, railway junctions, factories, passing trade and commercial districts give more). See them on the Trade map mode.`))
       const ti=G.tollIn&&G.tollIn[id];if(ti)kv(host,'Transit tolls','+'+ti.toFixed(1)+' gold/month from trade crossing your land and straits','good')}
     return}
   const r=rel(player,id);kv(host,'Relations with you',(r>0?'+':'')+Math.round(r),r<-20?'bad':r>20?'good':'');if(G.fog&&id!==player&&!friendly(player,id)&&!spied(player,id))kv(host,'Army strength','Unknown · estimate '+fmt(Math.round(seenArmyPower(player,id)))+' (yours '+fmt(Math.round(armyPower(player)))+')');else kv(host,'Army strength',fmt(Math.round(armyPower(id)))+' (yours '+fmt(Math.round(armyPower(player)))+')');

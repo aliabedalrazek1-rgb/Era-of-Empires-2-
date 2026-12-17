@@ -8,7 +8,7 @@ const { E, flush } = await boot({
 });
 function scenario(name, body) {
   // every scenario draws from its own fixed random stream, so one scenario cannot change what the next one sees
-  E('Math.random=((s)=>()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296})(12345)');
+  E('Math.random=((s)=>()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296})(12345);__reseed(1)'); // rnd() keeps the harness stream it was bound to at load: restart it too, on a seed of its own so the two streams are not the same sequence
   E('G=null;scenarioToday();rebuildOwnership();player=nations.find(n=>n.alive).id;initGame();indexDivs(true)');
   flush();
   const result = E(`(()=>{
@@ -882,6 +882,40 @@ scenario('recovery rules: debt weighs by its size, a government without barracks
   A.gold=500;A.avgMor=.12;A.tax=1;if(aiTax(A)===2)return 'squeeze';A.avgMor=.75;
   for(const p of G.provsOf[a])G.bar[p]=0;G.builds=G.builds.filter(x=>x.nat!==a);A.gold=400;aiMonth(A);
   return G.builds.some(x=>x.nat===a&&x.kind==='barracks')||'nobarracks'`);
+
+// ---- small-state prosperity: trade capacity, route yield, specialisation ----
+const CM=`const fresh=()=>{G.comC=null};const mine=id=>ownedProvs(id).filter(p=>G.ctrl[p]===id&&landP(p));`;
+scenario('trade capacity: ports, railway junctions and factories add route slots for any state, coastal or landlocked; size adds one slot per twelve provinces',`${CM}
+  const S=nations.find(n=>n.alive&&n.overlord<0&&mine(n.id).length>=4&&mine(n.id).length<12&&mine(n.id).some(p=>M.pz[p]&&M.pz[p].length));const s=S.id;
+  const pa=mine(s);for(const p of pa){G.port[p]=0;G.rail[p]=0;G.civ[p]=0;G.type[p]=0}if(G.tflow)G.tflow.fill(0);fresh();
+  const bare=routeCap(s),slots0=commerce(s).slots;
+  const coast=pa.filter(p=>M.pz[p]&&M.pz[p].length).slice(0,3);for(const p of coast)G.port[p]=1;fresh();const withPorts=routeCap(s);
+  for(const p of coast)G.port[p]=0;
+  // a landlocked hub: a railway province with at least three railway neighbours, and factories
+  let hub=-1;for(const p of pa){const nb=[...M.nb[p]].filter(q=>landP(q));if(nb.length>=3){hub=p;G.rail[p]=1;for(const q of nb)G.rail[q]=1;break}}
+  G.civ[pa[0]]+=4;fresh();const inland=commerce(s);
+  return bare===1&&slots0===0&&withPorts===bare+coast.length&&inland.slots>=2&&inland.mult>1&&routeCap(s)>bare||JSON.stringify({bare,withPorts,coast:coast.length,inland,hub})`);
+scenario('route yield: a small trader with a large partner earns far more than its own size, bounded by what the partner produces; trade does not feed on itself',`${CM}
+  for(const p of mine(a)){G.port[p]=0;G.rail[p]=0;G.civ[p]=0;G.type[p]=0}if(G.tflow)G.tflow.fill(0);fresh();A.ledL={tax:8,civ:0,trade:500};B.ledL={tax:500,civ:100};C.ledL={tax:500,civ:100};
+  const small=routeYield(a,b),big=routeYield(c,b);
+  // the earner's own trade income is not part of its base
+  A.ledL.trade=0;const same=routeYield(a,b);
+  // more commercial capability earns more, never past the partner's share
+  for(const p of mine(a).slice(0,3))G.port[p]=1;fresh();const rich=routeYield(a,b);
+  return small/8>big/600&&Math.abs(same-small)<1e-9&&rich>small&&rich<=600*.2+8*.25+1e-9||JSON.stringify({small,big,rich})`);
+scenario('specialisation: a commercial district needs a port, junction or passing trade; it costs gold, takes a year, changes the province, and conquest loses it for a partial refund',`${CM}
+  const pa=mine(a);for(const p of pa){G.rail[p]=0;G.port[p]=0}if(G.tflow)G.tflow.fill(0);G.builds=[];A.gold=1000;
+  const p=pa.find(q=>M.pz[q]&&M.pz[q].length)??pa[0];G.type[p]=0;
+  if(!specWhy(p,'trade'))return 'needs nothing';if(build(a,p,'trade'))return 'built bare';
+  G.port[p]=1;const g0=A.gold;if(!build(a,p,'trade'))return buildErr(a,p,'trade');if(Math.abs(g0-A.gold-BCOST.trade)>1e-6)return 'cost';
+  if(build(a,p,'ind')||build(a,p,'farm'))return 'two at once';
+  const bd=G.builds.find(x=>x.p===p&&x.kind==='trade');if(bd.days<300)return 'too fast';bd.days=1;dayTick();
+  if(G.type[p]!==1)return 'type '+G.type[p];
+  // industrial: needs a railway and a city or factories
+  const q=pa.find(x=>x!==p&&G.type[x]!==2);G.civ[q]=0;G.mil[q]=0;G.rail[q]=0;if(!specWhy(q,'ind'))return 'ind needs nothing';
+  G.rail[q]=1;G.civ[q]=2;A.gold=1000;if(!build(a,q,'ind'))return buildErr(a,q,'ind');
+  const g1=A.gold;owner[q]=b;G.ctrl[q]=b;rebuildOwnership();dayTick();
+  return !G.builds.some(x=>x.p===q)&&A.gold>g1&&A.gold<g1+BCOST.ind&&G.type[q]!==2||JSON.stringify({g1,g:A.gold,t:G.type[q]})`);
 
 // the two-year campaign runs last: it changes shared state that later scenarios would inherit
 scenario('fast lookups equal plain searches through two years of wars, subjects and collapses',PLAIN+`

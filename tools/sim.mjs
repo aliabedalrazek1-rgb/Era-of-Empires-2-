@@ -113,7 +113,8 @@ export async function boot(opts) {
     },
     indexedDB: undefined,
   };
-  const draw = mulberry32(opts.seed); let draws = 0; ctx.Math.random = () => { draws++; return draw() };
+  let draw = mulberry32(opts.seed); let draws = 0; ctx.Math.random = () => { draws++; return draw() };
+  ctx.__reseed = s => { draw = mulberry32(s) }; // rnd is bound to this stream at load: lets a caller restart it
   Object.defineProperty(ctx, '__draws', { get: () => draws });
   ctx.window = ctx; ctx.globalThis = ctx; ctx.self = ctx;
   vm.createContext(ctx);
@@ -328,6 +329,12 @@ export async function run(opts) {
     geo: S.geoReport(),
     dipLog: E('JSON.stringify(G.dipLog||[])'),
     tally: E('JSON.stringify(G.tally||{})'),
+    // read-only: province specialisation, routes, and the richest small states (6 provinces or fewer) by income per province
+    commerce: E(`JSON.stringify((()=>{const t=[0,0,0];for(let p=0;p<M.P;p++)if(owner[p]>=0&&landP(p))t[G.type[p]]++;
+      const al=nations.filter(n=>n.alive&&G.provsOf[n.id].length),rk=al.slice().sort((x,y)=>y.inc-x.inc).map(n=>n.id);
+      const small=al.filter(n=>G.provsOf[n.id].length<=6).map(n=>{const L=n.ledL||{};return {name:n.name,provs:G.provsOf[n.id].length,inc:Math.round(n.inc),rank:rk.indexOf(n.id)+1,
+        trade:Math.round(L.trade||0),toll:Math.round(L.toll||0),civ:Math.round(L.civ||0),tax:Math.round(L.tax||0),routes:(G.routes||[]).filter(r=>r.a===n.id||r.b===n.id).length}}).sort((x,y)=>y.inc/y.provs-x.inc/x.provs).slice(0,6);
+      return {farm:t[0],trade:t[1],ind:t[2],routes:(G.routes||[]).length,small}})())`),
     plans: E('JSON.stringify((G.planLog||[]).slice(0,400).map(x=>[x[0],nations[x[1]].name,x[2],x[3]]))'),
     final: S.yearly[S.yearly.length - 1] || null,
     yearly: S.yearly,
