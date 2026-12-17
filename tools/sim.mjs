@@ -187,6 +187,73 @@ const METRIC_FNS = `
     for(const n of nations){ if(!S.born.has(n.id)) S.born.set(n.id, {day:G.day, init:(G.provsOf[n.id]||[]).length, max:0, dead:null, initial: G.day<2}) }
     for(const n of nations){ const b=S.born.get(n.id); const pv=(G.provsOf[n.id]||[]).length; if(pv>b.max) b.max=pv; if(!n.alive && b.dead===null) b.dead=G.day }
   };
+  // ---- geopolitical evolution: rebellions, collapse and recovery, concentration (read-only, no random numbers) ----
+  S.reb = []; S.track = new Map(); S.conc = []; S.incTop = [];
+  S.hookBreakaway = function(){
+    if (typeof breakaway !== 'function') return;
+    const orig = breakaway;
+    breakaway = function(from, provs, name, why, ...rest){
+      const before = (G.provsOf[from]||[]).filter(p=>owner[p]===from).length, pPow = Math.round(armyPower(from));
+      const r = orig(from, provs, name, why, ...rest);
+      if (r && r.R && S.reb.length < 2000) S.reb.push({ day:G.day, why, parent:from, id:r.R.id, restored: !!rest[0], provs:provs.length, parentProvs:before, share:+(provs.length/Math.max(1,before)).toFixed(3),
+        def:r.def||0, lev:r.lev||0, powR:Math.round(armyPower(r.R.id)), powP:pPow, peak:provs.length, peakInc:0, at1:null, at5:null, at10:null, dead:null });
+      return r;
+    };
+  };
+  const powOf = id => { let s=0; for (const d of G.divs) if (!d.dead && d.nat===id) s+=d.st.n; return s };
+  S.trackGeo = function(){
+    const alive = nations.filter(n=>n.alive);
+    for (const r of S.reb){ const n=nations[r.id]; if (r.dead!==null && !n.alive) continue; if (!n.alive){ r.dead=G.day; continue } if (r.dead!==null) r.back=G.day;
+      const pv=(G.provsOf[r.id]||[]).length; if (pv>r.peak) r.peak=pv; if ((n.inc||0)>r.peakInc) r.peakInc=Math.round(n.inc||0);
+      const age=G.day-r.day, snap=()=>({prov:pv, inc:Math.round(n.inc||0), units:powOf(r.id), parentProv:nations[r.parent].alive?(G.provsOf[r.parent]||[]).length:0});
+      if (r.at1===null && age>=365) r.at1=snap(); if (r.at5===null && age>=1826) r.at5=snap(); if (r.at10===null && age>=3652) r.at10=snap() }
+    // collapse and recovery of every nation that once held at least 5 provinces
+    for (const n of nations){ let t=S.track.get(n.id); const pv=n.alive?(G.provsOf[n.id]||[]).length:0, inc=n.alive?(n.inc||0):0;
+      if (!t){ if (!n.alive) continue; t={peak:pv, peakInc:inc, peakDay:G.day, col:null, trough:null, troughInc:null, died:null, back:null}; S.track.set(n.id,t) }
+      if (n.alive && t.died!==null && t.back===null) t.back=G.day;
+      if (!n.alive){ if (t.died===null) t.died=G.day; continue }
+      if (pv>t.peak && t.col===null){ t.peak=pv; t.peakDay=G.day } if (inc>t.peakInc && t.col===null) t.peakInc=inc;
+      if (t.col===null && t.peak>=5 && pv<=t.peak*.4){ t.col=G.day; t.trough=pv; t.troughInc=inc; t.colGold=Math.round(n.gold); t.colMor=+(n.avgMor||0).toFixed(2) }
+      if (t.col!==null){ if (pv<t.trough) t.trough=pv; if (inc<t.troughInc) t.troughInc=inc; t.maxAfter=Math.max(t.maxAfter||0,pv); t.maxIncAfter=Math.max(t.maxIncAfter||0,inc) } }
+  };
+  S.yearGeo = function(){
+    const alive=nations.filter(n=>n.alive), pv=alive.map(n=>(G.provsOf[n.id]||[]).length).sort((a,b)=>b-a), tot=pv.reduce((s,x)=>s+x,0)||1;
+    const hhi=pv.reduce((s,x)=>s+(x/tot)*(x/tot),0);
+    // a power counts with its vassals for the bloc measure
+    const bloc=new Map(); for (const n of alive){ const l=n.overlord>=0&&n.subType==='vassal'?n.overlord:n.id; bloc.set(l,(bloc.get(l)||0)+(G.provsOf[n.id]||[]).length) }
+    const bl=[...bloc.values()].sort((a,b)=>b-a);
+    const byInc=alive.slice().sort((a,b)=>(b.inc||0)-(a.inc||0)), top10=byInc.slice(0,10).map(n=>n.id), top20=byInc.slice(0,20);
+    S.incTop.push(top10);
+    const prev=S.incTop.length>10?S.incTop[S.incTop.length-11]:null;
+    const smallTop20=top20.filter(n=>(G.provsOf[n.id]||[]).length<=3).map(n=>n.name+':'+(G.provsOf[n.id]||[]).length+'p:'+Math.round(n.inc||0));
+    S.conc.push({ year:1900+Math.floor(G.day/365.25), top1:+(pv[0]/tot).toFixed(3), top3:+((pv[0]+(pv[1]||0)+(pv[2]||0))/tot).toFixed(3), bloc1:+(bl[0]/tot).toFixed(3), hhi:+hhi.toFixed(4),
+      top10Turn10y: prev? top10.filter(x=>!prev.includes(x)).length : null, smallTop20, orgMax:Math.max(0,...(G.orgs||[]).map(o=>o.members.size)),
+      exiles:nations.filter(n=>!n.alive&&n.exile).length });
+  };
+  S.geoReport = function(){
+    const rs=S.reb, sz=rs.map(r=>r.provs).sort((a,b)=>a-b), q=f=>sz.length?sz[Math.min(sz.length-1,Math.floor(sz.length*f))]:0;
+    const surv=k=>rs.filter(r=>r[k]!==null&&r[k]!==undefined).length;
+    const ofAge=y=>rs.filter(r=>G.day-r.day>=y*365);
+    const alive=y=>ofAge(y).filter(r=>r.dead===null||r.dead-r.day>=y*365).length;
+    const tiers={tracked:0,collapsed:0,died:0,diedAfterCollapse:0,stabilised:0,partial:0,restored:0,peakAgain80:0,surpassed:0,stagnant:0};
+    const cases=[];
+    for (const [id,t] of S.track){ tiers.tracked++; if (t.col===null){ continue } tiers.collapsed++; const n=nations[id];
+      const pv=n.alive?(G.provsOf[id]||[]).length:0, inc=n.alive?(n.inc||0):0;
+      if (t.died!==null && t.back===null){ tiers.diedAfterCollapse++; } else if (t.back!==null) tiers.restored++;
+      if (n.alive){ const net=(n.inc||0)-(n.exp||0); if (net>0 && (n.avgMor||0)>.4) tiers.stabilised++;
+        if (pv>=t.trough*1.5+1 || inc>=t.peakInc*.5) tiers.partial++; if (pv>=t.peak*.8) tiers.peakAgain80++; if (pv>t.peak) tiers.surpassed++;
+        if (pv<=t.trough+1 && inc<t.peakInc*.3) tiers.stagnant++ }
+      if (cases.length<40) cases.push({name:n.name, peak:t.peak, trough:t.trough, end:pv, peakInc:Math.round(t.peakInc), endInc:Math.round(inc), colYear:1900+Math.floor(t.col/365.25), alive:n.alive, back:t.back!==null}) }
+    tiers.died=[...S.track.values()].filter(t=>t.died!==null&&t.back===null).length;
+    return { revolts: rs.filter(r=>r.why==='revolt').length, civil: rs.filter(r=>r.why==='civil').length, restorations: rs.filter(r=>r.restored).length,
+      sizeMedian:q(.5), sizeP90:q(.9), sizeMax:q(1), shareMedian: (()=>{const s=rs.map(r=>r.share).sort((a,b)=>a-b);return s.length?s[s.length>>1]:0})(), shareMax:Math.max(0,...rs.map(r=>r.share)),
+      defMedian:(()=>{const s=rs.map(r=>r.def).sort((a,b)=>a-b);return s.length?s[s.length>>1]:0})(), levMedian:(()=>{const s=rs.map(r=>r.lev).sort((a,b)=>a-b);return s.length?s[s.length>>1]:0})(),
+      powRatioMedian:(()=>{const s=rs.map(r=>r.powR/Math.max(1,r.powP)).sort((a,b)=>a-b);return s.length?+s[s.length>>1].toFixed(2):0})(),
+      alive1y:alive(1)+'/'+ofAge(1).length, alive5y:alive(5)+'/'+ofAge(5).length, alive10y:alive(10)+'/'+ofAge(10).length,
+      grew:rs.filter(r=>r.peak>r.provs).length, reached20:rs.filter(r=>r.peak>=20).length, outgrewParent:rs.filter(r=>r.at10&&r.at10.prov>r.at10.parentProv).length,
+      biggest: rs.slice().sort((a,b)=>b.peak-a.peak).slice(0,8).map(r=>({name:nations[r.id].name,from:nations[r.parent].name,why:r.why,year:1900+Math.floor(r.day/365.25),start:r.provs,share:r.share,peak:r.peak,alive:nations[r.id].alive,def:r.def,lev:r.lev,at5:r.at5})),
+      tiers, collapseCases:cases, conc:S.conc };
+  };
   return S;
 })()
 `;
@@ -223,7 +290,7 @@ export async function run(opts) {
   const days = Math.round(opts.years * 365.25);
   const t0 = performance.now();
   let err = null;
-  S.trackBirths();
+  S.trackBirths(); S.hookBreakaway();
   const goldSum = () => E('nations.reduce((s,n)=>s+(isFinite(n.gold)?n.gold:0),0)'), flow = () => E('G.goldFlow||0');
   const g0 = goldSum(), f0 = flow(); let maxDrift = 0;
   for (let d = 0; d < days; d++) {
@@ -231,9 +298,9 @@ export async function run(opts) {
     try { E('dayTick()') } catch (e) { err = { day: d, msg: String(e && e.stack || e) }; break }
     timeDay.push(performance.now() - t);
     S.trackWars();
-    if (d % 30 === 0 || d === days - 1) { S.trackBirths(); S.trackStatus(); const drift = Math.abs(goldSum() - g0 - (flow() - f0)); if (drift > maxDrift) maxDrift = drift }
+    if (d % 30 === 0 || d === days - 1) { S.trackBirths(); S.trackStatus(); S.trackGeo(); const drift = Math.abs(goldSum() - g0 - (flow() - f0)); if (drift > maxDrift) maxDrift = drift }
     if (d % 365 === 364) {
-      const snap = S.snapshot(); S.yearly.push(snap);
+      const snap = S.snapshot(); S.yearly.push(snap); S.yearGeo();
       if (opts.memory) {
         global.gc();
         const { heapUsed, arrayBuffers } = process.memoryUsage();
@@ -258,6 +325,7 @@ export async function run(opts) {
     navy: E('JSON.stringify({landings:G.landN||0,stat:G.navStat||{},transports:G.fleets.filter(f=>!f.dead).reduce((s,f)=>s+(f.ships.tr||0),0)})'),
     pacts: S.pacts,
     politics: S.politics(),
+    geo: S.geoReport(),
     dipLog: E('JSON.stringify(G.dipLog||[])'),
     tally: E('JSON.stringify(G.tally||{})'),
     plans: E('JSON.stringify((G.planLog||[]).slice(0,400).map(x=>[x[0],nations[x[1]].name,x[2],x[3]]))'),
