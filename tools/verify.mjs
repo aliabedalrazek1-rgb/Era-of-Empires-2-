@@ -450,7 +450,7 @@ scenario('war ends: when an enemy is destroyed the player is told which nation f
     return !G.wars.includes(w)&&/is over after/.test(t)&&/was destroyed/.test(t)
   }finally{player=old}`);
 scenario('capitulation: a supplied army that is a real match keeps the fight going; the same nation falls once it is unsupplied',`
-  const cap=B.cap;declareWar(a,b,true,true);G.divs=[];
+  RULES.resistOn=true;const cap=B.cap;declareWar(a,b,true,true);G.divs=[];
   for(const p of G.provsOf[b])G.ctrl[p]=a;
   const far=G.provsOf[b].find(p=>p!==cap&&landP(p)&&![...M.nb[cap]].includes(p));if(far==null)return false;
   G.ctrl[far]=b;G.pop[far]=1;G.pop[cap]=10000;markCtrl();

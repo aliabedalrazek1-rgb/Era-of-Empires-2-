@@ -1019,7 +1019,7 @@ const RULES={incPop:.008,taxInc:[.6,1,1.4],taxMor:[.1,0,-.14],typeInc:[1,1.6,1.9
   adminK:.06,adminExp:1.4,adminGolden:.6,nonCoreSize:1.6,capEff:95,capGolden:40,vassalSize:.25,
   morBase:.72,morCore:.08,morNonCore:-.25,morDist:.006,morDistMax:.25,morOE:.35,morOEMax:.45,morExh:.25,morStarve:.15,morDebt:.1,morGolden:.15,morVac:.1,morGarrison:.04,morOcc:.3,morRate:.15,
   coreDays:3650,coreGolden:1825,coreMor:.5,exhBase:.006,exhOcc:.05,exhLossMax:.05,exhDecay:.03,exhIncome:.12,aeDecay:.97,coalAE:18,coalMax:6,coalDays:3650,
-  capitulate:.22,resist:.25,vacLoss:.25,vacDays:1825,goldenChance:.012,goldenDays:3650,civGold:2,resBase:1.6,mineBoost:.6,settleGold:4,settlePop:.05,settleMp:300,settleDays:25,
+  capitulate:.22,resist:.25,resistOn:false,vacLoss:.25,vacDays:1825,goldenChance:.012,goldenDays:3650,civGold:2,resBase:1.6,mineBoost:.6,settleGold:4,settlePop:.05,settleMp:300,settleDays:25,
   marketFee:.9,indPrice:.5,eventChance:.08,supCap:14,supPort:5,supCity:250000,supRange:1100,lowSup:.35,attrition:.004};
 function lostOrder(n,cost,what,kind){const g=addGold(n,Math.max(0,cost)*REFUND,'refund');if(n.id===player)addLog(`Work on ${what} was lost with the province. ${goldTxt(g)} gold was recovered.`,'bad')}
 
@@ -4045,7 +4045,7 @@ function reliefForce(id){
 function fieldForce(id){let p=0;for(const d of divsOfNat(id)){if(d.dead||d.sea||d.lift||d.sup<RULES.lowSup||d.org<d.st.org*.35)continue;p+=divPower(d)*d.sup}return p}
 // A nation that has lost its capital and most of its land has not necessarily lost the war: while its supplied armies are a real match
 // for those it faces (about a quarter of their strength) it fights on, and its government still judges peace like any other.
-function canResist(id){let e=0;for(const f of G.enemies[id])e+=armyPower(f);const m=fieldForce(id);return m>0&&m>=RULES.resist*e}
+function canResist(id){let e=0;for(const f of G.enemies[id])e+=armyPower(f);const m=fieldForce(id);return RULES.resistOn&&m>0&&m>=RULES.resist*e}
 function checkCapitulation(){
   if(G.day%5)return;const s=warStats();
   for(const n of nations){if(!n.alive||!G.enemies[n.id].size)continue;const own=s.pop[n.id],held=s.held[n.id];
