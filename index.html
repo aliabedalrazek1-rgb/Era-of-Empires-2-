@@ -212,19 +212,20 @@ kbd{font-family:var(--f-mono);font-size:.8rem;background:var(--panel2);border:1p
 .opslide .ico{font-size:.95rem;line-height:1;color:var(--brass)}
 .opslide input{writing-mode:vertical-lr;direction:rtl;width:28px;height:120px;margin:0;touch-action:none;cursor:ns-resize}
 .opslide output{font-family:var(--f-mono);font-size:.66rem;color:var(--mute)}
-/* a request window moved aside so the map behind it can be explored */
-.modal.peek{background:transparent;pointer-events:none;place-items:center start}
-.modal.peek .panel{box-sizing:border-box;pointer-events:auto;max-width:340px;max-height:80vh;margin-left:44px}
-#mCountry{border-top:1px solid var(--brass);margin-top:12px;padding-top:10px}
+/* a request or negotiation set aside: its window leaves the screen intact and waits in this tray, so the whole game stays usable */
+.modal .panel{position:relative}
+.modal .aside{position:absolute;top:10px;right:10px;padding:3px 8px;font-size:.78rem}
+.dock{position:fixed;left:50%;top:84px;transform:translateX(-50%);z-index:26;display:flex;flex-direction:column;gap:6px;width:max-content;max-width:min(440px,calc(100% - 32px))}
+.dock .dk{display:flex;gap:6px;align-items:center;padding:6px 8px;border:1px solid var(--brass)}
+.dock .dk span{flex:1;min-width:0;font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dock .dk .btn{padding:4px 9px;font-size:.82rem}
 @media (max-width:760px){
   .csearch{flex:1 1 130px}.csearch input{width:100%}.csearch .list{right:auto;left:0;width:min(260px,80vw)}
   #cfloat{left:8px;right:8px;top:auto;bottom:62px;width:auto;max-width:none;max-height:40%;overflow-y:auto}
   #cfloat .facts{display:grid;grid-template-columns:1fr 1fr;column-gap:14px}
   #cfloat .facts .kv:last-child:nth-child(odd){grid-column:1/-1}
   #game.carding .info{visibility:hidden}
-  body.peeking #game .topbar,body.peeking #game .info,body.peeking #opSlide{visibility:hidden}
-  .modal.peek{place-items:end center;padding:8px;grid-template-columns:minmax(0,1fr)}
-  .modal.peek .panel{max-width:100%;max-height:44vh;margin:0;padding:12px 14px}
+  .dock{left:8px;right:8px;top:84px;transform:none;width:auto;max-width:none}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -312,6 +313,7 @@ kbd{font-family:var(--f-mono);font-size:.8rem;background:var(--panel2);border:1p
 <div class="panel hintbox" id="hintbox" hidden><div id="hintText"></div><div class="hb"><button class="btn small" id="hintOff" type="button">Turn off tips</button><button class="btn small primary" id="hintNext" type="button">Next</button></div></div>
 <div class="panel loading" id="loading" hidden>Unrolling the map…</div>
 <div class="modal" id="modal" hidden><div class="panel" id="modalBody"></div></div>
+<div class="dock" id="dock" hidden></div>
 
 <script src="manual.js"></script>
 <script src="mapraster.js"></script>
@@ -584,7 +586,7 @@ function frame(){
   if(!M)return;
   const now=performance.now(),dt=Math.min(.25,(now-(lastT||now))/1000);lastT=now;
   if(turn&&(turn.g!==G||turn.n!==nations))turn=parked=null;
-  const live=()=>G&&screen==='game'&&running&&!G.over&&$('modal').hidden;
+  const live=()=>G&&screen==='game'&&running&&!G.over&&!held();
   if(live()||turn){
     const rate=live()?SPEEDS[speedI]:0;if(rate)acc=Math.min(8,acc+dt*rate);
     // a few milliseconds per frame are enough, fewer while the picture itself takes long. When days pile up (slow device, top speed,
@@ -928,7 +930,7 @@ cv.addEventListener('wheel',e=>{if(screen==='menu'||!M)return;e.preventDefault()
 cv.addEventListener('pointerdown',e=>{if(screen==='menu'||!M)return;try{cv.setPointerCapture(e.pointerId)}catch(_){};ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
   if(ptrs.size===2){const [a,b]=[...ptrs.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),cx:(a.x+b.x)/2,cy:(a.y+b.y)/2};drag=null;return}
   drag={x:e.clientX,y:e.clientY,moved:false,paint:isPainting(),btn:e.button};
-  if(e.pointerType==='touch'&&G&&screen==='game'&&!peeking()&&(selDivs.size||selFleets.size)){const dr=drag,cx=e.clientX,cy=e.clientY;setTimeout(()=>{if(drag===dr&&!dr.moved&&ptrs.size===1){const [wx,wy]=toWorld(cx,cy);dr.moved=true;dr.lp=true;if(selDivs.size){const q=hitProvince(wx,wy);if(q>=0)issueOrder(q);else seaOrderAt(wx,wy)}else fleetOrder(wx,wy)}},550)}
+  if(e.pointerType==='touch'&&G&&screen==='game'&&(selDivs.size||selFleets.size)){const dr=drag,cx=e.clientX,cy=e.clientY;setTimeout(()=>{if(drag===dr&&!dr.moved&&ptrs.size===1){const [wx,wy]=toWorld(cx,cy);dr.moved=true;dr.lp=true;if(selDivs.size){const q=hitProvince(wx,wy);if(q>=0)issueOrder(q);else seaOrderAt(wx,wy)}else fleetOrder(wx,wy)}},550)}
   if(drag.paint&&e.button===0){drag.painted=new Set();paintAt(e.clientX,e.clientY,true)}
   cv.classList.add(drag.paint?'paint':'grabbing')});
 cv.addEventListener('pointermove',e=>{if(screen==='menu'||!M)return;
@@ -939,12 +941,12 @@ cv.addEventListener('pointermove',e=>{if(screen==='menu'||!M)return;
     else if(drag.moved){tgt.x+=dx;tgt.y+=dy;cam.x+=dx;cam.y+=dy;clampTgt();drag.x=e.clientX;drag.y=e.clientY;camDirty=true}}
   hover(e)});
 const endPtr=e=>{ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null;if(!drag)return;
-  if(peeking()||drag.btn===2&&!drag.paint){drag=null;cv.classList.remove('grabbing','paint');return}
+  if(drag.btn===2&&!drag.paint){drag=null;cv.classList.remove('grabbing','paint');return}
   if(!drag.moved&&!drag.paint&&e.type==='pointerup'&&gameClick(e)){drag=null;cv.classList.remove('grabbing','paint');return}
   if(!drag.moved&&!drag.paint&&e.type==='pointerup'){lastClickW=toWorld(e.clientX,e.clientY);const now=performance.now();const [wx,wy]=toWorld(e.clientX,e.clientY);const p=hitProvince(wx,wy);
     if(now-lastTap<320&&p>=0){const b=M.bb;focusBox(b[4*p],b[4*p+1],b[4*p+2],b[4*p+3],fitS*30)}else clickProv(p);lastTap=now}
   drag=null;cv.classList.remove('grabbing','paint');setCursor()};
-cv.addEventListener('contextmenu',e=>{e.preventDefault();if(!G||screen!=='game'||peeking())return;if(drag&&drag.lp)return;if(e.pointerType==='touch'||(e.sourceCapabilities&&e.sourceCapabilities.firesTouchEvents))return;if(selWings.size&&!selDivs.size&&!selFleets.size){const [wx,wy]=toWorld(e.clientX,e.clientY);wingOrder(wx,wy,null);airOrder=null;renderInfo();return}if(selFleets.size&&!selDivs.size){const [wx,wy]=toWorld(e.clientX,e.clientY);fleetOrder(wx,wy);return}if(!selDivs.size)return;const [wx,wy]=toWorld(e.clientX,e.clientY);const p=hitProvince(wx,wy);if(p>=0)issueOrder(p);else seaOrderAt(wx,wy)});
+cv.addEventListener('contextmenu',e=>{e.preventDefault();if(!G||screen!=='game')return;if(drag&&drag.lp)return;if(e.pointerType==='touch'||(e.sourceCapabilities&&e.sourceCapabilities.firesTouchEvents))return;if(selWings.size&&!selDivs.size&&!selFleets.size){const [wx,wy]=toWorld(e.clientX,e.clientY);wingOrder(wx,wy,null);airOrder=null;renderInfo();return}if(selFleets.size&&!selDivs.size){const [wx,wy]=toWorld(e.clientX,e.clientY);fleetOrder(wx,wy);return}if(!selDivs.size)return;const [wx,wy]=toWorld(e.clientX,e.clientY);const p=hitProvince(wx,wy);if(p>=0)issueOrder(p);else seaOrderAt(wx,wy)});
 cv.addEventListener('pointerup',endPtr);cv.addEventListener('pointercancel',endPtr);
 cv.addEventListener('pointerleave',()=>{if(hoverProv>=0){hoverProv=-1;udirty=true}$('tip').hidden=true});
 function hover(e){if(e.pointerType==='touch'){return}const [wx,wy]=toWorld(e.clientX,e.clientY);const p=hitProvince(wx,wy);if(p!==hoverProv){hoverProv=p;udirty=true}
@@ -959,7 +961,7 @@ function setCursor(){cv.classList.toggle('paint',isPainting());cv.classList.togg
 document.addEventListener('keydown',e=>{if(e.target.matches('input,select,textarea')||!M||screen==='menu')return;const step=80;
   if(e.key==='+'||e.key==='=')zoomAt(1.4,VW/2,VH/2);else if(e.key==='-')zoomAt(1/1.4,VW/2,VH/2);
   else if(e.key==='ArrowLeft'){tgt.x+=step;camDirty=true}else if(e.key==='ArrowRight'){tgt.x-=step;camDirty=true}else if(e.key==='ArrowUp'){tgt.y+=step;camDirty=true}else if(e.key==='ArrowDown'){tgt.y-=step;camDirty=true}
-  else if(e.key===' '&&G&&screen==='game'){running=!running;syncSpeed()}
+  else if(e.key===' '&&G&&screen==='game'){if(!running&&pendingAsk())toast('A request is waiting for your answer. Reopen it from the tray, answer it, then resume.','info');else{running=!running;syncSpeed()}}
   else if(e.key==='Escape'&&expandMode)setExpand(false);
   else if(e.key==='Escape'){orderMode=false;if(airOrder){airOrder=null;renderInfo();return}if(typeof selWings!=='undefined'&&selWings.size&&G){selWings.clear();dirty=true;renderInfo();return}if(typeof selFleets!=='undefined'&&selFleets.size&&G){selFleets.clear();dirty=true;renderInfo();return}if(selDivs.size&&G){selDivs.clear();dirty=true;renderInfo();return}if(pendingSub){pendingSub=null;setTool(tool);return}selProv=-1;selNation=-1;dirty=true;refreshUI()}else return;e.preventDefault()});
 $('zIn').onclick=()=>zoomAt(1.5,viewRect().x+viewRect().w/2,viewRect().y+viewRect().h/2);
@@ -1017,7 +1019,7 @@ const RULES={incPop:.008,taxInc:[.6,1,1.4],taxMor:[.1,0,-.14],typeInc:[1,1.6,1.9
   adminK:.06,adminExp:1.4,adminGolden:.6,nonCoreSize:1.6,capEff:95,capGolden:40,vassalSize:.25,
   morBase:.72,morCore:.08,morNonCore:-.25,morDist:.006,morDistMax:.25,morOE:.35,morOEMax:.45,morExh:.25,morStarve:.15,morDebt:.1,morGolden:.15,morVac:.1,morGarrison:.04,morOcc:.3,morRate:.15,
   coreDays:3650,coreGolden:1825,coreMor:.5,exhBase:.006,exhOcc:.05,exhLossMax:.05,exhDecay:.03,exhIncome:.12,aeDecay:.97,coalAE:18,coalMax:6,coalDays:3650,
-  capitulate:.22,vacLoss:.25,vacDays:1825,goldenChance:.012,goldenDays:3650,civGold:2,resBase:1.6,mineBoost:.6,settleGold:4,settlePop:.05,settleMp:300,settleDays:25,
+  capitulate:.22,resist:.25,vacLoss:.25,vacDays:1825,goldenChance:.012,goldenDays:3650,civGold:2,resBase:1.6,mineBoost:.6,settleGold:4,settlePop:.05,settleMp:300,settleDays:25,
   marketFee:.9,indPrice:.5,eventChance:.08,supCap:14,supPort:5,supCity:250000,supRange:1100,lowSup:.35,attrition:.004};
 function lostOrder(n,cost,what,kind){const g=addGold(n,Math.max(0,cost)*REFUND,'refund');if(n.id===player)addLog(`Work on ${what} was lost with the province. ${goldTxt(g)} gold was recovered.`,'bad')}
 
@@ -2054,7 +2056,7 @@ function vGate(a,kind,t){const ov=vOverlord(a);if(ov<0){const L=fedLead(a);retur
   G.vreq=G.vreq||[];G.vlast=G.vlast||new Map();if(G.vreq.some(r=>r.vas===a))return false;const last=G.vlast.get(a);if(last!=null&&G.day-last<365)return false;
   G.vlast.set(a,G.day);const r={vas:a,kind,tgt:t,day:G.day};G.vreq.push(r);
   addLog(vReqText(r),'info',true);toast(`${cref(nations[a])} asks your permission. See the Diplo tab.`,'info');
-  if(screen==='game'&&$('modal').hidden)modal('Vassal request',`<p>${esc(vReqText(r))}</p><p class="small muted">If you do not answer within 60 days, the answer is no.</p>`,[['Deny',()=>vResolve(r,false)],['Approve',()=>vResolve(r,true)]]);
+  if(screen==='game'&&!held())modal('Vassal request',`<p>${esc(vReqText(r))}</p><p class="small muted">If you do not answer within 60 days, the answer is no.</p>`,[['Deny',()=>vResolve(r,false)],['Approve',()=>vResolve(r,true)]]);
   return false}
 function vReqText(r){const v=cref(nations[r.vas]),t=cref(nations[r.tgt]);if(r.fed)return r.kind==='joint'?`${v} proposes that the federation go to war with ${t}.`:r.kind==='war'?`${v}, a member of your federation, asks leave to declare war on ${t} on its own${allied(player,r.tgt)?' (your ally: that alliance would end)':''}.`:`${v}, a member of your federation, asks leave to ally with ${t}.`;return r.kind==='war'?`${v} wants to declare war on ${t}${allied(player,r.tgt)?' (your ally: that alliance would end)':''}.`:`${v} wants an alliance with ${t}.`}
 function cutAlliance(a,b,quiet){nations[a].allies.delete(b);nations[b].allies.delete(a);addRel(a,b,-10);if(!quiet||a===player||b===player)addLog(`${cref(nations[a])} and ${cref(nations[b])} end their alliance.`,'info',a===player||b===player)}
@@ -2483,7 +2485,7 @@ function fedGate(a,L,kind,t){const o=fedOf(a),sig=polSig(a,L)+':'+t,key='ask'+ki
   if(!polAllowed(a,key,sig)){if(a===player)toast('You asked about this recently. Ask again when the situation has changed.','bad');return false}
   if(L===player){G.vreq=G.vreq||[];if(G.vreq.some(r=>r.vas===a))return false;polMark(a,key,sig);
     const r={vas:a,kind,tgt:t,day:G.day,fed:true};G.vreq.push(r);addLog(vReqText(r),'info',true);toast(`${cref(nations[a])} asks the federation’s permission. See the Diplo tab.`,'info');
-    if(screen==='game'&&$('modal').hidden)modal('Federation request',`<p>${esc(vReqText(r))}</p><p class="small muted">${kind==='joint'?'If you agree, you declare war and the whole federation fights with you.':'If you agree, only they fight: the federation is not drawn in, though it still defends them if anyone else attacks them.'} If you do not answer within 60 days, the answer is no.</p>`,[['Refuse',()=>vResolve(r,false)],['Agree',()=>vResolve(r,true)]]);
+    if(screen==='game'&&!held())modal('Federation request',`<p>${esc(vReqText(r))}</p><p class="small muted">${kind==='joint'?'If you agree, you declare war and the whole federation fights with you.':'If you agree, only they fight: the federation is not drawn in, though it still defends them if anyone else attacks them.'} If you do not answer within 60 days, the answer is no.</p>`,[['Refuse',()=>vResolve(r,false)],['Agree',()=>vResolve(r,true)]]);
     return false}
   polMark(a,key,sig);const r=fedPermit(L,a,kind,t);dlog(nations[a].name,'fedAsk',kind,nations[t].name,nations[L].name,r.v>0,orgParts(r));tally('fedAsk_'+kind+(r.v>0?'_yes':'_no'));
   if(a===player)toast(r.v>0?`${nations[L].name} agrees.`:`${nations[L].name} refuses: ${fedWhy(r)}.`,r.v>0?'good':'bad'),addLog(r.v>0?`${cref(nations[L])} ${kind==='joint'?'agrees to lead the federation against':kind==='ally'?'allows your alliance with':'allows your war against'} ${cref(nations[t])}.`:`${cref(nations[L])} refuses: ${fedWhy(r)}.`,r.v>0?'good':'bad');
@@ -3241,15 +3243,27 @@ function boundGroup(x,side){const g=[x];for(const s of subjectsOf(x))if(side.has
   for(const m of fedFollowers(x))if(side.has(m)&&!g.includes(m))g.push(m);return g}
 function warEndStat(why){G.warEndStats=G.warEndStats||{};G.warEndStats[why]=(G.warEndStats[why]||0)+1}
 // remove nations that have nobody left to fight, give a leaderless side a new leader, and end the war when nothing is left
+/* Why the sides of a war are being separated, set around the call by whoever separates them and read by pruneWar to tell the player what
+   happened in plain words. Transient: never saved, never read by the simulation. */
+let warNote=null;
+function exitReason(why){const N=warNote,P=player,nm=x=>cref(nations[x]);
+  if(N&&N.kind==='destroyed')return nm(N.x)+' was destroyed';
+  if(N&&N.kind==='contract')return `the paid-service contract between ${nm(N.prov)} and ${nm(N.cli)} ended, and ${nm(N.prov)} stopped fighting ${nm(N.foe)}`;
+  if(N&&(N.kind==='peace'||N.kind==='capitulation')){const cap=N.kind==='capitulation';
+    if(P===N.a||P===N.b){const o=P===N.a?N.b:N.a;return cap?(P===N.b?'you capitulated to '+nm(N.a):nm(o)+' capitulated to you'):'you made peace with '+nm(o)}
+    const inA=N.ga.includes(P),pr=inA?N.a:N.b,ot=inA?N.b:N.a,me=nations[P],role=me.overlord===pr?'its '+(SUBJECT_NAME[me.subType]||'subject').toLowerCase():'a member of its federation';
+    return nm(pr)+', whose '+(me.overlord===pr?'subject you are':'federation you belong to')+', '+(cap&&pr===N.b?'capitulated to ':'made peace with ')+nm(ot)+'. As '+role+', you are bound by that peace'}
+  return why==='destroyed'?'a nation fighting in it was destroyed':'no nation on the other side that you were fighting is still at war with you'}
 function pruneWar(w,why){
-  const mine=player>=0&&(w.att.has(player)||w.def.has(player)); // the player is told when the war it was fighting is over, and why
+  const mine=player>=0&&(w.att.has(player)||w.def.has(player)); // the player is told when the war it was fighting is over, or when it is out of it, and why
   for(let it=0;it<4;it++){let ch=false;
     for(const [S,O] of [[w.att,w.def],[w.def,w.att]])for(const x of [...S]){if(!nations[x].alive||![...O].some(y=>nations[y].alive&&fighting(w,x,y))){S.delete(x);ch=true}}
     if(!ch)break}
   for(const [i,S] of [[0,w.att],[1,w.def]]){if(S.has(w.lead[i]))continue;let best=-1,bp=-1;for(const x of S){const p=armyPower(x)+(G.provsOf[x]||[]).length;if(p>bp){bp=p;best=x}}
     if(best>=0){const old=w.lead[i];w.lead[i]=best;if(nations[best]&&(best===player||[...S].includes(player)))addLog(`${cref(nations[best])} now leads its side of the war${old>=0&&nations[old]?' after '+cref(nations[old])+' left':''}.`,'info')}}
   if(!w.att.size||!w.def.size){G.wars=G.wars.filter(x=>x!==w);warEndStat(why);G.warLog=G.warLog||[];G.warLog.push({id:w.id,start:w.start,end:G.day,why});if(G.warLog.length>400)G.warLog.shift()
-    if(mine)addLog(`The war you were fighting since ${fmtDate(w.start)} is over after ${spanText(G.day-w.start)}: ${why==='destroyed'?'a nation fighting in it was destroyed':'the last fighting ended in a peace settlement'}.`,'info')}
+    if(mine)addLog(`The war you were fighting since ${fmtDate(w.start)} is over after ${spanText(G.day-w.start)}: ${exitReason(why)}.`,'info')}
+  else if(mine&&!(w.att.has(player)||w.def.has(player)))addLog(`You are no longer in the war that began ${fmtDate(w.start)}: ${exitReason(why)}. It goes on between ${[...w.att].filter(x=>nations[x].alive).slice(0,3).map(x=>cref(nations[x])).join(', ')} and ${[...w.def].filter(x=>nations[x].alive).slice(0,3).map(x=>cref(nations[x])).join(', ')}.`,'info');
   recomputeEnemies()}
 function endHostilities(w,A,B,why){w.sep=w.sep||new Set();for(const x of A)for(const y of B){w.sep.add(rk(x,y));G.truce.set(rk(x,y),G.day+TRUCE_D)}pruneWar(w,why)}
 
@@ -3317,10 +3331,13 @@ function makePeace(a,b,terms,how){ // a = the side that gains, b = the side that
   let paid=0,owed=0,payer=B,payee=A,pf=b,pt=a;const net=(terms.gold||0)-(two?terms.rgold:0);
   if(net<0){payer=A;payee=B;pf=a;pt=b}
   if(net!==0){const amt=Math.abs(net);paid=payGold(payer,payee,amt,'peace');owed=Math.max(0,amt-paid);if(owed>0)addDebt(pf,pt,owed)}
-  endHostilities(w,boundGroup(a,sa),boundGroup(b,sb),'peace');
+  const ga=boundGroup(a,sa),gb=boundGroup(b,sb);warNote={kind:how==='capitulation'?'capitulation':'peace',a,b,ga,gb};
+  try{endHostilities(w,ga,gb,'peace')}finally{const P=player;warNote=null;
+    // a subject or federal member bound by this peace is told so even when it stays at war with others
+    if(P>=0&&P!==a&&P!==b&&(ga.includes(P)||gb.includes(P))&&G.wars.includes(w)&&(w.att.has(P)||w.def.has(P))){warNote={kind:how==='capitulation'?'capitulation':'peace',a,b,ga,gb};const t=exitReason('peace');warNote=null;addLog(`You no longer fight ${cref(nations[ga.includes(P)?b:a])}: ${t}. The war continues against your other enemies.`,'info')}}
   peaceCleanup();talksPrune();
   const desc=[taken?`${taken} province${taken>1?'s':''} to ${cref(A)}`:'',takenR?`${takenR} province${takenR>1?'s':''} to ${cref(B)}`:'',terms.sub?`${cref(B)} becomes a ${terms.sub} of ${cref(A)}`:'',rsubDone?`${cref(A)} becomes a ${rsubDone} of ${cref(B)}`:'',net!==0?(two&&terms.rgold>0&&terms.gold>0?`net payment by ${cref(payer)}: `:`${cref(payer)} pays `)+(paid>0?`${goldTxt(paid)} gold now`:'')+(paid>0&&owed>0?' and ':'')+(owed>0?`${goldTxt(owed)} gold in monthly reparations`:''):''].filter(Boolean).join(', ');
-  const why=how==='capitulation'?'it collapsed: its capital and most of its land were lost':basis.length?basis.join(', '):terms.sub||taken||terms.gold>0?'it judged the war not worth continuing on these terms':'neither side expected to gain by fighting on';
+  const why=how==='capitulation'?'it collapsed: its capital and most of its land were lost, and the forces it had left could not contest them':basis.length?basis.join(', '):terms.sub||taken||terms.gold>0?'it judged the war not worth continuing on these terms':'neither side expected to gain by fighting on';
   addLog(`Peace between ${cref(A)} and ${cref(B)}${desc?': '+desc:' (white peace)'}. The war lasted ${spanText(age)}; ${two&&!how?'both sides made concessions':`${cref(B)} gave in because ${why}`}.`,(a===player||b===player)?'good':'info');
   memo(b,a,'peace',terms.sub?-25:taken?-6-taken:0);if(two)memo(a,b,'peace',rsubDone?-25:takenR?-6-takenR:0);return {taken,takenR,paid,owed}}
 // after a peace: return occupied land to its owner and send armies home from land they may no longer stand on
@@ -3572,7 +3589,7 @@ function mercModal(id,mode){const P=player,hire=mode==='hire',n=nations[id];moda
     const ok=el('button','btn primary','Accept this');ok.type='button';ok.onclick=()=>take(r.terms);out.append(ok)}}
 function mercTerminate(k){const P=nations[k.prov],C=nations[k.cli],prov=k.prov===player;
   modal('End the contract?',`<p>${esc(mercDesc(k))}.</p><p class="muted small">${prov?'Leaving early is a breach: you refund the unserved part of the upfront sum with a 25% penalty, as a debt, and they gain a cause for war against you.':'Cancelling is a breach: you owe what you have missed and a 25% penalty on the remaining payments, as a debt, and they gain a cause for war against you.'}</p>`,
-    [['Keep it',null],['Break the contract',()=>{if(!(G.mercs||[]).includes(k))return;if(prov&&atWar(k.prov,k.foe)){const w=warOf(k.prov,k.foe);if(w)endHostilities(w,[k.prov],[k.foe],'contract')}mercEnd(k,prov?'prov':'cli');refreshUI()}]])}
+    [['Keep it',null],['Break the contract',()=>{if(!(G.mercs||[]).includes(k))return;if(prov&&atWar(k.prov,k.foe)){const w=warOf(k.prov,k.foe);if(w){warNote={kind:'contract',prov:k.prov,cli:k.cli,foe:k.foe};try{endHostilities(w,[k.prov],[k.foe],'contract')}finally{warNote=null}}}mercEnd(k,prov?'prov':'cli');refreshUI()}]])}
 // the debtor asks to halve the instalments (taking twice as long) or to defer them for a year
 function restructReply(d,how){const F=nations[d.from],T=nations[d.to],P=persona(d.to);if(!F.alive||!T.alive||!(G.debts||[]).includes(d))return {k:'refuse',why:['not possible']};
   if(d.rs!=null&&G.day-d.rs<730)return {k:'refuse',why:['the terms were changed recently']};
@@ -4024,6 +4041,11 @@ function reliefForce(id){
   const defenders=aiSeenDef(id,cap);
   return defenders>=0&&strength>defenders*1.2?ready:[]
 }
+// Land armies that can still fight: organised and supplied. Fleets and broken or starving armies do not count.
+function fieldForce(id){let p=0;for(const d of divsOfNat(id)){if(d.dead||d.sea||d.lift||d.sup<RULES.lowSup||d.org<d.st.org*.35)continue;p+=divPower(d)*d.sup}return p}
+// A nation that has lost its capital and most of its land has not necessarily lost the war: while its supplied armies are a real match
+// for those it faces (about a quarter of their strength) it fights on, and its government still judges peace like any other.
+function canResist(id){let e=0;for(const f of G.enemies[id])e+=armyPower(f);const m=fieldForce(id);return m>0&&m>=RULES.resist*e}
 function checkCapitulation(){
   if(G.day%5)return;const s=warStats();
   for(const n of nations){if(!n.alive||!G.enemies[n.id].size)continue;const own=s.pop[n.id],held=s.held[n.id];
@@ -4033,13 +4055,14 @@ function checkCapitulation(){
         if(isAI(n.id))for(const d of relief)if(!d.battle&&d.path[0]!==n.cap){d.path=[n.cap];d.prog=0}
         continue
       }
+      if(canResist(n.id))continue;
       addLog(`${cref(n)} capitulates!`,n.id===player?'bad':'info',n.id===player);
       for(const f of [...G.enemies[n.id]]){if(!atWar(f,n.id))continue;const pv=occupiedBy(f,n.id);makePeace(f,n.id,{provs:pv},'capitulation')}
       warEndStat('capitulation');dirtyOwn=true}}
   fixNations();fallen()}
 // nations left without land: their wars end, their forces disband
 function fallen(){
-  for(const n of nations)if(!n.alive&&!n.gone){n.gone=true;const vs=player>=0&&G.wars.some(w=>w.att.has(player)&&w.def.has(n.id)||w.def.has(player)&&w.att.has(n.id));for(const d of G.divs)if(d.nat===n.id)d.dead=true;for(const w of [...G.wars]){if(w.att.has(n.id)||w.def.has(n.id)){w.att.delete(n.id);w.def.delete(n.id);pruneWar(w,'destroyed')}}recomputeEnemies();
+  for(const n of nations)if(!n.alive&&!n.gone){n.gone=true;const vs=player>=0&&G.wars.some(w=>w.att.has(player)&&w.def.has(n.id)||w.def.has(player)&&w.att.has(n.id));for(const d of G.divs)if(d.nat===n.id)d.dead=true;for(const w of [...G.wars]){if(w.att.has(n.id)||w.def.has(n.id)){w.att.delete(n.id);w.def.delete(n.id);warNote={kind:'destroyed',x:n.id};try{pruneWar(w,'destroyed')}finally{warNote=null}}}recomputeEnemies();
     const ex=goExile(n);if(!ex)G.debts=(G.debts||[]).filter(d=>d.from!==n.id&&d.to!==n.id); // an exiled government keeps its debts and claims, suspended
     if(n.id!==player)addLog(`${cref(n)} has been destroyed.${vs?' Your war against it is over.':''}${ex?' Its government goes into exile.':''}`,vs?'good':'info')}
   if(player>=0&&!nations[player].alive&&!G.over)gameOver();
@@ -5467,7 +5490,7 @@ function migrateSave(){tradeAccessCache=null;
   for(const n of nations)if(n.overlord>=0){n.loy??=50;n.loyM??=0;n.lastPay??=0}
   visC.clear();fogSig=null;const v=G.ver||1;
   if(!G.cbat)G.cbat=new Uint8Array(M.P);
-  unpeek();modalQ=[];modalCur=null;$('modal').hidden=true;G.pending=false; // a modal cannot survive a reload; never let an old open question block new ones
+  resetModals();G.pending=false; // a modal cannot survive a reload; never let an old open question block new ones
   for(const n of nations){if(n.led==null)n.led={};if(n.golden<0)n.golden=0;if(n.vac<0)n.vac=0}
   if(v<3)linkOldLogs();
   for(const f of MIGRATE)try{f(v)}catch(e){console.warn('migration',e)}
@@ -5952,7 +5975,7 @@ function updateTop(force){if(player<0||!nations[player]){const ex=G&&exiled(G.ex
 function layoutGame(){const tb=document.querySelector('#game .topbar');if(!tb||screen!=='game')return;const y=tb.getBoundingClientRect().bottom+8;const inf=document.querySelector('#game .info');
   const mc=$('mapctl');let bot=window.innerHeight-12;if(!mc.hidden){let top=1e9;for(const c of mc.children){const r=c.getBoundingClientRect();if(r.right>inf.getBoundingClientRect().left-4)top=Math.min(top,r.top)}if(top<1e9)bot=top-8}
   if(window.innerWidth>760){inf.style.top=y+'px';inf.style.bottom='';inf.style.maxHeight=Math.max(160,bot-y)+'px'}else{inf.style.top='';inf.style.maxHeight='';inf.style.bottom=(window.innerHeight-bot)+'px'}
-  $('gCtl').style.top=y+'px';$('toasts').style.top=y+'px';
+  $('gCtl').style.top=y+'px';placeDock(y);
   // the opacity slider sits on the left edge, between the top bar and whatever is at the bottom of that edge
   const ctl=$('gCtl'),os=$('opSlide'),narrow=window.innerWidth<=760;
   let low=window.innerHeight-12;if(narrow)low=(($('cfloat').hidden?inf:$('cfloat')).getBoundingClientRect().top||low)-8;else{const m=document.querySelector('#game .mini').getBoundingClientRect();if(m.height)low=m.top-8}
@@ -5961,8 +5984,8 @@ function layoutGame(){const tb=document.querySelector('#game .topbar');if(!tb||s
   const cf=$('cfloat');cf.style.top=narrow?'':y+'px';cf.style.left=ctl.hidden||narrow?'':ctl.getBoundingClientRect().right+52+'px'}
 let uiLast=0,panelTouch=0;const isTouch=matchMedia('(hover: none)').matches;document.querySelector('#game .info').addEventListener('pointerdown',()=>{panelTouch=performance.now()},true);
 function uiTick(){updateTop();{const t=performance.now();if(t-(window.__lgT||0)>250){window.__lgT=t;layoutGame()}}const now=performance.now();if(now-uiLast<(isTouch?3000:900)||now-panelTouch<3000)return;uiLast=now;const inf=document.querySelector('#game .info');if(inf&&inf.matches(':hover'))return;if(document.activeElement&&document.activeElement.closest&&document.activeElement.closest('#gInfo'))return;renderInfo()}
-function syncSpeed(){[...$('gSpeed').children].forEach((b,i)=>b.classList.toggle('on',running?i===speedI:i===0))}
-['⏸','0.125×','0.25×','0.5×','1×','2×','4×','8×'].forEach((l,i)=>{const b=el('button','btn small',l);b.type='button';b.title=i?'Speed '+l:'Pause (Space)';b.onclick=()=>{if(!G||G.over)return;if(i===0)running=false;else{running=true;speedI=i}syncSpeed()};$('gSpeed').append(b)});
+function syncSpeed(){const go=running&&!pendingAsk();[...$('gSpeed').children].forEach((b,i)=>b.classList.toggle('on',go?i===speedI:i===0))}
+['⏸','0.125×','0.25×','0.5×','1×','2×','4×','8×'].forEach((l,i)=>{const b=el('button','btn small',l);b.type='button';b.title=i?'Speed '+l:'Pause (Space)';b.onclick=()=>{if(!G||G.over)return;if(i&&pendingAsk()){toast('A request is waiting for your answer. Reopen it from the tray, answer it, then resume.','info');return}if(i===0)running=false;else{running=true;speedI=i}syncSpeed()};$('gSpeed').append(b)});
 function setExpand(v){expandMode=v;$('gSettle').classList.toggle('on',v);$('settleBar').hidden=!v;setCursor()}
 $('settleStop').onclick=()=>setExpand(false);
 $('gSettle').onclick=()=>{setExpand(!expandMode);if(expandMode)toast('Settle mode: click or drag over empty land next to your borders.','good')};
@@ -5993,7 +6016,7 @@ function renderCtl(){const host=$('gCtlNation');host.textContent='';if(!control)
 function setControl(on){control=on;$('gCtl').hidden=!on;$('gCtlBtn').classList.toggle('on',on);if(on){$('gToolsHost').append($('toolsBox'));setTool('select')}else{$('sToolsHost').append($('toolsBox'));pendingSub=null;tool='select'}renderCtl();setCursor();dirty=true}
 $('gCtlBtn').onclick=()=>setControl(!control);$('gCtlClose').onclick=()=>setControl(false);
 /* ================= screens ================= */
-function show(s){if(s!=='game'&&expandMode)setExpand(false);setTimeout(()=>{if(typeof layoutGame==='function')layoutGame()},50);screen=s;if(s!=='game')$('hintbox').hidden=true;for(const id of ['menu','setup','game'])$(id).hidden=id!==s;$('mapctl').hidden=s==='menu';$('tip').hidden=true;closeCard();closeSearch();$('cq').value='';hoverProv=-1;if(M){computeFit();}miniDirty=true;setCursor();dirty=true}
+function show(s){if(s!=='game'&&expandMode)setExpand(false);if(s!=='game')resetModals();setTimeout(()=>{if(typeof layoutGame==='function')layoutGame()},50);screen=s;if(s!=='game')$('hintbox').hidden=true;for(const id of ['menu','setup','game'])$(id).hidden=id!==s;$('mapctl').hidden=s==='menu';$('tip').hidden=true;closeCard();closeSearch();$('cq').value='';hoverProv=-1;if(M){computeFit();}miniDirty=true;setCursor();dirty=true}
 async function useMap(key){
   $('loading').hidden=false;try{M=await loadMap(key)}catch(err){$('loading').textContent='Could not load the map. Please reload the page.';throw err}
   $('loading').hidden=true;computeFit();selProv=-1;selNation=-1;hoverProv=-1;
@@ -6006,13 +6029,37 @@ $('sStartBtn').onclick=()=>{if(player<0)return;setControl(false);show('game');in
 $('gMenu').onclick=()=>{running=false;syncSpeed();modal('Menu','<p>The game is paused. It only saves when you press Save game.</p>',[['Save game',()=>savesModal('save')],['Load game',()=>savesModal('load')],['Display options',()=>openSettings()],['Leave to menu',()=>modal('Leave this game?','<p>Anything since your last save will be lost.</p>',[['Stay',null],['Save first',async()=>{await saveGame(1);G=null;running=false;selDivs.clear();dirtyOwn=true;show('menu');home()}],['Leave',()=>{G=null;running=false;selDivs.clear();dirtyOwn=true;show('menu');home()}]])],['Resume',null]])};
 // Modals: one at a time. A modal opened while another is showing waits in a queue, so no decision is ever lost.
 // Closing by clicking outside (or Escape) counts as choosing the first button (normally Cancel/Refuse/Decline).
-let modalQ=[],modalCur=null;
-function modal(title,html,buttons){if(!$('modal').hidden&&modalCur){modalQ.push([title,html,buttons]);return}
+let modalQ=[],modalCur=null,docked=[];
+// requests that need an answer but are not flagged by G.pending (calls to war, federation and subject requests, coalition and support invitations)
+const ASK_TITLE=/seeks your support$|^Your federation goes to war|^A war to restore the union|^Leave together\?|^Back the uprising\?|^Join a coalition\?|^An ally asks for help|^You guaranteed their independence|^Vassal request|^Federation request/;
+/* A window that asks something of the player (an offer, a call to war, a negotiation under way) is a decision. A decision can be set aside
+   (Escape, a click outside, a country link, or the button on the window): its contents are kept exactly as they are in the tray, the whole game
+   is usable meanwhile, and the simulation stays paused until it is answered. Setting aside never answers it. */
+const held=()=>!$('modal').hidden||(docked.length>0&&docked.some(d=>d.cur.decision));
+const pendingAsk=()=>docked.some(d=>d.cur.decision);
+function modal(title,html,buttons,opts){if(!$('modal').hidden&&modalCur){modalQ.push([title,html,buttons,opts]);return}
   const b=$('modalBody');b.innerHTML='';const h=el('h2','',title);const c=el('div');c.innerHTML=htmlLinks(html);const a=el('div','acts');const bs=buttons||[['Close',null]];
-  modalCur={dismiss:bs[0][1]};
-  bs.forEach(([l,f],i,arr)=>{const x=el('button','btn'+(i===arr.length-1?' primary':''),l);x.type='button';x.onclick=()=>{closeModal();f&&f()};a.append(x)});b.append(h,c,a);$('modal').hidden=false;a.lastChild.focus()}
-function closeModal(){unpeek();$('modal').hidden=true;modalCur=null;if(modalQ.length){const m=modalQ.shift();setTimeout(()=>{if($('modal').hidden)modal(...m);else modalQ.unshift(m)},0)}}
-function dismissModal(){if($('modal').hidden)return;if(peeking())return unpeek(); /* Escape never answers a request you are still investigating */const f=modalCur&&modalCur.dismiss;closeModal();f&&f()}
+  modalCur={title,dismiss:bs[0][1],decision:ASK_TITLE.test(title)||!!(opts&&opts.ask)||(!!G&&G.pending===true&&!pendingAsk()&&bs.length>1)};
+  bs.forEach(([l,f],i,arr)=>{const x=el('button','btn'+(i===arr.length-1?' primary':''),l);x.type='button';x.onclick=()=>{closeModal();f&&f()};a.append(x)});b.append(h,c,a);
+  if(G&&screen==='game'){const s=el('button','btn aside','Set aside');s.type='button';s.title='Keep this window for later and use the rest of the game. Nothing is answered.';s.onclick=()=>dockModal();b.append(s)}
+  $('modal').hidden=false;a.lastChild.focus()}
+function nextModal(){if(modalQ.length){const m=modalQ.shift();setTimeout(()=>{if($('modal').hidden)modal(...m);else modalQ.unshift(m)},0)}}
+function closeModal(){$('modal').hidden=true;modalCur=null;nextModal()}
+// Move the showing window into the tray, contents untouched (typed amounts, drafts and chosen terms survive).
+function dockModal(keep){if($('modal').hidden||!modalCur)return;const b=$('modalBody'),node=document.createElement('div');while(b.firstChild)node.append(b.firstChild);
+  docked.push({cur:modalCur,node});modalCur=null;$('modal').hidden=true;renderDock();if(!keep)nextModal()}
+function undock(rec){const i=docked.indexOf(rec);if(i<0)return;docked.splice(i,1);if(!$('modal').hidden)dockModal(true);
+  const b=$('modalBody');b.textContent='';while(rec.node.firstChild)b.append(rec.node.firstChild);modalCur=rec.cur;$('modal').hidden=false;renderDock();const l=b.querySelector('.acts');if(l&&l.lastChild)l.lastChild.focus()}
+function discardDocked(rec){const i=docked.indexOf(rec);if(i>=0)docked.splice(i,1);renderDock()}
+function resetModals(){docked=[];modalQ=[];modalCur=null;$('modal').hidden=true;renderDock()}
+// the tray sits just under the top bar; messages that appear there move below it
+function placeDock(y){const d=$('dock');if(y==null){const tb=document.querySelector('#game .topbar');y=tb&&tb.getBoundingClientRect().height?tb.getBoundingClientRect().bottom+8:84}
+  d.style.top=y+'px';$('toasts').style.top=(y+(d.hidden?0:d.offsetHeight+6))+'px'}
+function renderDock(){const d=$('dock');d.textContent='';d.hidden=!docked.length;for(const rec of docked){const r=el('div','panel dk'),t=el('span','',(rec.cur.decision?'Waiting for your answer: ':'Set aside: ')+rec.cur.title);t.title=t.textContent;
+  const o=el('button','btn primary','Reopen');o.type='button';o.onclick=()=>undock(rec);r.append(t,o);
+  if(!rec.cur.decision){const x=el('button','btn','×');x.type='button';x.title='Discard this window';x.setAttribute('aria-label','Discard');x.onclick=()=>discardDocked(rec);r.append(x)}
+  d.append(r)}placeDock()}
+function dismissModal(){if($('modal').hidden)return;if(modalCur&&modalCur.decision)return dockModal(); /* Escape or a click outside never answers a request */const f=modalCur&&modalCur.dismiss;closeModal();f&&f()}
 $('modal').addEventListener('click',e=>{if(e.target===$('modal'))dismissModal()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modal').hidden)dismissModal()});
 $('mHow').onclick=()=>openGuide(0);
@@ -6032,7 +6079,6 @@ setUnitOpacity(settings.unitOpacity??100);
    One route for every country reference (links, chips, search): goCountry(id). It moves the camera to the
    capital's landmass, highlights the territory and shows a small read-only card. It changes no game state. */
 let spot=null,cardId=-1,cardSig='';
-const peeking=()=>$('modal').classList.contains('peek');
 // Connected pieces of a nation's land, each with a bounding box, largest first.
 function territory(id){
   const seen=new Uint8Array(M.P),parts=[];
@@ -6055,7 +6101,6 @@ function freeRect(){
   let x0=0,y0=0,x1=VW,y1=VH;const narrow=VW<=760,box=e=>{if(!e||e.hidden||getComputedStyle(e).visibility==='hidden')return null;const r=e.getBoundingClientRect();return r.width&&r.height?r:null};
   let r=box(document.querySelector('#game .topbar'));if(r)y0=r.bottom;
   r=box(document.querySelector('#game .info'));if(r){if(narrow)y1=Math.min(y1,r.top);else x1=r.left}
-  r=peeking()&&box($('modalBody'));if(r){if(narrow)y1=Math.min(y1,r.top);else x0=r.right}
   if(!narrow){r=box($('gCtl'));if(r)x0=Math.max(x0,r.right)}
   r=box($('cfloat'));if(r){if(narrow)y1=Math.min(y1,r.top);else if(x1-r.right>=240)x0=Math.max(x0,r.right);else y0=Math.max(y0,r.bottom)}
   if(x1-x0<60){x0=0;x1=VW}if(y1-y0<60){y0=0;y1=VH*.55}
@@ -6089,7 +6134,7 @@ function goCountry(id){
   const n=nations[id];if(!n||!M)return;
   const pr=principal(id);
   if(screen==='game'){
-    if(!$('modal').hidden&&!peeking())peekModal();
+    dockModal(); // a link inside a window sets it aside; it waits in the tray and nothing is answered
     cardId=id;cardSig='';renderCard();layoutGame();
   }
   if(pr){aim(pr.box);highlight(id,pr)}
@@ -6097,13 +6142,11 @@ function goCountry(id){
   else toast(`${n.name} no longer exists.`,'info');
 }
 const showCard=on=>{$('cfloat').hidden=!on;$('game').classList.toggle('carding',on)};
-function peekModal(){$('modal').classList.add('peek');document.body.classList.add('peeking');$('game').inert=true;showCard(false)}
-function unpeek(){if(!peeking())return;$('modal').classList.remove('peek');document.body.classList.remove('peeking');$('game').inert=false;const s=$('mCountry');if(s)s.remove();cardId=-1;spot=null;udirty=true}
-function closeCard(){cardId=-1;spot=null;udirty=true;showCard(false);const s=$('mCountry');if(s)s.remove()}
+function closeCard(){cardId=-1;spot=null;udirty=true;showCard(false)}
 // Read-only summary. It follows the same fog rules as the nation panel: no exact foreign army figures without intelligence.
 function renderCard(){
   const id=cardId,n=nations[id];if(!n||screen!=='game'||!G)return closeCard();
-  const pr=principal(id),modalOpen=peeking();
+  const pr=principal(id);
   const facts=[];const sub=el('div','subline');
   if(!pr)sub.textContent='No longer exists.';
   else{rich(sub,n.overlord>=0?SUBJECT_NAME[n.subType]+' of '+cref(n.overlord):isFedFollower(id)?'Federal member · '+cref(fedOf(id).lead)+' leads':'Independent');const o=orgOf(id);if(o)sub.append(' · '+o.name)}
@@ -6111,19 +6154,17 @@ function renderCard(){
     if(player>=0&&id!==player&&nations[player].alive){const r=Math.round(rel(player,id));facts.push(['Relations with you',atWar(player,id)?'At war':(allied(player,id)?'Allied · ':'')+(r>0?'+':'')+r]);
       facts.push(['Army strength',G.fog&&!friendly(player,id)&&!spied(player,id)?'Unknown · estimate '+fmt(Math.round(seenArmyPower(player,id))):fmt(Math.round(armyPower(id)))])}}
   else if(n.cap>=0)facts.push(['Former capital',M.prov.n[n.cap]]);
-  const sig=[id,n.name,plain(sub.textContent),facts.join(),pr&&pr.far,modalOpen].join('|');
-  const host=modalOpen?($('mCountry')||$('modalBody').appendChild(Object.assign(el('div'),{id:'mCountry'}))):$('cfloat');
+  const sig=[id,n.name,plain(sub.textContent),facts.join(),pr&&pr.far].join('|');
+  const host=$('cfloat');
   if(sig===cardSig&&host.firstChild&&!host.hidden)return;cardSig=sig;
-  const card=el('div','ccard'),hd=el('div','hd'),sw=el('span','sw'),x=btn('×',()=>modalOpen?unpeek():closeCard(),'',false,modalOpen?'Back to the request':'Close');sw.style.background=n.hex;x.setAttribute('aria-label',modalOpen?'Back to the request':'Close country card');
+  const card=el('div','ccard'),hd=el('div','hd'),sw=el('span','sw'),x=btn('×',closeCard,'',false,'Close');sw.style.background=n.hex;x.setAttribute('aria-label','Close country card');
   hd.append(sw,el('b','',n.name));if(id===player)hd.append(el('span','playtag','You'));hd.append(x);card.append(hd,sub);
   const f=el('div','facts');for(const [k,v] of facts)kv(f,k,v);card.append(f);
   if(pr&&pr.far)card.append(el('div','hintline',`Also holds ${pr.far} detached ${pr.far>1?'territories':'territory'} elsewhere.`));
   const row=el('div','row');row.append(btn('Centre',()=>goCountry(id)));
   if(pr&&pr.far)row.append(btn('All territory',()=>{aim(pr.all);highlight(id,pr)}));
-  if(modalOpen)row.append(btn('Back to the request',unpeek,'primary'));
-  else if(pr)row.append(btn('Nation panel',()=>{selNation=id;selProv=-1;dirty=true;if(VW<=760)closeCard();setTab('nation')},'primary'));
-  card.append(row);host.textContent='';host.append(card);if(modalOpen)host.hidden=false;else showCard(true);
-  if(modalOpen)host.scrollIntoView({block:'nearest'});
+  if(pr)row.append(btn('Nation panel',()=>{selNation=id;selProv=-1;dirty=true;if(VW<=760)closeCard();setTab('nation')},'primary'));
+  card.append(row);host.textContent='';host.append(card);showCard(true);
 }
 // One delegated handler for every link. Capture phase, so a link inside a clickable row, label or button never triggers it.
 function navFrom(e){const a=e.target.closest&&e.target.closest('[data-nid]');if(!a)return false;e.preventDefault();e.stopPropagation();goCountry(+a.dataset.nid);return true}

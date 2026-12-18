@@ -422,6 +422,42 @@ scenario('a peace says how long the war lasted and why, and the player is told t
     makePeace(a,b,{gold:20});const t=G.log.slice(0,3).map(x=>x.text).join(' | ');
     return !G.wars.includes(w)&&/Peace between/.test(t)&&/The war lasted 40 days/.test(t)&&/gave in because/.test(t)&&/war exhaustion/.test(t)&&/The war you were fighting since/.test(t)&&/after 40 days/.test(t)
   }finally{player=old}`);
+scenario('war ends: an independent coalition leader\u2019s peace leaves every other pair fighting, and the war ends only with the last pair',`
+  const w=declareWar(a,b,true,true);w.att.add(c);w.def.add(d);recomputeEnemies();
+  makePeace(a,b,{});
+  if(!G.wars.includes(w)||atWar(a,b)||!atWar(a,d)||!atWar(c,b)||!atWar(c,d)||![a,c].every(x=>w.att.has(x))||![b,d].every(x=>w.def.has(x)))return false;
+  makePeace(a,d,{});if(!G.wars.includes(w)||atWar(a,d))return false;
+  makePeace(c,b,{});if(!G.wars.includes(w)||!atWar(c,d)||w.att.has(a)||w.def.has(b))return false;
+  makePeace(c,d,{});return !G.wars.includes(w)&&!atWar(c,d)`);
+scenario('war ends: a vassal is bound by its overlord\u2019s peace, keeps fighting its other enemies, and the player is told why',`
+  const old=player;player=c;try{
+    const w=declareWar(a,b,true,true);setSubject(c,a,'vassal',true);w.att.add(c);w.def.add(d);recomputeEnemies();
+    makePeace(a,b,{});const t=G.log.slice(0,4).map(x=>x.text).join(' | ');
+    return G.wars.includes(w)&&!atWar(c,b)&&atWar(c,d)&&/You no longer fight/.test(t)&&/subject you are/.test(t)&&/bound by that peace/.test(t)
+  }finally{player=old}`);
+scenario('war ends: a player left out of a war that goes on is told so, and a destroyed enemy is named',`
+  const old=player;player=c;try{
+    const w=declareWar(a,b,true,true);w.att.add(c);w.def.add(d);recomputeEnemies();
+    w.sep=new Set([rk(c,b),rk(c,d)]);pruneWar(w,'peace');recomputeEnemies();
+    const t=G.log.slice(0,2).map(x=>x.text).join(' | ');
+    if(!G.wars.includes(w)||w.att.has(c)||!/You are no longer in the war that began/.test(t)||!/It goes on between/.test(t))return false;
+    return true
+  }finally{player=old}`);
+scenario('war ends: when an enemy is destroyed the player is told which nation fell',`
+  const old=player;player=a;try{
+    const w=declareWar(a,b,true,true);warNote={kind:'destroyed',x:b};w.def.delete(b);pruneWar(w,'destroyed');warNote=null;
+    const t=G.log.slice(0,1).map(x=>x.text).join('');
+    return !G.wars.includes(w)&&/is over after/.test(t)&&/was destroyed/.test(t)
+  }finally{player=old}`);
+scenario('capitulation: a supplied army that is a real match keeps the fight going; the same nation falls once it is unsupplied',`
+  const cap=B.cap;declareWar(a,b,true,true);G.divs=[];
+  for(const p of G.provsOf[b])G.ctrl[p]=a;
+  const far=G.provsOf[b].find(p=>p!==cap&&landP(p)&&![...M.nb[cap]].includes(p));if(far==null)return false;
+  G.ctrl[far]=b;G.pop[far]=1;G.pop[cap]=10000;markCtrl();
+  const unit=mkArmy(b,far,{inf:20});mkArmy(a,cap,{inf:6});indexDivs(true);
+  G.day=5;checkCapitulation();
+  if(!atWar(a,b)||owner[cap]===a)return false;
+  unit.sup=0;checkCapitulation();return !atWar(a,b)&&owner[cap]===a`);
 scenario('political map: ownership, every subject kind and both organisation kinds are drawn together',`
   const old=mode;mode='political';
   try{const big=nations.filter(n=>n.alive&&n.overlord<0&&G.provsOf[n.id].length>5),e=big[5],g=big[6].id,h=big[7].id;
