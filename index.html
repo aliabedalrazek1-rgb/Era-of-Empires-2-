@@ -596,8 +596,11 @@ function frame(){
     frameMs+=(clamp(now-(frameT||now),5,50)-frameMs)*.1;frameT=now;
     const spare=clamp(frameMs-drawMs-2.5,4,12),catchUp=Math.max(1,Math.ceil(rate*frameMs/1000*2.5));
     let k=0;const end=now+(acc>3||turn?spare:clamp(14-drawMs,4,7));
+    const tq=DIAG?performance.now():0;
     while(turn||acc>=1&&live()){if(!stepTurn(end))break;acc=Math.max(0,acc-1);k++;if(k>=Math.min(8,catchUp)||dirtyOwn||performance.now()>=end)break}
+    if(DIAG)diagTurn+=performance.now()-tq;
     if(k){uiTick();udirty=true}else if(!udirty&&moveSig()!==ovSig)udirty=true}
+  if(DIAG)diagFrame(now);
   if(dirtyOwn&&!turn){rebuildOwnership();dirty=true}
   else if(occupationDirty){occupationDirty=false;if(mode==='political'||mode==='subjects'||mode==='sphere'||mode==='war')dirty=true}
   if(screen==='menu'&&settings.motion){menuDrift+=.0006;tgt.x=cam.x+Math.sin(menuDrift)*.15;camDirty=true}
@@ -615,6 +618,13 @@ function frame(){
   if(G&&screen==='game'&&now-topT>150){topT=now;updateTop();if(cardId>=0)renderCard();if(mode==='sphere'||mode==='war'){const k=sphereSig();if(k!==sphereKey){sphereKey=k;dirty=miniDirty=true;sphereLegend()}}} // keeps gold and other figures current, even while paused
 }
 let topT=0,drawMs=0,frameMs=16.7,frameT=0;
+/* Freeze log for finding what stops the date: open the game as index.html?diag. Every time the date waits more than 250 ms, one line
+   says how long, how much of it went to the day's simulation, how many frames passed, the slowest frame and whether a request was holding time. */
+const DIAG=/[?&]diag/.test(location.search);let diagTurn=0,diagDay=-1,diagT=0,diagN=0,diagMax=0,diagLast=0,diagOut=[],diagBox=null;
+function diagFrame(now){if(!G||screen!=='game')return;diagN++;diagMax=Math.max(diagMax,now-(diagLast||now));diagLast=now;
+  if(G.day!==diagDay){const gap=now-diagT;if(diagT&&gap>250&&running){diagOut.unshift(`day ${G.day} waited ${gap.toFixed(0)} ms: simulation ${diagTurn.toFixed(0)} ms, ${diagN} frames, slowest frame ${diagMax.toFixed(0)} ms, heap ${performance.memory?(performance.memory.usedJSHeapSize/1048576).toFixed(0)+' MB':'?'}, wars ${G.wars.length}, divisions ${G.divs.length}, speed ${speedI}`);diagOut.length=Math.min(diagOut.length,12);
+      if(!diagBox){diagBox=document.createElement('pre');diagBox.style.cssText='position:fixed;left:6px;bottom:6px;z-index:99999;max-width:60vw;max-height:40vh;overflow:auto;margin:0;padding:6px;font:11px monospace;background:#000c;color:#fc8;white-space:pre-wrap;user-select:all';document.body.append(diagBox)}diagBox.textContent='Freeze log (select all and copy it to share):\n'+diagOut.join('\n')}
+    diagDay=G.day;diagT=now;diagTurn=0;diagN=0;diagMax=0}}
 /* ---- map tiles ----
    mapraster.js paints the map in square tiles, normally in a background worker. A tile stays valid until something inside it
    changes, so panning only paints what comes into view and a captured province only repaints the tiles around it.
