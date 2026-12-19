@@ -219,6 +219,13 @@ kbd{font-family:var(--f-mono);font-size:.8rem;background:var(--panel2);border:1p
 .dock .dk{display:flex;gap:6px;align-items:center;padding:6px 8px;border:1px solid var(--brass)}
 .dock .dk span{flex:1;min-width:0;font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dock .dk .btn{padding:4px 9px;font-size:.82rem}
+.tname{cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px}.tname:hover,.tchip:hover{color:#ffd400}
+.tbtns{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+.tchip{display:inline-block;padding:1px 8px;margin:2px 3px 2px 0;border-radius:10px;font-size:.8rem;cursor:pointer;border:1px solid}
+.tchip.gain,.tleg.gain{background:rgba(46,204,96,.22);border-color:#62ff94}.tchip.lose,.tleg.lose{background:rgba(232,56,56,.22);border-color:#ff7070}
+.tleg{display:inline-block;padding:1px 9px;border-radius:10px;font-size:.82rem;border:1px solid}
+.terrbar{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:27;display:flex;flex-direction:column;gap:6px;padding:8px 12px;width:max-content;max-width:min(680px,calc(100% - 24px));border:1px solid var(--brass)}
+.terrbar .tb-r{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.terrbar .tb-h{font-weight:600}
 @media (max-width:760px){
   .csearch{flex:1 1 130px}.csearch input{width:100%}.csearch .list{right:auto;left:0;width:min(260px,80vw)}
   #cfloat{left:8px;right:8px;top:auto;bottom:62px;width:auto;max-width:none;max-height:40%;overflow-y:auto}
@@ -314,6 +321,7 @@ kbd{font-family:var(--f-mono);font-size:.8rem;background:var(--panel2);border:1p
 <div class="panel loading" id="loading" hidden>Unrolling the map…</div>
 <div class="modal" id="modal" hidden><div class="panel" id="modalBody"></div></div>
 <div class="dock" id="dock" hidden></div>
+<div class="panel terrbar" id="terrBar" hidden></div>
 
 <script src="manual.js"></script>
 <script src="mapraster.js"></script>
@@ -768,10 +776,12 @@ function drawMap(){
 }
 function draw(){syncScene();labCheck=true;drawMap();drawOverlay();tileWork=true}
 let udirty=false;
+var TS={on:false,cfg:null,rec:null,ses:false,gain:[],lose:[],elig:[],inv:null,hid:0,hov:-1,insp:[],hovSet:null}; // territory preview and selection (see TERRITORY PREVIEW)
 function drawOverlay(){if(ovc.width!==cv.width||ovc.height!==cv.height){ovc.width=cv.width;ovc.height=cv.height}ctx=octx;try{octx.setTransform(1,0,0,1,0,0);octx.globalAlpha=1;octx.globalCompositeOperation='source-over';octx.clearRect(0,0,ovc.width,ovc.height);drawOverlay0();ovSig=camDirty||cam.moving||drag?.moved?null:moveSig()}finally{ctx=mctx}}
 function drawOverlay0(){const s=cam.s;
   if(hoverProv>=0){ctx.setTransform(s*dpr,0,0,s*dpr,cam.x*dpr,cam.y*dpr);ctx.fillStyle='rgba(255,250,235,.2)';ctx.fill(provPath(hoverProv),'evenodd');if(hoverProv!==selProv){ctx.strokeStyle='rgba(255,244,215,.8)';ctx.lineWidth=1.3/s;ctx.stroke(provPath(hoverProv))}}
   if(mode==='trade')drawTrade();
+  if(TS.on)drawTerr();
   ctx.setTransform(dpr,0,0,dpr,0,0);drawUnits();drawNavy();drawAir();drawSpot()}
 /* ---- sprites ----
    Labels, badges and unit counters are small drawings that rarely change. Each distinct one is drawn once into a shared
@@ -944,7 +954,7 @@ cv.addEventListener('wheel',e=>{if(screen==='menu'||!M)return;e.preventDefault()
 cv.addEventListener('pointerdown',e=>{if(screen==='menu'||!M)return;try{cv.setPointerCapture(e.pointerId)}catch(_){};ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
   if(ptrs.size===2){const [a,b]=[...ptrs.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),cx:(a.x+b.x)/2,cy:(a.y+b.y)/2};drag=null;return}
   drag={x:e.clientX,y:e.clientY,moved:false,paint:isPainting(),btn:e.button};
-  if(e.pointerType==='touch'&&G&&screen==='game'&&(selDivs.size||selFleets.size)){const dr=drag,cx=e.clientX,cy=e.clientY;setTimeout(()=>{if(drag===dr&&!dr.moved&&ptrs.size===1){const [wx,wy]=toWorld(cx,cy);dr.moved=true;dr.lp=true;if(selDivs.size){const q=hitProvince(wx,wy);if(q>=0)issueOrder(q);else seaOrderAt(wx,wy)}else fleetOrder(wx,wy)}},550)}
+  if(e.pointerType==='touch'&&G&&screen==='game'&&!TS.ses&&(selDivs.size||selFleets.size)){const dr=drag,cx=e.clientX,cy=e.clientY;setTimeout(()=>{if(drag===dr&&!dr.moved&&ptrs.size===1){const [wx,wy]=toWorld(cx,cy);dr.moved=true;dr.lp=true;if(selDivs.size){const q=hitProvince(wx,wy);if(q>=0)issueOrder(q);else seaOrderAt(wx,wy)}else fleetOrder(wx,wy)}},550)}
   if(drag.paint&&e.button===0){drag.painted=new Set();paintAt(e.clientX,e.clientY,true)}
   cv.classList.add(drag.paint?'paint':'grabbing')});
 cv.addEventListener('pointermove',e=>{if(screen==='menu'||!M)return;
@@ -956,11 +966,12 @@ cv.addEventListener('pointermove',e=>{if(screen==='menu'||!M)return;
   hover(e)});
 const endPtr=e=>{ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null;if(!drag)return;
   if(drag.btn===2&&!drag.paint){drag=null;cv.classList.remove('grabbing','paint');return}
+  if(TS.ses&&!drag.moved&&!drag.paint&&e.type==='pointerup'&&terrClick(e)){drag=null;cv.classList.remove('grabbing','paint');return}
   if(!drag.moved&&!drag.paint&&e.type==='pointerup'&&gameClick(e)){drag=null;cv.classList.remove('grabbing','paint');return}
   if(!drag.moved&&!drag.paint&&e.type==='pointerup'){lastClickW=toWorld(e.clientX,e.clientY);const now=performance.now();const [wx,wy]=toWorld(e.clientX,e.clientY);const p=hitProvince(wx,wy);
     if(now-lastTap<320&&p>=0){const b=M.bb;focusBox(b[4*p],b[4*p+1],b[4*p+2],b[4*p+3],fitS*30)}else clickProv(p);lastTap=now}
   drag=null;cv.classList.remove('grabbing','paint');setCursor()};
-cv.addEventListener('contextmenu',e=>{e.preventDefault();if(!G||screen!=='game')return;if(drag&&drag.lp)return;if(e.pointerType==='touch'||(e.sourceCapabilities&&e.sourceCapabilities.firesTouchEvents))return;if(selWings.size&&!selDivs.size&&!selFleets.size){const [wx,wy]=toWorld(e.clientX,e.clientY);wingOrder(wx,wy,null);airOrder=null;renderInfo();return}if(selFleets.size&&!selDivs.size){const [wx,wy]=toWorld(e.clientX,e.clientY);fleetOrder(wx,wy);return}if(!selDivs.size)return;const [wx,wy]=toWorld(e.clientX,e.clientY);const p=hitProvince(wx,wy);if(p>=0)issueOrder(p);else seaOrderAt(wx,wy)});
+cv.addEventListener('contextmenu',e=>{e.preventDefault();if(!G||screen!=='game'||TS.ses)return;if(drag&&drag.lp)return;if(e.pointerType==='touch'||(e.sourceCapabilities&&e.sourceCapabilities.firesTouchEvents))return;if(selWings.size&&!selDivs.size&&!selFleets.size){const [wx,wy]=toWorld(e.clientX,e.clientY);wingOrder(wx,wy,null);airOrder=null;renderInfo();return}if(selFleets.size&&!selDivs.size){const [wx,wy]=toWorld(e.clientX,e.clientY);fleetOrder(wx,wy);return}if(!selDivs.size)return;const [wx,wy]=toWorld(e.clientX,e.clientY);const p=hitProvince(wx,wy);if(p>=0)issueOrder(p);else seaOrderAt(wx,wy)});
 cv.addEventListener('pointerup',endPtr);cv.addEventListener('pointercancel',endPtr);
 cv.addEventListener('pointerleave',()=>{if(hoverProv>=0){hoverProv=-1;udirty=true}$('tip').hidden=true});
 function hover(e){if(e.pointerType==='touch'){return}const [wx,wy]=toWorld(e.clientX,e.clientY);const p=hitProvince(wx,wy);if(p!==hoverProv){hoverProv=p;udirty=true}
@@ -970,12 +981,14 @@ function hover(e){if(e.pointerType==='touch'){return}const [wx,wy]=toWorld(e.cli
   if(G&&o>=0&&!waste[p]){const group=orgOf(o);if(group)tip.append(el('div','',orgSummary(group)))}
   if(ci>=0&&M.cities[ci][0]!==M.prov.n[p]){const s2=document.createElement('div');s2.className='s';s2.textContent='City: '+M.cities[ci][0];tip.append(s2)}
   if(G&&!waste[p]){const s3=el('div','s',TERR[M.terr[p]].n+(G.ctrl[p]!==o&&G.ctrl[p]>=0?' · occupied by '+nations[G.ctrl[p]].name:'')+(selDivs.size&&G.ctrl[p]>=0&&(friendly(player,G.ctrl[p])||atWar(player,G.ctrl[p]))?' · right-click to move here':''));tip.append(s3)}
+  if(TS.ses)terrTip(tip,p);
   tip.hidden=false;const r=tip.getBoundingClientRect();tip.style.left=Math.min(VW-r.width-8,e.clientX+16)+'px';tip.style.top=Math.min(VH-r.height-8,e.clientY+14)+'px'}
 function setCursor(){cv.classList.toggle('paint',isPainting());cv.classList.toggle('grab',!isPainting()&&screen!=='menu')}
 document.addEventListener('keydown',e=>{if(e.target.matches('input,select,textarea')||!M||screen==='menu')return;const step=80;
   if(e.key==='+'||e.key==='=')zoomAt(1.4,VW/2,VH/2);else if(e.key==='-')zoomAt(1/1.4,VW/2,VH/2);
   else if(e.key==='ArrowLeft'){tgt.x+=step;camDirty=true}else if(e.key==='ArrowRight'){tgt.x-=step;camDirty=true}else if(e.key==='ArrowUp'){tgt.y+=step;camDirty=true}else if(e.key==='ArrowDown'){tgt.y-=step;camDirty=true}
   else if(e.key===' '&&G&&screen==='game'){if(!running&&pendingAsk())toast('A request is waiting for your answer. Reopen it from the tray, answer it, then resume.','info');else{running=!running;syncSpeed()}}
+  else if(e.key==='Escape'&&TS.ses){TS.cfg.selOn=false;terrRefresh()}
   else if(e.key==='Escape'&&expandMode)setExpand(false);
   else if(e.key==='Escape'){orderMode=false;if(airOrder){airOrder=null;renderInfo();return}if(typeof selWings!=='undefined'&&selWings.size&&G){selWings.clear();dirty=true;renderInfo();return}if(typeof selFleets!=='undefined'&&selFleets.size&&G){selFleets.clear();dirty=true;renderInfo();return}if(selDivs.size&&G){selDivs.clear();dirty=true;renderInfo();return}if(pendingSub){pendingSub=null;setTool(tool);return}selProv=-1;selNation=-1;dirty=true;refreshUI()}else return;e.preventDefault()});
 $('zIn').onclick=()=>zoomAt(1.5,viewRect().x+viewRect().w/2,viewRect().y+viewRect().h/2);
@@ -2135,7 +2148,8 @@ function giveLandModal(p){const P=player,n=nations[P];const adj=new Set();for(co
      ['My protectorate',()=>{const e=releaseProvince(P,p,'protectorate');if(e)toast(e,'bad');else toast('A new protectorate has been created.','good');refreshUI()}],
      ['My tributary',()=>{const e=releaseProvince(P,p,'tributary');if(e)toast(e,'bad');else toast('A new tributary has been created.','good');refreshUI()}]]);
   const box=$('modalBody').children[1];box.append(el('p','small','Provinces to give (ticked): the capital and the whole country can be given too. Giving everything ends your state.'));
-  const chk=provPicker(box,provsNear(P,p),q=>q===p,'Whole country')}
+  const chk=provPicker(box,provsNear(P,p),q=>q===p,'Whole country','lose','Giving up land');
+  const rg=releaseGroup(P,p),gh=el('p','small');gh.append(btn('Show what releasing would create',()=>{TS.insp=rg.slice();terrView();terrFocus(rg)},'',false,'The connected provinces that become a new nation if you release this province'));box.append(gh)}
 /* ================= BUYING AND SELLING LAND =================
    Two governments agree a price for provinces in peacetime. There is no list price: each side values the land by its own
    holdings, income, treasury, character and the strategic weight of the province, and neither is forced. The same
@@ -2231,15 +2245,18 @@ function aiLand(n){const id=n.id;if(G.enemies[id].size||isFedFollower(id))return
 // an offer from a computer nation to the player: sell you land, or buy yours
 function landToPlayer(from,kind,list,price){if(G.pending||player<0)return;G.pending=true;running=false;syncSpeed();const F=nations[from],sell=kind==='sell';
   modal(sell?`Land for sale: ${cref(F)}`:`Land wanted: ${cref(F)}`,`<p>${esc(cref(F))} ${sell?'offers to sell you':'would like to buy'} ${esc(provNames(list))} for <b>${fmt(price)} gold</b>.</p><p class="muted small">${sell?'The land becomes yours, with the gold paid to them.':'The land passes to them and the gold is paid to you.'} Nothing happens unless you agree.</p>`,
-    [['Decline',()=>{G.pending=false}],['Counter…',()=>{G.pending=false;landModal(list[0],sell?'buy':'sell',{other:from,price,list})}],['Accept',()=>{G.pending=false;const s=sell?from:player,b=sell?player:from,e=landDeal(s,b,list,price);if(e)toast(e,'bad');else toast(sell?'Land bought.':'Land sold.','good');refreshUI()}]])}
+    [['Decline',()=>{G.pending=false}],['Counter…',()=>{G.pending=false;landModal(list[0],sell?'buy':'sell',{other:from,price,list})}],['Accept',()=>{G.pending=false;const s=sell?from:player,b=sell?player:from,e=landDeal(s,b,list,price);if(e)toast(e,'bad');else toast(sell?'Land bought.':'Land sold.','good');refreshUI()}]],
+    {shown:c=>terrAttach({title:(sell?'Land for sale: ':'Land wanted: ')+F.name,[sell?'gain':'lose']:list},c)})}
 function provsNear(id,p){const own=ownedProvs(id).filter(q=>G.ctrl[q]===id),set=new Set(own),D=new Map([[p,0]]),q=[p];
   for(let i=0;i<q.length;i++)for(const r of M.nb[q[i]])if(!D.has(r)&&(set.has(r)||D.size<4000)&&landP(r)){D.set(r,D.get(q[i])+1);q.push(r)}
   return own.sort((a,b)=>(D.get(a)??1e9)-(D.get(b)??1e9)||G.pop[b]-G.pop[a])}
 // a scrolling list of provinces to tick, with one button for all of them
-function provPicker(box,list,checked,allLabel){const chk=[];const wrap=el('div','small');wrap.style.maxHeight='34vh';wrap.style.overflowY='auto';wrap.style.border='1px solid var(--line,#ccc)';wrap.style.padding='4px';
-  for(const q of list){const l=el('label','');l.style.display='block';const c=document.createElement('input');c.type='checkbox';c.checked=checked(q);l.append(c,' '+M.prov.n[q]+(G.coreOf[q]===owner[q]?'':' (conquered)')+(nations[owner[q]].cap===q?' (capital)':''));wrap.append(l);chk.push([q,c])}
-  const all=el('button','btn',allLabel);all.type='button';all.onclick=()=>{const on=!chk.every(x=>x[1].checked);for(const x of chk)x[1].checked=on};
-  const head=el('p','small');head.append(all);box.append(head,wrap);return chk}
+function provPicker(box,list,checked,allLabel,kind,title){const chk=[];const wrap=el('div','small');wrap.style.maxHeight='34vh';wrap.style.overflowY='auto';wrap.style.border='1px solid var(--line,#ccc)';wrap.style.padding='4px';
+  for(const q of list){const l=el('label','');l.style.display='block';const c=document.createElement('input');c.type='checkbox';c.checked=checked(q);l.append(c,' ',terrName(q),(G.coreOf[q]===owner[q]?'':' (conquered)')+(nations[owner[q]].cap===q?' (capital)':''));wrap.append(l);chk.push([q,c])}
+  const all=el('button','btn',allLabel);all.type='button';all.onclick=()=>{const on=!chk.every(x=>x[1].checked);for(const x of chk)x[1].checked=on;terrRefresh()};
+  const head=el('p','small');head.append(all);box.append(head,wrap);
+  if(kind){const th=el('div','');box.insertBefore(th,head);terrAttach({title,sides:[terrBoxes(kind,'',chk)]},th)}
+  return chk}
 function landModal(p,mode,pre){const P=player,sell=mode==='sell';pre=pre||{};const S0=sell?P:(pre.other!=null?pre.other:owner[p]);if(S0<0)return;
   const list0=provsNear(S0,p),pick0=new Set(pre.list||[p]),adj=new Set();
   if(sell){for(const q of (G.provsOf[P]||[]))for(const r of M.nb[q]){const c=G.ctrl[r];if(c>=0&&c!==P)adj.add(c)}}
@@ -2248,7 +2265,7 @@ function landModal(p,mode,pre){const P=player,sell=mode==='sell';pre=pre||{};con
   box.append(el('p','small',sell?'Name a price. The buyer may accept, answer with its own price or refuse. Nothing moves until both agree.':`Offer ${nations[S0].name} a price. It may accept, answer with its own price or refuse. Nothing moves until both agree.`));
   let sel=null;if(sell){sel=el('select','');sel.style.maxWidth='100%';for(const x of cands){const o=document.createElement('option');o.value=x.id;o.textContent=x.name+(adj.has(x.id)?' (neighbour)':'');sel.append(o)}if(pre.other!=null)sel.value=pre.other;const l=el('label','small','Sell to: ');l.append(sel);const lp=el('p','small');lp.append(l);box.append(lp)}
   box.append(el('p','muted small','Any provinces may be included, the capital and the whole country too, connected or not. Selling the capital moves the government; selling everything ends the state.'));
-  const chk=provPicker(box,list0,q=>pick0.has(q),sell?'Whole country':'All their land');
+  const chk=provPicker(box,list0,q=>pick0.has(q),sell?'Whole country':'All their land',sell?'lose':'gain',sell?'Selling land':'Buying land from '+nations[S0].name);
   const pl=el('label','small','Price in gold: ');const pr=document.createElement('input');pr.type='number';pr.min='1';pr.step='10';pr.style.width='8em';
   const guess=()=>{const q=chk.filter(x=>x[1].checked).map(x=>x[0]);if(!q.length)return 50;const o=sell?(sel?+sel.value:-1):S0;const v=sell?(o>=0?sellRead(P,o,q).reserve:0):buyRead(P,S0,q).max;return Math.max(10,10*Math.round((v||50)/10))};
   pr.value=pre.price||guess();
@@ -4274,11 +4291,11 @@ function ultToPlayer(a,kind,p,g,credible){const A=nations[a],P=player;G.pending=
   modal(`${cref(A)} sends an ultimatum`,`<p>${esc(cref(A))} demands ${what}, or it may declare war.</p><p class="muted small">${credible?'The threat looks serious.':'The threat does not look entirely credible.'} Giving in avoids war now, but nations that are seen to give in invite further demands.</p>`,
     [['Refuse',()=>{G.pending=false;ultRefused(a,P,kind,credible);memo(P,a,'defied',0)}],[kind==='prov'?`Cede ${M.prov.n[p]}`:`Pay ${fmt(g)} gold`,()=>{G.pending=false;
       if(kind==='prov'){if(G.ctrl[p]!==P||owner[p]!==P){toast('That province is no longer yours to give.','bad');return}ultAccepted(a,P,kind,p,g)}
-      else{if(nations[P].gold<g){toast('Not enough gold.','bad');ultRefused(a,P,kind,credible);return}ultAccepted(a,P,kind,p,g)}renderInfo()}]]);return true}
+      else{if(nations[P].gold<g){toast('Not enough gold.','bad');ultRefused(a,P,kind,credible);return}ultAccepted(a,P,kind,p,g)}renderInfo()}]],{shown:c=>{if(kind==='prov')terrAttach({title:'Ultimatum from '+A.name,lose:[p]},c)}});return true}
 function ultimatumModal(t){const P=player,T=nations[t];const g=ultGold(P,t),p=ultProv(P,t),bad=ultimatumAllowed(P,t);
   const est=k=>k==='gold'?(g?ultBalance(P,t,'gold',g,P):0):(p>=0?ultBalance(P,t,'prov',p,P):0);const say=b=>b>1.3?'they will probably give in':b>.9?'it could go either way':b>=ULT.credible?'they will probably refuse':'they will refuse, and the threat is not credible enough for a just cause';
   modal('Ultimatum to '+cref(T),`<p>Demand something from ${esc(cref(T))} under threat of war. If they give in, you get it with no war but gain infamy and a reputation for coercion that makes others wary. If they refuse a credible threat, you get a just cause for war for 6 months.</p><p class="muted small">${bad?esc(bad):`Your advisers' estimate: gold demand — ${g?say(est('gold')):'they have nothing worth taking'}; province demand — ${p>=0?say(est('prov')):'no border province'}. They count their allies, guarantors, your reach and what is at stake.`}</p>`,
-    [['Cancel',null],[g?`Demand ${fmt(g)} gold`:'Nothing to demand',()=>{if(bad)return toast(bad,'bad');if(!g)return;sendUltimatum(P,t,'gold');renderInfo()}],[p>=0?`Demand ${M.prov.n[p]}`:'No border province to demand',()=>{if(bad)return toast(bad,'bad');if(p<0)return;sendUltimatum(P,t,'prov');renderInfo()}]]);$('modalBody').children[1].append(helpBtn('ultimatums','How ultimatums work'))}
+    [['Cancel',null],[g?`Demand ${fmt(g)} gold`:'Nothing to demand',()=>{if(bad)return toast(bad,'bad');if(!g)return;sendUltimatum(P,t,'gold');renderInfo()}],[p>=0?`Demand ${M.prov.n[p]}`:'No border province to demand',()=>{if(bad)return toast(bad,'bad');if(p<0)return;sendUltimatum(P,t,'prov');renderInfo()}]]);$('modalBody').children[1].append(helpBtn('ultimatums','How ultimatums work'));if(p>=0)terrAttach({title:'Ultimatum to '+T.name,gain:[p]},$('modalBody').children[1])}
 // AI: coercion is one course of action among others; it needs a credible edge and must be worth the infamy
 function aiCoerce(n){const id=n.id;if(n.plan?.stage==='prepare'||n.plan?.stage==='consolidate'||n.plan?.kind==='consolidate'||G.enemies[id].size||n.exh>.25||(n.overlord>=0&&n.subType!=='tributary'))return;const pa=persona(id),iq=aiIQ(id);
   if(rnd()>.22*(pa.greed+pa.ambition))return;if(n.ae+coercion(id)*.5>8+pa.ambition*8-(iq>=3?2:0))return;
@@ -4598,7 +4615,8 @@ function offerToPlayer(from,kind,terms){if(G.pending||player<0)return;G.pending=
   modal(`Peace offer from ${cref(F)}`,`<p>${esc(text)}</p><p class="muted small">War score from your side: ${sc>0?'+':''}${sc}. Only the war between you and ${esc(cref(F))} (and nations bound to either of you) ends; any other enemies fight on.</p>`,
     [['Decline',()=>{G.pending=false;if(!atWar(player,from))return;
       F.refusedAt=F.refusedAt||{};F.refusedAt[player]=G.day;addRel(player,from,-5)
-    }],['Negotiate…',()=>{G.pending=false;if(atWar(player,from))peaceModal(from,{frame:kind==='demand'?'give':'gain',seed:terms})}],['Accept',()=>{G.pending=false;if(!atWar(player,from))return;if(kind==='demand')makePeace(from,player,terms);else makePeace(player,from,kind==='offer'?terms:{});renderInfo()}]])}
+    }],['Negotiate…',()=>{G.pending=false;if(atWar(player,from))peaceModal(from,{frame:kind==='demand'?'give':'gain',seed:terms})}],['Accept',()=>{G.pending=false;if(!atWar(player,from))return;if(kind==='demand')makePeace(from,player,terms);else makePeace(player,from,kind==='offer'?terms:{});renderInfo()}]],
+    {shown:c=>terrAttach(Object.assign({title:'Peace offer from '+F.name},kind==='white'?{}:kind==='demand'?termsGL(from,player,terms):termsGL(player,from,terms)),c)})}
 function aiMil(n){
   const id=n.id;const my=divsOfNat(id).filter(d=>!d.dead);if(!my.length)return;const en=G.enemies[id];
   {const byP=new Map();for(const d of my)if(!d.battle&&!d.path.length&&!d.sea&&!d.lift){const k=d.prov;if(!byP.has(k))byP.set(k,[]);byP.get(k).push(d)}for(const arr of byP.values())if(arr.length>1)mergeArmies(arr)}
@@ -5073,7 +5091,7 @@ function buyBackModal(id){const n=nations[id],e=n.exile,opts=e.home.filter(p=>ow
     [['Cancel',null],['Offer',()=>{const p=+$('bbP').value,price=Math.round(+$('bbG').value||0),o=owner[p];const r=landOffer(o,id,[p],price,id);
       if(r.k==='accept'){const w=landDeal(o,id,[p],price);toast(w||`${M.prov.n[p]} is yours again.`,w?'bad':'good')}
       else if(r.k==='counter')setTimeout(()=>modal('A counter-offer',`<p>${esc(nations[o].name)} asks ${fmt(r.price)} gold for ${esc(M.prov.n[p])}.</p>`,[['Decline',null],['Pay it',()=>{const w=landDeal(o,id,[p],r.price);toast(w||`${M.prov.n[p]} is yours again.`,w?'bad':'good');refreshUI()}]]),0);
-      else toast(r.why.join(' '),'bad');refreshUI()}]])}
+      else toast(r.why.join(' '),'bad');refreshUI()}]],{shown:c=>{const sel=$('bbP');terrAttach({title:'Buying land back',noClear:true,sides:[{kind:'gain',pool:opts,isSel:p=>+sel.value===p,toggle:p=>{sel.value=String(p);sel.dispatchEvent(new Event('change',{bubbles:true}))},clear(){}}]},c)}})}
 function infoNation(host){
   const id=selNation>=0?selNation:player;if(id<0||!nations[id]){host.append(el('div','hintline','Select a nation on the map.'));return}
   if(G&&player<0&&exiled(G.exileP)&&id!==G.exileP)host.append(btn('Back to your movement: '+nations[G.exileP].name,()=>{selNation=G.exileP;renderInfo()}));
@@ -5900,6 +5918,7 @@ function peaceModal(e,opt){const P=player;opt=opt||{};
   const secs=[];const validGold=()=>secs.every(x=>x.ok());
   modal('Peace with '+cref(E),'',[['End talks and fight on',null]]);
   const c=$('modalBody').children[1];const sc=pairScore(P,e);c.append(helpBtn('peace','How peace works'));
+  const tHost=el('div','');c.append(tHost);const tcfg=terrAttach({title:'Peace with '+E.name,sides:[]},tHost);
   c.append(el('p','','War score: '+(sc>0?'+':'')+sc+'. '+(give?`${E.name} has put terms to you. Accept them, change them, or break off.`:'Sound them out first: they answer with their position and may counter. Nothing is settled until you conclude it.')+' Each side can give and ask: land, gold or a subject tie.'));
   const dyn=el('div','');c.append(dyn);
   function mkSection(k){const S=SIDE[k],off=offerSide(k),mine=S.payer===P;const sec=el('div','');sec.style.cssText='border:1px solid rgba(128,128,128,.4);border-radius:6px;padding:4px 8px;margin:6px 0';
@@ -5910,8 +5929,8 @@ function peaceModal(e,opt){const P=player;opt=opt||{};
     if(S.pool.length){const head=el('div','row');head.append(btn('None',()=>{for(const i of boxes.values())i.checked=false;upd()}),btn('All',()=>{for(const i of boxes.values())i.checked=true;upd()}));sec.append(head);
       for(const p of S.pool){const lb=el('label','check');const i=el('input');i.type='checkbox';i.onchange=upd;boxes.set(p,i);
         const adj=!off&&[...M.nb[p]].some(q=>G.ctrl[q]===P&&owner[q]===P);
-        lb.append(i,document.createTextNode(`${M.prov.n[p]} · value ${Math.round(provValue(P,p))}${adj?' · borders your land':''}${G.coreOf[p]===P?' · your core':G.coreOf[p]===e?' · their core':''}${p===nations[owner[p]].cap?' · capital':''}`));box.append(lb)}sec.append(box)}
-    const sg=el('div','seg');const subTxt=off===(S.tgt===P)?'Become their':'Make them your';
+        lb.append(i,terrName(p),document.createTextNode(` · value ${Math.round(provValue(P,p))}${adj?' · borders your land':''}${G.coreOf[p]===P?' · your core':G.coreOf[p]===e?' · their core':''}${p===nations[owner[p]].cap?' · capital':''}`));box.append(lb)}sec.append(box)}
+    tcfg.sides.push(terrBoxes((k==='f'?g:l)===P?'gain':'lose',off?'offer':'demand',boxes));const sg=el('div','seg');const subTxt=off===(S.tgt===P)?'Become their':'Make them your';
     [['none','No subject'],['tributary','Tributary'],['protectorate','Protectorate'],['vassal','Vassal']].forEach(([key,lab])=>{const bt=btn(lab,()=>{terms[S.sk]=key==='none'?null:key;if(terms[S.sk]){const o=SIDE[k==='f'?'r':'f'];terms[o.sk]=null;for(const x of secs)x.set()}else segSet();render()},'');bt.dataset.k=key;sg.append(bt)});
     const segSet=()=>[...sg.children].forEach(x=>x.classList.toggle('on',x.dataset.k===(terms[S.sk]||'none')));
     sec.append(el('div','small muted',S.tgt===P?'You become their subject':'They become your subject'),sg);
@@ -5943,15 +5962,15 @@ function peaceModal(e,opt){const P=player;opt=opt||{};
     const acts=el('div','row');
     if(A){const k=agreementCheck(T);{const pp=el('p','good small');rich(pp,`Terms agreed: ${termsLine(k.t||A.t)}. They stand until about ${fmtDate(A.u)} unless the war changes materially.`);dyn.append(pp)}
       acts.append(btn('Conclude peace',()=>{const x=concludeAgreement(T);if(x.ok){closeModal();renderInfo()}else{toast(x.why,'bad');render()}},'primary'))}
-    if(pend){acts.append(btn(last.s?'Accept their terms':'Accept counteroffer',()=>{const r=talkAsk(g,l,last.t,P);if(r.k==='break')toast(r.why.join(' '),'bad');load(last.t);render()},'primary'),btn('Use as my terms',()=>{load(last.t);render()}))}
+    if(pend){tcfg.alt=termsGL(g,l,last.t);acts.append(btn('Show their terms on the map',()=>{tcfg.showAlt=true;terrView();terrFocusAll()},'',false,'Look at the land in their counteroffer on the map. Nothing is accepted.'),btn(last.s?'Accept their terms':'Accept counteroffer',()=>{const r=talkAsk(g,l,last.t,P);if(r.k==='break')toast(r.why.join(' '),'bad');load(last.t);render()},'primary'),btn('Use as my terms',()=>{load(last.t);render()}))}
     const broken=T&&T.brk&&T.sig===warSig(g,l);
     const sound=btn(give?'Reply':'Sound them out',()=>{if(!validGold())return toast('Use a whole amount of gold, zero or more.','bad');const r=talkAsk(g,l,cur(),P);if(r.k==='break')toast(r.why.join(' '),'bad');render()},A||pend?'':'primary',!!broken||!!bad,broken?'They will talk again when the situation of the war changes.':'Put these terms to them as an exploratory proposal. It commits nobody.');
     acts.append(sound);
     if(!give)acts.append(btn('Suggest settlement',()=>{load(normTerms(g,l,openingTerms(P,e,true)));render()},'',false,'A starting point from your own reading of the war. They may see it differently.'));
     if(!give){const cd=peaceWait(e);acts.append(btn('Formal proposal'+(cd>0?` (wait ${cd}d)`:''),()=>{if(!validGold())return toast('Use a whole amount of gold, zero or more.','bad');const t=cur();
       if(peaceAccepts(P,e,t)){closeModal();makePeace(P,e,t)}else{G.peaceNo=G.peaceNo||{};G.peaceNo[e]=G.day;addRel(P,e,-5);closeModal();toast(`${cref(E)} rejects your formal proposal. Try again in 30 days.`,'bad')}renderInfo()},'danger',cd>0||!!bad,'Skip the talks and put the terms to them for a final answer. A refusal costs 5 relations and 30 days.'))}
-    acts.append(btn('Surrender…',()=>modal('Offer to surrender?',`<p>You tell ${esc(cref(E))} you will yield what it holds of yours. That is only an offer: it decides whether to accept it, name harder terms, or fight on.</p>`,[['Cancel',null],['Offer surrender',()=>surrenderTo(e)]]),'danger',false,'Offer to end the war on their terms. They may accept, demand more or refuse.'));
-    actBox.append(acts)}
+    acts.append(btn('Surrender…',()=>modal('Offer to surrender?',`<p>You tell ${esc(cref(E))} you will yield what it holds of yours. That is only an offer: it decides whether to accept it, name harder terms, or fight on.</p>`,[['Cancel',null],['Offer surrender',()=>surrenderTo(e)]],{shown:c=>terrAttach({title:'Surrender to '+E.name,lose:occupiedBy(e,P)},c)}),'danger',false,'Offer to end the war on their terms. They may accept, demand more or refuse.'));
+    if(!pend)tcfg.alt=null;actBox.append(acts);terrRefresh()}
   setUI();render()}
 function conferenceModal(){const P=player;const en=[...G.enemies[P]].filter(e=>nations[e].alive&&e!==P&&!followerIn(P,e)&&!followerIn(e,P));if(en.length<2)return toast('You need two independent negotiating partners.','bad');
   const occ=e=>{let c=0;for(let p=0;p<M.P;p++)if(owner[p]===e&&G.ctrl[p]===P)c++;return c};
@@ -5968,7 +5987,7 @@ function surrenderTo(e){const P=player;if(!atWar(P,e))return;
   if(done(r)){toast(`${nations[e].name} accepts your surrender.`,'info');return}
   if(r.k==='counter'&&r.counter){const t=r.counter;
     modal('Their terms for peace',`<p>${esc(cref(e))} will not take that alone. It would end the war on these terms:</p><p><b>${esc(describeTerms(e,P,t))}</b></p><p class="small muted">${esc(r.why.join('; '))}.</p>`,
-      [['Fight on',null],['Accept their terms',()=>{const q=talkAsk(e,P,t,P);if(!done(q))toast('They no longer agree to those terms.','bad')}]]);return}
+      [['Fight on',null],['Accept their terms',()=>{const q=talkAsk(e,P,t,P);if(!done(q))toast('They no longer agree to those terms.','bad')}]],{shown:c=>terrAttach(Object.assign({title:'Their terms'},termsGL(e,P,t)),c)});return}
   toast(`${nations[e].name} refuses to end the war${r.why&&r.why.length?': '+r.why.join('; '):''}.`,'bad')}
 function peaceWait(e){G.peaceNo=G.peaceNo||{};const d=G.peaceNo[e];return d==null?0:Math.max(0,Math.ceil(d+30-G.day))}
 // The top bar is cheap to refresh: per-day figures (units, provinces) are cached, and the DOM is only rewritten when a value changes.
@@ -6056,14 +6075,14 @@ function modal(title,html,buttons,opts){if(!$('modal').hidden&&modalCur){modalQ.
   modalCur={title,dismiss:bs[0][1],decision:ASK_TITLE.test(title)||!!(opts&&opts.ask)||(!!G&&G.pending===true&&!pendingAsk()&&bs.length>1)};
   bs.forEach(([l,f],i,arr)=>{const x=el('button','btn'+(i===arr.length-1?' primary':''),l);x.type='button';x.onclick=()=>{closeModal();f&&f()};a.append(x)});b.append(h,c,a);
   if(G&&screen==='game'){const s=el('button','btn aside','Set aside');s.type='button';s.title='Keep this window for later and use the rest of the game. Nothing is answered.';s.onclick=()=>dockModal();b.append(s)}
-  $('modal').hidden=false;a.lastChild.focus()}
+  $('modal').hidden=false;a.lastChild.focus();terrSync();if(opts&&opts.shown)opts.shown(c)}
 function nextModal(){if(modalQ.length){const m=modalQ.shift();setTimeout(()=>{if($('modal').hidden)modal(...m);else modalQ.unshift(m)},0)}}
-function closeModal(){$('modal').hidden=true;modalCur=null;nextModal()}
+function closeModal(){$('modal').hidden=true;modalCur=null;terrSync();nextModal()}
 // Move the showing window into the tray, contents untouched (typed amounts, drafts and chosen terms survive).
 function dockModal(keep){if($('modal').hidden||!modalCur)return;const b=$('modalBody'),node=document.createElement('div');while(b.firstChild)node.append(b.firstChild);
   docked.push({cur:modalCur,node});modalCur=null;$('modal').hidden=true;renderDock();if(!keep)nextModal()}
 function undock(rec){const i=docked.indexOf(rec);if(i<0)return;docked.splice(i,1);if(!$('modal').hidden)dockModal(true);
-  const b=$('modalBody');b.textContent='';while(rec.node.firstChild)b.append(rec.node.firstChild);modalCur=rec.cur;$('modal').hidden=false;renderDock();const l=b.querySelector('.acts');if(l&&l.lastChild)l.lastChild.focus()}
+  const b=$('modalBody');b.textContent='';while(rec.node.firstChild)b.append(rec.node.firstChild);modalCur=rec.cur;if(modalCur.terr)modalCur.terr.selOn=false;$('modal').hidden=false;renderDock();const l=b.querySelector('.acts');if(l&&l.lastChild)l.lastChild.focus()}
 function discardDocked(rec){const i=docked.indexOf(rec);if(i>=0)docked.splice(i,1);renderDock()}
 function resetModals(){docked=[];modalQ=[];modalCur=null;$('modal').hidden=true;renderDock()}
 // the tray sits just under the top bar; messages that appear there move below it
@@ -6072,7 +6091,7 @@ function placeDock(y){const d=$('dock');if(y==null){const tb=document.querySelec
 function renderDock(){const d=$('dock');d.textContent='';d.hidden=!docked.length;for(const rec of docked){const r=el('div','panel dk'),t=el('span','',(rec.cur.decision?'Waiting for your answer: ':'Set aside: ')+rec.cur.title);t.title=t.textContent;
   const o=el('button','btn primary','Reopen');o.type='button';o.onclick=()=>undock(rec);r.append(t,o);
   if(!rec.cur.decision){const x=el('button','btn','×');x.type='button';x.title='Discard this window';x.setAttribute('aria-label','Discard');x.onclick=()=>discardDocked(rec);r.append(x)}
-  d.append(r)}placeDock()}
+  d.append(r)}placeDock();terrSync()}
 function dismissModal(){if($('modal').hidden)return;if(modalCur&&modalCur.decision)return dockModal(); /* Escape or a click outside never answers a request */const f=modalCur&&modalCur.dismiss;closeModal();f&&f()}
 $('modal').addEventListener('click',e=>{if(e.target===$('modal'))dismissModal()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modal').hidden)dismissModal()});
@@ -6128,6 +6147,74 @@ function highlight(id,pr){
   else{const cap=n.cap;spot={id,provs:[cap],box:null,x:M.prov.lx[cap],y:M.prov.ly[cap],size:Math.max(M.bb[4*cap+2]-M.bb[4*cap],M.bb[4*cap+3]-M.bb[4*cap+1]),t0:performance.now()}}
   udirty=true;
 }
+/* ================= TERRITORY PREVIEW AND MAP SELECTION =================
+   One layer for every territorial dialog. A dialog attaches a config to its window (modalCur.terr):
+     sides: [{kind:'gain'|'lose', pool:[province ids], isSel(p), toggle(p), clear()}]  provinces the player may pick (the lists' own checkboxes)
+     gain / lose: [province ids]   fixed provinces to show (incoming offers, ultimatums)
+     alt: {gain,lose}              another set of terms to look at (a counteroffer)
+   Green = provinces the player receives, red = provinces the player gives up, dashed outline = eligible, yellow outline = being inspected.
+   The layer lives on the existing overlay canvas: nothing is drawn, scanned or cached unless a territorial window is showing or set aside
+   (TS.on is false otherwise and drawOverlay0 skips it). Lists and map are views of the same checkboxes, so they cannot disagree.
+   Map selection is an explicit mode (the window is set aside, "Select on the map"): clicks then toggle eligible provinces and never
+   issue orders; right-click orders are off, panning, zooming and inspecting other provinces work as usual. Fog: provinces the player
+   cannot see are neither drawn nor clickable. */
+function terrVis(p){return !fogOn()||!!visionOf(player).outer[p]}
+function terrBoxes(kind,label,boxes){const m=new Map(boxes);const fire=c=>c.dispatchEvent(new Event('change',{bubbles:true}));
+  return {kind,label,pool:[...m.keys()],isSel:p=>m.get(p).checked,toggle:p=>{const c=m.get(p);c.checked=!c.checked;fire(c)},clear:()=>{let last=null;for(const c of m.values())if(c.checked){c.checked=false;last=c}if(last)fire(last)}}}
+function termsGL(a,b,t){const n=normTerms(a,b,t);return player===a?{gain:n.provs,lose:n.rprovs}:{gain:n.rprovs,lose:n.provs}}
+function terrSync(){let c=null,rec=null;
+  if(modalCur&&!$('modal').hidden&&modalCur.terr)c=modalCur.terr;
+  else for(let i=docked.length-1;i>=0;i--)if(docked[i].cur.terr){c=docked[i].cur.terr;rec=docked[i];break}
+  if(!c&&!TS.cfg&&!TS.on)return;
+  if(c!==TS.cfg){TS.insp=[];TS.hov=-1;TS.hovSet=null}
+  TS.cfg=c;TS.rec=rec;terrRefresh()}
+function terrRefresh(){const c=TS.cfg;
+  if(!c){if(TS.on||TS.ses){TS.on=TS.ses=false;TS.gain=TS.lose=TS.elig=[];TS.inv=null;udirty=true}terrBar();return}
+  const alt=!!(c.alt&&c.showAlt),ses=!!(TS.rec&&c.selOn&&c.sides&&c.sides.length&&!alt),V=fogOn()?visionOf(player).outer:null,vis=p=>!V||V[p];
+  const g=new Set(),l=new Set(),e=[];let hid=0;const put=(s,p)=>{if(vis(p))s.add(p);else hid++};
+  if(alt){for(const p of c.alt.gain)put(g,p);for(const p of c.alt.lose)put(l,p)}
+  else{if(c.sides)for(const sd of c.sides)for(const p of sd.pool){if(sd.isSel(p))put(sd.kind==='gain'?g:l,p);else if(ses&&vis(p))e.push(p)}
+    if(c.gain)for(const p of c.gain)put(g,p);if(c.lose)for(const p of c.lose)put(l,p)}
+  TS.gain=[...g];TS.lose=[...l];TS.elig=e;TS.hid=hid;TS.ses=ses;TS.inv=new Set([...g,...l,...e]);TS.on=true;
+  if(ses){orderMode=false;airOrder=null}
+  udirty=true;terrBar()}
+function terrBar(){const b=$('terrBar'),c=TS.cfg;if(!c||!TS.rec){if(!b.hidden){b.hidden=true;b.textContent=''}return}
+  b.hidden=false;b.textContent='';const alt=!!(c.alt&&c.showAlt),has=c.sides&&c.sides.length&&!alt;
+  const r1=el('div','tb-r');r1.append(el('span','tb-h',(alt?'Their counteroffer: ':'')+(c.title||'Territory')),el('span','tleg gain','You receive '+TS.gain.length),el('span','tleg lose','You give up '+TS.lose.length));b.append(r1);
+  if(TS.hid)b.append(el('div','small muted',TS.hid+' province'+(TS.hid>1?'s are':' is')+' hidden by fog of war and not shown.'));
+  if(TS.ses)b.append(el('div','small','Click an outlined province to add or remove it. Click any other province to inspect it. Drag and zoom as usual. Esc stops selecting.'));
+  const r2=el('div','tb-r');
+  if(has)r2.append(btn(TS.ses?'Stop selecting':'Select on the map',()=>{c.selOn=!c.selOn;terrRefresh()},TS.ses?'primary':'',false,'Click provinces on the map to add or remove them from the agreement'));
+  if(has&&!c.noClear)r2.append(btn('Clear selection',()=>{for(const sd of c.sides)sd.clear();terrRefresh()},'',!TS.gain.length&&!TS.lose.length,'Remove every selected province'));
+  if(c.alt)r2.append(btn(alt?'Show my terms':'Show their counteroffer',()=>{c.showAlt=!c.showAlt;terrRefresh();terrFocusAll()}));
+  r2.append(btn('Focus on all',terrFocusAll,'',false,'Move the map to show every province involved'),btn('Back to the agreement',()=>TS.rec&&undock(TS.rec),'primary','',"Open the window again with everything as you left it"));
+  b.append(r2)}
+function terrBox(list){let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;const bb=M.bb;for(const p of list){x0=Math.min(x0,bb[4*p]);y0=Math.min(y0,bb[4*p+1]);x1=Math.max(x1,bb[4*p+2]);y1=Math.max(y1,bb[4*p+3])}return x0<1e9?[x0,y0,x1,y1]:null}
+function terrFocus(list){const b=terrBox(list.filter(terrVis));if(b)focusBox(b[0],b[1],b[2],b[3],fitS*14);udirty=true}
+function terrFocusAll(){terrView();terrFocus(TS.gain.length||TS.lose.length?[...TS.gain,...TS.lose]:TS.elig)}
+function terrView(){if(modalCur&&modalCur.terr&&!$('modal').hidden)dockModal()}
+function terrGo(p){if(!terrVis(p)){toast('That province is hidden by fog of war.','info');return}TS.insp=[p];terrView();terrFocus([p])}
+function terrHover(p){if(TS.hov===p)return;TS.hov=p;if(TS.on)udirty=true}
+function terrName(p){const s=el('span','tname',M.prov.n[p]);s.title='Show on the map';s.onmouseenter=()=>terrHover(p);s.onmouseleave=()=>terrHover(-1);s.onclick=e=>{e.preventDefault();e.stopPropagation();terrGo(p)};return s}
+function terrAttach(cfg,host){if(!modalCur)return cfg;modalCur.terr=cfg;
+  if(host){const r=el('div','tbtns');if(cfg.sides)r.append(btn('Pick on the map',()=>{cfg.selOn=true;terrView();terrFocus(TS.gain.length||TS.lose.length?[...TS.gain,...TS.lose]:[])},'primary',false,'Set this window aside and click provinces on the map to add or remove them'));
+    r.append(btn('Show on the map',()=>terrFocusAll(),'',false,'Set this window aside to see the provinces on the map. Nothing is answered.'));host.append(r);
+    if(!cfg.sides){const ch=el('div','small');for(const [k,list] of [['gain',cfg.gain||[]],['lose',cfg.lose||[]]]){if(!list.length)continue;ch.append(el('span','muted',k==='gain'?'You receive: ':'You give up: '));for(const p of list.slice(0,24)){const s=el('span','tchip '+k,M.prov.n[p]);s.title='Show on the map';s.onmouseenter=()=>terrHover(p);s.onmouseleave=()=>terrHover(-1);s.onclick=()=>terrGo(p);ch.append(s)}if(list.length>24)ch.append('… +'+(list.length-24));ch.append(' ')}host.append(ch)}}
+  terrSync();return cfg}
+function terrClick(e){const [wx,wy]=toWorld(e.clientX,e.clientY),p=hitProvince(wx,wy);if(p<0)return true;const c=TS.cfg;TS.insp=[p];
+  if(TS.inv.has(p)){const sd=c.sides.find(s=>(s._s||(s._s=new Set(s.pool))).has(p));if(sd){sd.toggle(p);terrRefresh();return true}}
+  clickProv(p);udirty=true;return true}
+function terrTip(tip,p){if(!TS.inv||!TS.inv.has(p))return;const sel=TS.gain.includes(p)||TS.lose.includes(p);tip.append(el('div','s',sel?'Selected · click to remove':'Eligible · click to add'))}
+function drawTerr(){const s=cam.s,k=1/s,[ax,ay]=toWorld(0,0),[bx,by]=toWorld(VW,VH),bb=M.bb;
+  ctx.setTransform(s*dpr,0,0,s*dpr,cam.x*dpr,cam.y*dpr);ctx.lineJoin=ctx.lineCap='round';
+  const inView=p=>bb[4*p+2]>=ax&&bb[4*p]<=bx&&bb[4*p+3]>=ay&&bb[4*p+1]<=by;
+  if(TS.elig.length){ctx.setLineDash([6*k,4*k]);ctx.lineWidth=1.6*k;ctx.strokeStyle='rgba(235,245,255,.95)';ctx.fillStyle='rgba(110,160,255,.16)';for(const p of TS.elig)if(inView(p)){const pa=provPath(p);ctx.fill(pa,'evenodd');ctx.stroke(pa)}ctx.setLineDash([])}
+  const lay=(list,fill,line)=>{for(const p of list)if(inView(p)){const pa=provPath(p);ctx.fillStyle=fill;ctx.fill(pa,'evenodd');ctx.lineWidth=5*k;ctx.strokeStyle='rgba(8,14,20,.8)';ctx.stroke(pa);ctx.lineWidth=2.6*k;ctx.strokeStyle=line;ctx.stroke(pa)}};
+  lay(TS.gain,'rgba(46,204,96,.45)','#62ff94');lay(TS.lose,'rgba(232,56,56,.45)','#ff7070');
+  const y=new Set(TS.insp);if(TS.hov>=0)y.add(TS.hov);if(TS.hovSet)for(const p of TS.hovSet)y.add(p);if(TS.inv&&TS.inv.has(hoverProv)&&TS.ses)y.add(hoverProv);if(TS.inv&&TS.inv.has(selProv))y.add(selProv);
+  for(const p of y)if(terrVis(p)&&inView(p)){const pa=provPath(p);ctx.lineWidth=6*k;ctx.strokeStyle='rgba(8,14,20,.85)';ctx.stroke(pa);ctx.lineWidth=3.2*k;ctx.strokeStyle='#ffd400';ctx.stroke(pa)}
+  ctx.setTransform(dpr,0,0,dpr,0,0)}
+$('modalBody').addEventListener('change',()=>{if(TS.cfg)terrRefresh()});
 function drawSpot(){
   if(!spot||screen!=='game'){spot=null;return}
   const DUR=4500,age=performance.now()-spot.t0;if(age>DUR){spot=null;udirty=true;return}

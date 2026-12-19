@@ -1202,3 +1202,28 @@ Reported: dates freeze and advance unevenly in the build at `3d2b678`. A date fr
 - **Capitulation rule switched off by default** (`RULES.resistOn:false`) after the player still saw freezes with it on. The surviving-army rule (`canResist`) and its test remain; set `resistOn:true` to enable it. Interface and war-ending explanations are unchanged.
 - **Freeze log** (`index.html?diag`): when the date waits over 250 ms, a box shows how long, how much of it was simulation, frames, slowest frame, heap, wars and divisions. First headless 3-year World run showed single frames of 0.4 to 2.4 s with only about 10 ms of simulation in them, which points at the page being stalled outside the simulation (memory pressure or garbage collection) in those cases, not the month turn. Needs a run on the player's own machine to confirm.
 - **Capitulation rule back on** (`RULES.resistOn:true`). Same 8-year World save, 30 s at 8×, baseline against this build, two runs each: days/s 18.3 and 19.5 against 18.5 and 18.3; stalled time 13.3 s and 12.0 s against 13.1 s and 13.3 s; date gap p95 60 to 82 ms against 70 to 81 ms. Within run-to-run noise. The player's own freeze log showed single ~800 ms frames with under 12 ms of simulation, which is not the game's turn; compare `?diag` on `/index.html` and `/baseline/index.html` to see whether the old version does the same on that machine.
+
+## Territory preview and map selection (branch `fix/diplomacy-freedom-war-endings`)
+Baseline: tag `baseline-pre-territory-ui` = `6583280`.
+
+### What it is
+One shared layer (`TERRITORY PREVIEW AND MAP SELECTION` in `index.html`) used by every territorial window. A window attaches a config to itself (`modalCur.terr`): selectable `sides` (the same checkboxes as its list, so list and map cannot disagree), or fixed `gain`/`lose` provinces for incoming offers. Province ids only.
+- **Colours** (drawn on the existing overlay canvas): green = you receive, red = you give up, dashed blue-white outline = eligible while selecting, yellow outline = hovered/inspected. Mixed two-way treaties show green and red together.
+- **Names**: every province name in a list is a link. Hover = yellow; click = window set aside and camera moved. "Focus on all" frames every involved province.
+- **Selection** is an explicit mode ("Pick on the map" / "Select on the map"): the window is set aside (existing tray, contents kept), clicks on eligible provinces toggle them, other clicks inspect as usual, right-click orders are off, panning and zoom work, Esc leaves. "Clear selection", "Back to the agreement".
+- **Wired into:** peace (two-sided, including the counteroffer shown on request), surrender offer and their terms, buy and sell land, giving land (plus "show what releasing would create"), buy land back, ultimatums sent and received, incoming peace offers and land offers (inspect only; Counter… opens the selectable window). Incoming offers stay decisions in the tray; looking at the map answers nothing.
+- **Fog of war:** provinces the player cannot see are not drawn or clickable; the bar says how many are hidden.
+- No eligibility rule, valuation, AI or save data changed.
+
+### Cost when idle
+`TS.on` is false unless a territorial window is showing or set aside; the frame loop and overlay only test that flag. Event-driven only: no scan or cache; highlights are redrawn on the overlay canvas, culled to the view. `modal()`/`closeModal()`/`renderDock()` each call `terrSync()`, which returns at once when nothing territorial is open.
+
+### Evidence
+- `tools/verify.mjs` 173 of 173; `tools/uipending.mjs` and `tools/uismoke.mjs` pass.
+- `tools/uiterr.mjs` (real Chrome, real mouse/keys, Europe): list/map sync both ways, select and deselect, multiple provinces, ineligible and right-click change nothing, pan in selection mode, clear, focus, two-sided peace, incoming demand and land offer inspected unanswered, counteroffer editing, ultimatum, give land, fog, cancel leaves nothing; no script errors.
+- **Performance, World seed 1, 2 years, `tools/perf.mjs`, baseline against this build, alternating order, 10 s samples:** at 8× fps 34.4 and 43.1 (baseline) against 48.1 and 51.8; days/s 9.5 and 10.5 against 10.1 and 13.1; date-gap p95 82.6 and 93.5 ms against 67.2 and 65.9 ms; worst date gap 2,245 and 974 ms against 85 and 102 ms. Panning at 8×: 29.5 and 16.1 against 55.5 and 42.9 fps. Zoom at 8× 33.8 and 27.9 against 32.3. **This only shows no regression was seen; the differences favour the new build but are machine noise (very low free memory, one aborted third round), so parity is not claimed beyond that.**
+- **Not measured:** `tools/terrperf.mjs` (cost with selection active, heap growth over open/select/close cycles) was written; its first run was disturbed by AI requests and the second set was stopped because it was loading the machine. Cost while a selection is active is therefore **unmeasured**, as is memory growth.
+
+### Limitations
+- Queued windows get their preview only when shown (via `modal` opts `shown`).
+- Peace conference "keep what I hold" has no map preview. Counteroffer history rows are not individually previewable; only the latest counteroffer is.
