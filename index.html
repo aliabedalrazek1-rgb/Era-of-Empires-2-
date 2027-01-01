@@ -328,8 +328,8 @@ kbd{font-family:var(--f-mono);font-size:.8rem;background:var(--panel2);border:1p
 <div class="dock" id="dock" hidden></div>
 <div class="panel terrbar" id="terrBar" hidden></div>
 
-<script src="manual.js?v=3"></script>
-<script src="mapraster.js?v=3"></script>
+<script src="manual.js?v=7"></script>
+<script src="mapraster.js?v=7"></script>
 <script>
 (()=>{
 'use strict';
@@ -512,18 +512,23 @@ function addSphere(id){if(mode!=='sphere'||!nations[id]?.alive||sphereShown(id))
   if(spheres.length>=SPHC.length)return toast(`At most ${SPHC.length} spheres can be shown at once.`,'bad');
   let k=0;while(spheres.some(s=>s.k===k))k++;spheres.push({id,k});sphereChanged()}
 function removeSphere(id){spheres=spheres.filter(s=>s.id!==id);if(spheres.length===1&&spheres[0].id===player)spheres=[];sphereChanged()}
-// several spheres at once. The nation at the centre of each takes the full colour, its ties lighter or darker shades of it; a nation in more
-// than one sphere keeps the first colour and is striped (the other way from tributary stripes) with the others
+// several spheres at once. The nation at the centre of each takes the full colour and its subjects and overlord shades of it; a nation that is
+// subject or overlord in more than one is striped with the others. Allies keep the grey they have in a single sphere, and the map names
+// under each one the shown nations it is allied with (sphereTags)
 function manyInfo(){
-  const f=new Map(),t=new Map(),pr=new Map(),over=new Map(),orgs=[],orgCol=new Map(),heads=[],seen=new Map(),ties=new Map();
+  const f=new Map(),t=new Map(),pr=new Map(),over=new Map(),orgs=[],orgCol=new Map(),heads=[],seen=new Map(),allies=[];
   const list=spheres.filter(s=>nations[s.id]?.alive),mine=(id,col,look)=>{const first=seen.get(id);
     if(first===undefined){seen.set(id,col);look()}else if(first!==col){const o=over.get(id);o?o.includes(col)||o.push(col):over.set(id,[col])}};
   for(const {id,k} of list){const col=SPHC[k];heads.push(id);mine(id,col,()=>f.set(id,col))}
   for(const {id,k} of list){const col=SPHC[k],rgb=fromHex(col),{role,o}=sphereInfo(id),shade=(to,a)=>toHex(mix(rgb,to,a));
-    for(const [x,r] of role){const l=ties.get(x)||[];l.push({r,of:id,col});ties.set(x,l);mine(x,col,()=>{if(r==='tributary'){f.set(x,SPH.neutral);t.set(x,col)}else if(r==='protectorate'){f.set(x,SPH.neutral);pr.set(x,col)}
-      else f.set(x,r==='ally'?shade(SPH.cream,.68):r==='overlord'?shade([24,18,14],.38):shade(SPH.cream,r==='vassal'?.3:.5))})}
+    for(const [x,r] of role){if(r==='ally'){allies.push(x);continue}mine(x,col,()=>{if(r==='tributary'){f.set(x,SPH.neutral);t.set(x,col)}else if(r==='protectorate'){f.set(x,SPH.neutral);pr.set(x,col)}
+      else f.set(x,r==='overlord'?shade([24,18,14],.38):shade(SPH.cream,r==='vassal'?.3:.5))})}
     if(o&&!orgCol.has(o)){orgs.push(o);orgCol.set(o,col)}}
-  return{f,t,pr,over,orgs,orgCol,heads,ties}}
+  for(const x of allies)if(!seen.has(x))f.set(x,SPH.ally); // a subject or overlord shade, or being shown, comes before the grey
+  return{f,t,pr,over,orgs,orgCol,heads}}
+// nation id -> the shown spheres whose nation it is allied with
+function sphereTags(){if(!G||!sphereMany())return null;const m=new Map();
+  for(const s of spheres){if(!nations[s.id]?.alive)continue;for(const x of nations[s.id].allies)if(nations[x]?.alive){const l=m.get(x);l?l.push(s):m.set(x,[s])}}return m}
 function sphereInfo(me=sphereWho()){
   const f=new Map(),t=new Map(),pr=new Map(),role=new Map(),P=nations[me];if(!G||!P)return{f,t,pr,role,o:null};
   const neu=fromHex(SPH.neutral),tint=(lord,s)=>{const r=nations[lord].rgb;return s.subType==='vassal'?toHex(mix(r,SPH.cream,.42)):SPH.neutral};
@@ -564,15 +569,10 @@ function sphereAdds(){if(mode!=='sphere')return'';keyPick=pickedNation();const b
 function sphereButtons(key){for(const b of key.querySelectorAll('[data-add]'))b.onclick=()=>addSphere(+b.dataset.add);
   for(const b of key.querySelectorAll('[data-rm]'))b.onclick=()=>removeSphere(+b.dataset.rm);const back=$('sphereBack');if(back)back.onclick=()=>viewSphere(player)}
 const BACK='<button type="button" class="btn small primary" id="sphereBack">Return to My Sphere</button>';
-// who is tied to more than one of the nations shown, or is one of them and tied to another: in words, since stripes alone do not say which tie is which
-const TIE={ally:'ally of',vassal:'vassal of',tributary:'tributary of',protectorate:'protectorate of',overlord:'overlord of',fellow:'fellow subject of'};
-function sharedTies(ties,heads){return [...ties].filter(([x,l])=>l.length>1||heads.includes(x)).sort((a,b)=>b[1].length-a[1].length||nations[a[0]].name.localeCompare(nations[b[0]].name))}
-function manyLegend(key){const {orgs,orgCol,ties,heads}=manyInfo();
-  const sh=sharedTies(ties,heads),sq=c=>`<i class="sw" style="background:${c}"></i>`;
-  const shared=sh.length?`<div class="sties">${sh.slice(0,8).map(([x,l])=>`<span class="sk"><b class="tname" data-nid="${x}">${esc(nations[x].name)}</b>: ${l.map(e=>`${sq(e.col)}${TIE[e.r]} ${esc(nations[e.of].name)}`).join(', ')}</span>`).join('')}${sh.length>8?`<span class="sk">and ${sh.length-8} more</span>`:''}</div>`:'';
+function manyLegend(key){const {orgs,orgCol}=manyInfo();
   const chips=spheres.filter(s=>nations[s.id]?.alive).map(s=>{const n=nations[s.id];return `<button type="button" class="btn small" data-rm="${s.id}" title="Remove this sphere" aria-label="Remove the sphere of ${esc(n.name)}"><i class="sw" style="background:${SPHC[s.k]}"></i>${esc(n.name)}${s.id===player?' (you)':''} ×</button>`}).join('');
   const bands=orgs.map(o=>`<span class="sk"><i class="sw" style="background:${SPH.neutral};box-shadow:inset 0 0 0 3px ${orgCol.get(o)}"></i>${o.kind==='fed'?'Federation':'Confederation'} · ${esc(o.name)} · ◯ ${esc(nations[o.lead].name)} leads</span>`).join('');
-  key.innerHTML=`<div class="sview">Spheres shown: ${chips}${sphereAdds()}${BACK}</div><span class="sk">Full colour: the nation</span><span class="sk">Lighter: subjects</span><span class="sk">Palest: ally</span><span class="sk">Darker: overlord</span><span class="sk">／ stripes: tributary or protectorate</span><span class="sk">＼ stripes: also in another sphere</span>${bands}${shared}`;sphereButtons(key)}
+  key.innerHTML=`<div class="sview">Spheres shown: ${chips}${sphereAdds()}${BACK}</div><span class="sk">Full colour: the nation</span><span class="sk">Lighter: subjects</span><span class="sk"><i class="sw" style="background:${SPH.ally}"></i>Ally, with who it is allied to under its name</span><span class="sk">Darker: overlord</span><span class="sk">／ stripes: tributary or protectorate</span><span class="sk">＼ stripes: subject or overlord in another sphere too</span>${bands}`;sphereButtons(key)}
 function sphereLegend(){const key=$('mapKey');if(mode!=='sphere'&&mode!=='war')return;
   if(G&&sphereMany())return manyLegend(key);
   const me=G?sphereWho():-1,own=me===player;
@@ -700,7 +700,7 @@ function startRaster(){
     return m=>{if(m.t!=='paint'&&m.t!=='fogov')R.handle(m);else if(q.push(m)===1)setTimeout(run,0)}};
   const fallback=e=>{if(e)console.warn('Painting the map on the page instead of in the background:',e.message||e);raster=local();rasterMap=null;for(const j of [...jobs.values()])j.done(null);jobs.clear();dirty=true;miniDirty=true};
   if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined')return fallback();
-  try{const w=new Worker('mapraster.js?v=3');w.onmessage=e=>{if(e.data.error){w.terminate();fallback(e.data.error)}else rasterDone(e.data)};w.onerror=e=>{w.terminate();fallback(e)};raster=(m,t)=>w.postMessage(m,t||[])}catch(e){fallback(e)}
+  try{const w=new Worker('mapraster.js?v=7');w.onmessage=e=>{if(e.data.error){w.terminate();fallback(e.data.error)}else rasterDone(e.data)};w.onerror=e=>{w.terminate();fallback(e)};raster=(m,t)=>w.postMessage(m,t||[])}catch(e){fallback(e)}
 }
 function rasterDone(d){const j=jobs.get(d.id);jobs.delete(d.id);const r=d.W?d:null;if(!j||j.map!==M){j?.done(null);return}j.done(r);tileWork=true}
 /* Painted pictures arrive as pixels and are written once into canvases that stay on the graphics card: tiles into pages of eight
@@ -833,7 +833,7 @@ function drawOverlay0(){const s=cam.s;
   if(hoverProv>=0){ctx.setTransform(s*dpr,0,0,s*dpr,cam.x*dpr,cam.y*dpr);ctx.fillStyle='rgba(255,250,235,.2)';ctx.fill(provPath(hoverProv),'evenodd');if(hoverProv!==selProv){ctx.strokeStyle='rgba(255,244,215,.8)';ctx.lineWidth=1.3/s;ctx.stroke(provPath(hoverProv))}}
   if(mode==='trade')drawTrade();
   if(TS.on)drawTerr();
-  ctx.setTransform(dpr,0,0,dpr,0,0);drawUnits();drawNavy();drawAir();drawSpot()}
+  ctx.setTransform(dpr,0,0,dpr,0,0);drawUnits();drawNavy();drawAir();drawAllyNotes();drawSpot()}
 /* ---- sprites ----
    Labels, badges and unit counters are small drawings that rarely change. Each distinct one is drawn once into a shared
    sheet and then stamped, on whole device pixels. The key must name everything that affects how the drawing looks. */
@@ -865,6 +865,7 @@ function labelSig(){
     for(let p=0;p<M.P;p++){const o=owner[p];if(o<0||o!==player&&!all||b[4*p+2]<x0||b[4*p]>x1||b[4*p+3]<y0||b[4*p+1]>y1)continue;let v=0;for(let i=0;i<A.length;i++)v=v*31+Math.min(10,A[i][p]|0)|0;if(v){add(p);add(v);add(o)}}}
   let t=mode+'/'+screen+'/'+player+'/'+!!G+[settings.buildings,settings.allUnits,settings.provNames,settings.cities];
   for(const n of nations)t+=n.alive?'|'+n.name+n.hex+n.cap+n.subType+n.overlord:'|';
+  const tags=mode==='sphere'?sphereTags():null;if(tags)for(const [x,l] of tags)t+='|'+x+':'+l.map(s=>s.id+'.'+s.k);
   if(G&&(mode==='political'||mode==='sphere'||mode==='war'))for(const o of G.orgs||[])t+='|'+o.name+o.lead+orgColour(o)+o.members;
   return [t,h]}
 function placeLabels(){
@@ -884,8 +885,25 @@ function placeLabels(){
     try{drawLabels()}finally{ctx=o;cam.x=cx0;cam.y=cy0;VW=w;VH=h}
     Object.assign(lab,{x,y,s,dpr,w:cw,h:ch,g});labOld=labCheck=false;labList=nLabels;labKey=labelSig();labT=performance.now();labWait=0}
   ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.imageSmoothingEnabled=false;ctx.drawImage(lab.cv,Math.round((cam.x-lab.x)*dpr)-lab.g,Math.round((cam.y-lab.y)*dpr)-lab.g);ctx.imageSmoothingEnabled=true}
+// "(France, Germany)" under an ally's name, each name in a bright shade of its sphere's colour with a black outline, readable on any country colour.
+// Laid out with the labels, drawn after the unit icons so that none of them covers it.
+let allyNotes=[];
+function allyNote(tag,L,x,fs,top,boxes){
+  const size=Math.min(8.5,fs*.3);if(size<5)return; // grows and shrinks with the name above it
+  const k=size/8.5,dy=fs*.55;
+  const F='8.5px "IM Fell English", Georgia, serif',LS='0.2px',LH=10,rows=[]; // the country names' typeface, in ordinary upper and lower case
+  for(let i=0;i<tag.length;i+=2)rows.push(tag.slice(i,i+2).map((s,j)=>{const at=i+j,name=nations[s.id].name,open=at?'':'(',shut=at===tag.length-1?')':',';
+    return{open,name,shut,col:toHex(mix(fromHex(SPHC[s.k]),[255,255,255],.38)), // brightened, so a black outline carries it
+      ow:open?textW(F,open,LS):0,nw:textW(F,name,LS),sw:textW(F,shut,LS)}}));
+  const wide=r=>r.reduce((w,e)=>w+e.ow+e.nw+e.sw,0)+(r.length-1)*4,W=Math.max(...rows.map(wide)),H=rows.length*LH+2;
+  // asked for again at each drawing: the sprite sheet may have been rebuilt since
+  const make=()=>sprite('A'+tag.map(s=>s.k+nations[s.id].name).join('|'),-W/2-4,-2,W/2+4,H+4,()=>{ctx.font=F;if('letterSpacing' in ctx)ctx.letterSpacing=LS;ctx.textAlign='left';ctx.strokeStyle='rgba(8,6,4,.9)';ctx.lineWidth=1.8;
+    const put=(t,px,y,col)=>{ctx.strokeText(t,px,y);ctx.fillStyle=col;ctx.fillText(t,px,y);ctx.fillText(t,px,y)};
+    rows.forEach((r,i)=>{let px=-wide(r)/2;const y=1+LH*i+LH/2;for(const e of r){if(e.open)put(e.open,px,y,'#f6f0e2');px+=e.ow;put(e.name,px,y,e.col);px+=e.nw;put(e.shut,px,y,'#f6f0e2');px+=e.sw+4}})});
+  allyNotes.push({make,x:L.x,y:L.y,dy,k});boxes.push([x-W*k/2,top,x+W*k/2,top+H*k])}
+function drawAllyNotes(){if(mode!=='sphere'||!allyNotes.length)return;const s=cam.s;for(const n of allyNotes)stamp(n.make(),n.x*s+cam.x,n.y*s+cam.y+n.dy,n.k);flushStamps()}
 function drawLabels(){
-  ctx.setTransform(dpr,0,0,dpr,0,0);const s=cam.s,z=s/fitS,boxes=[];
+  ctx.setTransform(dpr,0,0,dpr,0,0);const s=cam.s,z=s/fitS,boxes=[];allyNotes=[];
   const sx=x=>x*s+cam.x,sy=y=>y*s+cam.y;
   const free=(x0,y0,x1,y1)=>{for(const b of boxes)if(x0<b[2]&&x1>b[0]&&y0<b[3]&&y1>b[1])return false;boxes.push([x0,y0,x1,y1]);return true};
   const onScreen=(x,y)=>x>-80&&y>-40&&x<VW+80&&y<VH+40;
@@ -895,7 +913,9 @@ function drawLabels(){
   if(mode!=='physical')for(const n of nations){if(!n.alive||n.cap<0)continue;const ci=M.prov.city[n.cap];const x=sx(ci>=0?M.cities[ci][1]:M.prov.lx[n.cap]),y=sy(ci>=0?M.cities[ci][2]:M.prov.ly[n.cap]);if(onScreen(x,y))caps.push([x,y,n])}
   // nation labels
   if(mode!=='physical'){
-    for(const L of nLabels){let fs=L.fs*s*(L.n.subType==='vassal'&&L.n.overlord>=0?.8:1);const maxW=L.w*s*1.05;if(fs<9)continue;fs=Math.min(fs,46);
+    // an ally's note follows its country name: the same zoom behaviour, shown only when the name is
+    const tags=mode==='sphere'?sphereTags():null;
+    for(const L of nLabels){let fs=L.fs*s*(L.n.subType==='vassal'&&L.n.overlord>=0?.8:1);const maxW=L.w*s*1.05,tag=tags?.get(L.n.id);if(fs<9)continue;fs=Math.min(fs,46);
       const x=sx(L.x),y=sy(L.y);if(!onScreen(x,y))continue;
       const txt=L.n.name.toUpperCase(),NF=f=>f+'px "IM Fell English SC", Georgia, serif';
       const still=cam.s===tgt.s,wide=f=>still?textW(NF(f),txt,f*.12+'px'):textW(NF(40),txt,'4.8px')*f/40; // sizes change every frame of a zoom: scale one measurement
@@ -903,7 +923,8 @@ function drawLabels(){
       if(!free(x-w/2,y-fs*.55,x+w/2,y+fs*.55))continue;
       // drawing outlined text at a new size every frame is the dearest part of a zoom, so until it settles one of four sizes is shrunk to fit
       const f=still?fs:fs<=13?13:fs<=20?20:fs<=30?30:46,k=fs/f,hw=w/k/2;
-      stamp(sprite('N'+f+txt,-hw-f*.3,-f*.8,hw+f*.3,f*.8,()=>{ctx.font=NF(f);if('letterSpacing' in ctx)ctx.letterSpacing=(f*.12)+'px';ctx.lineWidth=Math.max(2,f*.14);ctx.strokeStyle='rgba(250,244,228,.55)';ctx.strokeText(txt,0,0);ctx.fillStyle='rgba(38,28,20,.88)';ctx.fillText(txt,0,0)}),x,y,k)}
+      stamp(sprite('N'+f+txt,-hw-f*.3,-f*.8,hw+f*.3,f*.8,()=>{ctx.font=NF(f);if('letterSpacing' in ctx)ctx.letterSpacing=(f*.12)+'px';ctx.lineWidth=Math.max(2,f*.14);ctx.strokeStyle='rgba(250,244,228,.55)';ctx.strokeText(txt,0,0);ctx.fillStyle='rgba(38,28,20,.88)';ctx.fillText(txt,0,0)}),x,y,k);
+      if(tag)allyNote(tag,L,x,fs,y+fs*.55,boxes)}
     if('letterSpacing' in ctx)ctx.letterSpacing='0px';
   }
   flushStamps();

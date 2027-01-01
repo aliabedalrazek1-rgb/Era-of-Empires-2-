@@ -1065,16 +1065,15 @@ scenario('sphere viewer: another nation’s allies, subjects, overlord and organ
     spheres=[{id:b,k:0}];mode='war';if(sphereWho()!==a)return 'war mode stays the player';
     mode='sphere';nations[b].alive=false;const ok=sphereWho()===a;nations[b].alive=true;return ok||'dead'}finally{mode=old;G.orgs=[];spheres=[]}`);
 
-scenario('several spheres: distinct colours, shades by tie, stripes where they overlap, organisations kept; add, remove and return; one sphere looks as before',SPHERE+`
+scenario('several spheres: distinct colours, subject shades, grey allies named by who they are allied with, organisations kept; add, remove and return; one sphere looks as before',SPHERE+`
   try{formAlliance(a,c);formAlliance(b,c);setSubject(d,b,'vassal');setSubject(f,b,'tributary');makeOrg('fed',a,[b]);
     const snap=()=>JSON.stringify([nations.map(n=>[n.overlord,n.subType,[...n.allies]]),[...G.rel],G.wars.length]);
     const own=JSON.stringify(scene().nat);addSphere(b);const S=scene(),ca=SPHC[0],cb=SPHC[1];
     if(spheres.length!==2||S.me!==-1||S.heads.join()!==a+','+b||S.fill[a]!==ca||S.fill[b]!==cb||ca===cb)return 'heads '+JSON.stringify([S.heads,S.fill[a],S.fill[b]]);
-    if(S.over[c]?.join()!==cb||S.fill[c]===neu||S.fill[c]===ca||S.over[a]||S.fill[d]===neu||S.fill[d]===cb||S.trib[f]!==cb||S.orgs.length!==1||S.org[a]!==0||S.org[b]!==0||sphereOrgIndex().size!==2)return 'ties '+JSON.stringify([S.over[c],S.fill[c],S.fill[d],S.trib[f]]);
-    const lum=h=>fromHex(h).reduce((x,y)=>x+y,0);
-    if(!(lum(S.fill[d])<lum(toHex(mix(fromHex(cb),SPH.cream,.68)))))return 'shade';
-    const sh=sharedTies(manyInfo().ties,S.heads).find(([x])=>x===c);if(!sh||sh[1].map(e=>e.r+e.of).join()!=='ally'+a+',ally'+b)return 'shared '+JSON.stringify(sh);
-    const k=sphereSig();cutAlliance(b,c);if(sphereSig()===k||scene().over[c])return 'change';formAlliance(b,c);
+    if(S.over[c]||S.fill[c]!==SPH.ally||S.fill[d]===neu||S.fill[d]===cb||S.trib[f]!==cb||S.orgs.length!==1||S.org[a]!==0||S.org[b]!==0||sphereOrgIndex().size!==2)return 'ties '+JSON.stringify([S.over[c],S.fill[c],S.fill[d],S.trib[f]]);
+    const tag=id=>(sphereTags().get(id)||[]).map(x=>x.id).join();if(tag(c)!==a+','+b||tag(a)!==''||tag(d)!=='')return 'tags '+tag(c);
+    formAlliance(a,b);const V=scene();if(V.fill[a]!==ca||V.fill[b]!==cb||V.over[a]||V.over[b]||tag(a)!==b+''||tag(b)!==a+'')return 'shown allies '+JSON.stringify([tag(a),tag(b),V.over[a]]);cutAlliance(a,b);
+    const k=sphereSig();cutAlliance(b,c);if(sphereSig()===k||tag(c)!==a+'')return 'change';formAlliance(b,c);
     const mid=snap();removeSphere(a);const T=scene();if(spheres.length!==1||T.me!==b||T.heads||T.fill[b]!==B.hex||T.fill[c]!==SPH.ally||T.over.some(x=>x))return 'one';
     addSphere(a);removeSphere(b);if(spheres.length||JSON.stringify(scene().nat)!==own)return 'own '+spheres.length;
     return snap()===mid||'changed'}finally{mode=old;G.orgs=[];spheres=[]}`);
