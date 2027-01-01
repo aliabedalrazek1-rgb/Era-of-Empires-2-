@@ -1263,5 +1263,6 @@ Baseline before this work: `20bdd15` (tag `baseline-pre-sphere-viewer`).
 ### Evidence
 - `node tools/verify.mjs`: 185 pass. Headless Chrome at 1280x760, 834x1112 and 390x780 touch: no page errors. One phone run failed at adding a second sphere; three later runs passed and it was not reproduced.
 - `tools/perf.mjs`, Europe, 12 s, `6801881` then this build: speed8 in My Sphere 29.5 / 30.4 fps, 13.7 / 15 days/s; pan8 43.5 / 52.3 fps. The machine was paging heavily (more in the first run), so this shows no regression, not a gain. `buildScene` measured 0.09 ms with one sphere and with six; painting cost of the extra stripes was not measured separately.
-- `manual.js` and `mapraster.js` are loaded with `?v=7` so a browser that cached old files fetches new ones; raise it when they change.
+- `manual.js` and `mapraster.js` are loaded with `?v=11` so a browser that cached old files fetches new ones; raise it when they change.
 - The note under an ally's name is IM Fell English in a brightened shade of each sphere colour with a black outline; its size follows the country name (`min(8.5, 0.3 × name size)`, hidden below 5 px).
+- Unions map mode (`unionInfo`, `unionSig`, `unionLegend`): each federation and confederation filled in its leader's colour, members' subjects paler or striped, others muted. It opens on the player's union; `unionPick` (View Union button, key chips, Add all; no limit) holds the chosen ones. Each shown member's `sphereInfo` subjects and allies are drawn, not its overlord. View only.

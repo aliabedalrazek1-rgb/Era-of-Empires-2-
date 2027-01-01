@@ -1078,6 +1078,23 @@ scenario('several spheres: distinct colours, subject shades, grey allies named b
     addSphere(a);removeSphere(b);if(spheres.length||JSON.stringify(scene().nat)!==own)return 'own '+spheres.length;
     return snap()===mid||'changed'}finally{mode=old;G.orgs=[];spheres=[]}`);
 
+scenario('unions map: each federation and confederation is filled in one colour, subjects of members paler or striped, others muted; nothing changes',SPHERE+`
+  try{mode='unions';makeOrg('fed',a,[b]);makeOrg('conf',c,[d]);setSubject(f,b,'vassal');unionPick=null;const first=scene();if(first.orgs.length!==1||first.fill[a]!==orgColour(orgOf(a))||first.fill[c]!==neu)return 'default';unionPick=G.orgs.map(o=>o.id);const snap=()=>JSON.stringify([nations.map(n=>[n.overlord,[...n.allies]]),[...G.rel],G.orgs.map(o=>[o.lead,[...o.members]])]),before=snap();
+    const S=scene(),ca=orgColour(orgOf(a)),cc=orgColour(orgOf(c));
+    if(S.fill[a]!==ca||S.fill[b]!==ca||S.fill[c]!==cc||S.fill[d]!==cc||S.fill[f]===neu||S.fill[f]===ca||S.orgs.length!==2||S.org[a]!==S.org[b]||S.org[a]===S.org[c])return JSON.stringify([S.fill[a],S.fill[b],S.fill[c],S.fill[d],S.fill[f]]);
+    if(!nations.every(n=>!n.alive||[a,b,c,d,f].includes(n.id)||S.fill[n.id]===neu))return 'others';
+    const k=unionSig();unionLegend();if(snap()!==before)return 'changed';leaveOrg(d,orgOf(d),'test',true);return unionSig()!==k}finally{mode=old;G.orgs=[];unionPick=null}`);
+
+scenario('unions map: any number of unions picked, each with its members subjects and allies but not their overlords; a subject in another shown union keeps its colour under stripes',SPHERE+`
+  try{mode='unions';unionPick=[];makeOrg('fed',a,[b]);makeOrg('conf',c,[d]);setSubject(c,a,'tributary');setSubject(f,b,'protectorate');const o1=orgOf(a),o2=orgOf(c),c1=orgColour(o1),c2=orgColour(o2);
+    let S=scene();if(S.orgs.length)return 'none picked';
+    unionPick=[o1.id];S=scene();if(S.orgs.length!==1||S.fill[a]!==c1||S.fill[c]===c2||S.trib[c]!==c1||S.fill[d]===c2||S.prot[f]!==c1||unionTags())return 'one '+JSON.stringify([S.fill[c],S.fill[d],S.prot[f]]);
+    unionPick=[o1.id,o2.id];S=scene();if(S.orgs.length!==2||S.fill[c]!==c2||String(S.over[c])!==c1||S.fill[a]!==c1)return 'two '+JSON.stringify([S.fill[c],S.over[c],S.over[a]]);
+    const x=nations.find(n=>n.alive&&![a,b,c,d,f].includes(n.id)).id;nations[a].allies.add(x);nations[d].allies.add(x);nations[x].allies.add(a);nations[x].allies.add(d);
+    S=scene();const tag=(unionTags().get(x)||[]).map(e=>e.id).join();if(S.fill[x]!==SPH.ally||tag!==o1.id+','+o2.id)return 'ally '+S.fill[x]+' '+tag;
+    if(S.over[a])return 'overlord striped';const y=nations.find(n=>n.alive&&![a,b,c,d,f,x].includes(n.id)).id;setSubject(b,y,'tributary');if(scene().fill[y]!==neu)return 'overlord shown';
+    unionPick=[999999];return scene().orgs.length===0}finally{mode=old;G.orgs=[];unionPick=null}`);
+
 // ---- allies of both sides ----
 // a attacks b; c is allied with both
 const TORN=`

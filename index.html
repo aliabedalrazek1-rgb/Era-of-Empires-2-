@@ -235,7 +235,7 @@ kbd{font-family:var(--f-mono);font-size:.8rem;background:var(--panel2);border:1p
   #cfloat .facts .kv:last-child:nth-child(odd){grid-column:1/-1}
   #game.carding .info{visibility:hidden}
   body:has(#game.carding) #mapKey{display:none}
-  #game .topbar{column-gap:6px}#gSphere{font-size:0;padding-left:7px;padding-right:7px}#gSphere::after{content:'◎';font-size:1rem}
+  #game .topbar{column-gap:6px}#gSphere{font-size:0;padding-left:7px;padding-right:7px}#gSphere::after{content:'◎';font-size:1rem}#gUnion{font-size:0;padding-left:7px;padding-right:7px}#gUnion::after{content:'⬡';font-size:1rem}
   .dock{left:8px;right:8px;top:84px;transform:none;width:auto;max-width:none}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -298,6 +298,7 @@ kbd{font-family:var(--f-mono);font-size:.8rem;background:var(--panel2);border:1p
     <button class="btn small" id="gHelp" type="button" title="How to play">?</button>
     <button class="btn small" id="gSettings" type="button" title="Display settings" aria-label="Settings">⚙</button>
     <button class="btn small" id="gSphere" type="button" title="Show the political sphere of the country you last clicked" aria-label="View Sphere">View Sphere</button>
+    <button class="btn small" id="gUnion" type="button" title="Show the federation or confederation of the country you last clicked" aria-label="View Union">View Union</button>
     <button class="btn small" id="gMenu" type="button">Menu</button>
   </div>
   <div class="panel info">
@@ -328,8 +329,8 @@ kbd{font-family:var(--f-mono);font-size:.8rem;background:var(--panel2);border:1p
 <div class="dock" id="dock" hidden></div>
 <div class="panel terrbar" id="terrBar" hidden></div>
 
-<script src="manual.js?v=7"></script>
-<script src="mapraster.js?v=7"></script>
+<script src="manual.js?v=11"></script>
+<script src="mapraster.js?v=11"></script>
 <script>
 (()=>{
 'use strict';
@@ -590,6 +591,53 @@ function sphereLegend(){const key=$('mapKey');if(mode!=='sphere'&&mode!=='war')r
   if(o){const c=orgColour(o),fed=o.kind==='fed';out.push(sw(fed?`radial-gradient(circle,${c} 1.2px,transparent 1.5px) center/5px 5px,${neu}`:neu,`${fed?'Federation':'Confederation'} · ${esc(o.name)}`,`box-shadow:inset 0 0 0 3px ${c}`)+`<span class="sk">◯ ${o.lead===me?(own?'you lead':esc(P.name)+' leads it'):esc(nations[o.lead].name)+' leads; '+(own?'you are':esc(P.name)+' is')+' a member'}</span>`)}
   out.push(sw(neu,'Others'));if(war)out.push('<span class="sk">Stripes, crowns and bands still mark subjects and organisations</span>');const adds=sphereAdds();key.innerHTML=(own?(adds?`<div class="sview">${adds}</div>`:''):`<div class="sview">Viewing the sphere of <b>${esc(P.name)}</b> ${adds}${BACK}</div>`)+out.join('');
   sphereButtons(key)}
+/* Unions map mode: My Sphere for the federations and confederations. It opens on the player's own union; others can be added,
+   any number of them, or all at once (unionPick). A union is one colour, its leader's, across all its members.
+   A shown union also shows its members' spheres: subjects paler or striped, allies grey (named with two or more
+   unions shown). A nation of one shown union that is subject to a member of another keeps its own union's colour and outline, striped
+   with the other's. A view only: it is not saved and changes nothing. */
+let unionPick=null; // ids of the unions to show; null: only the player's own, whichever that is
+const liveOf=o=>[...o.members].filter(m=>nations[m]?.alive);
+const unionsLive=()=>(G?.orgs||[]).filter(o=>liveOf(o).length);
+const unionsShown=()=>unionsLive().filter(o=>unionPick?unionPick.includes(o.id):o.members.has(player));
+const UROLE={ally:1,tributary:2,protectorate:2,vassal:2}; // a member's overlord, and that overlord's other subjects, are not shown
+function unionInfo(){
+  const f=new Map(),t=new Map(),pr=new Map(),over=new Map(),orgs=[],orgCol=new Map(),mine=new Map(),shown=unionsShown();
+  const stripe=(x,col)=>{if(f.get(x)===col)return;const l=over.get(x);l?l.includes(col)||l.push(col):over.set(x,[col])};
+  for(const o of shown){const col=orgColour(o);orgs.push(o);orgCol.set(o,toHex(mix(fromHex(col),[24,18,14],.45))); // the edge and the federation dots: darker, so they show on the fill
+    for(const m of liveOf(o)){f.set(m,col);mine.set(m,o)}}
+  const allies=[];
+  for(const o of shown){const col=orgColour(o),rgb=fromHex(col),roles=new Map();
+    for(const m of liveOf(o))for(const [x,r] of sphereInfo(m).role)if(!o.members.has(x)&&(UROLE[r]||0)>(UROLE[roles.get(x)]||0))roles.set(x,r);
+    for(const [x,r] of roles){if(r==='ally'){allies.push(x);continue}
+      if(mine.has(x)){stripe(x,col);continue}
+      if(f.has(x)){stripe(x,col);continue}
+      if(r==='tributary'||r==='protectorate'){f.set(x,SPH.neutral);(r==='tributary'?t:pr).set(x,col)}
+      else f.set(x,toHex(mix(rgb,SPH.cream,.3)))}}
+  for(const x of allies)if(!f.has(x))f.set(x,SPH.ally);
+  return{f,t,pr,over,orgs,orgCol}}
+// nation id -> the shown unions it is allied with a member of, without belonging to them; only once there are two to tell apart
+function unionTags(){const p=unionsShown();if(p.length<2)return null;const m=new Map();
+  for(const o of p){const e={id:o.id,name:o.name,col:orgColour(o)},done=new Set();
+    for(const id of liveOf(o))for(const x of nations[id].allies)if(nations[x]?.alive&&!o.members.has(x)&&!done.has(x)){done.add(x);const l=m.get(x);l?l.push(e):m.set(x,[e])}}
+  return m}
+const allyTags=()=>mode==='sphere'?sphereTags():mode==='unions'&&G?unionTags():null;
+function unionSig(){let t=player+':'+unionPick;for(const o of unionsLive()){t+='|'+o.id+o.kind+o.lead+o.name+orgColour(o)+':'+o.members.size;for(const m of liveOf(o))t+=';'+oneSig(m)}return t}
+function unionChanged(){sphereKey=unionSig();unionLegend();dirty=miniDirty=labOld=true;if(screen==='game')requestAnimationFrame(layoutGame)}
+function setUnion(id,on){unionPick=unionsShown().map(o=>o.id).filter(x=>x!==id);if(on)unionPick.push(id);unionChanged()}
+// the View Union button: the union of the country last clicked, added to those shown
+function viewUnion(id){const o=nations[id]?.alive?orgOf(id):null;if(!o)return toast(`${esc(nations[id]?.name||'That country')} is not in a federation or confederation.`,'info');
+  if(mode!=='unions')[...$('modes').children].find(x=>x.dataset.k==='unions').click();setUnion(o.id,true)}
+function unionLegend(){const key=$('mapKey');if(mode!=='unions')return;const all=unionsLive(),on=unionsShown(),rest=all.filter(o=>!on.includes(o)),mine=all.find(o=>o.members.has(player));
+  if(!all.length){key.innerHTML='There are no federations or confederations yet.';return}
+  const label=o=>`<i class="sw" style="background:${orgColour(o)}"></i>${o.kind==='fed'?'Federation':'Confederation'} · ${esc(o.name)}${o===mine?' (yours)':''}`;
+  const chip=(o,has)=>`<button type="button" class="btn small" data-union="${o.id}" data-on="${has?0:1}" aria-label="${has?'Hide':'Show'} ${esc(o.name)}">${has?'':'+ '}${label(o)}${has?' ×':''}</button>`;
+  const btn=(id,txt)=>`<button type="button" class="btn small primary" id="${id}">${txt}</button>`,away=mine?on.length!==1||on[0]!==mine:on.length>0;
+  key.innerHTML=`<div class="sview">${on.length?'Unions shown:':mine?'No union shown.':'You are in no union. Add one:'} ${on.map(o=>chip(o,true)).join('')}${rest.map(o=>chip(o,false)).join('')}${rest.length>1?btn('unionAll','Add all'):''}${away?btn('unionMine',mine?'My union only':'Clear'):''}</div>`+
+    (on.length?`<span class="sk">Full colour: members</span><span class="sk">Lighter: subjects</span><span class="sk"><i class="sw" style="background:${SPH.ally}"></i>Allies${on.length>1?', named under their names':''}</span><span class="sk">／ stripes: tributary or protectorate</span><span class="sk">＼ stripes: also a subject of another union shown</span><span class="sk">Dots: federation</span><span class="sk">◯ Ring: leader</span>`:'');
+  for(const b of key.querySelectorAll('[data-union]'))b.onclick=()=>setUnion(+b.dataset.union,b.dataset.on==='1');
+  const add=$('unionAll');if(add)add.onclick=()=>{unionPick=unionsLive().map(o=>o.id);unionChanged()};
+  const back=$('unionMine');if(back)back.onclick=()=>{unionPick=null;unionChanged()}}
 // Political mode: nation colours, subject markings and organisations together
 function politicalLegend(){const base='#9db3c6',acc='#c0504a',band='#d4a94a',
   sw=(bg,txt,x='')=>`<span class="sk"><i class="sw" style="background:${bg};${x}"></i>${txt}</span>`;
@@ -661,7 +709,7 @@ function frame(){
     if(k){uiTick();udirty=true}else if(!udirty&&moveSig()!==ovSig)udirty=true}
   if(DIAG)diagFrame(now);
   if(dirtyOwn&&!turn){rebuildOwnership();dirty=true}
-  else if(occupationDirty){occupationDirty=false;if(mode==='political'||mode==='subjects'||mode==='sphere'||mode==='war')dirty=true}
+  else if(occupationDirty){occupationDirty=false;if(mode==='political'||mode==='subjects'||mode==='sphere'||mode==='war'||mode==='unions')dirty=true}
   if(screen==='menu'&&settings.motion){menuDrift+=.0006;tgt.x=cam.x+Math.sin(menuDrift)*.15;camDirty=true}
   const k=settings.motion?.22:1;let moving=false;
   for(const f of ['s','x','y']){const d=tgt[f]-cam[f];if(Math.abs(d)>(f==='s'?1e-4*cam.s:.05)){cam[f]+=d*k;moving=true}else cam[f]=tgt[f]}
@@ -674,7 +722,7 @@ function frame(){
   if(dirty){dirty=camDirty=mapDirty=udirty=false;draw();drawMiniView()}else if(camDirty){camDirty=mapDirty=udirty=false;drawMap();drawOverlay();drawMiniView();tileWork=true}else{if(mapDirty){mapDirty=false;drawMap()}if(udirty){udirty=false;drawOverlay()}}
   drawMs+=(performance.now()-t0-drawMs)*.2;
   pumpTiles();
-  if(G&&screen==='game'&&now-topT>150){topT=now;updateTop();if(cardId>=0)renderCard();if(spheres.some(s=>!nations[s.id]?.alive)){toast('A nation whose sphere you were viewing no longer exists.','info');for(const s of [...spheres])if(!nations[s.id]?.alive)removeSphere(s.id)}if(mode==='sphere'&&pickedNation()!==keyPick)sphereLegend();if(mode==='sphere'||mode==='war'){const k=sphereSig();if(k!==sphereKey){sphereKey=k;dirty=miniDirty=true;sphereLegend()}}} // keeps gold and other figures current, even while paused
+  if(G&&screen==='game'&&now-topT>150){topT=now;updateTop();if(cardId>=0)renderCard();if(spheres.some(s=>!nations[s.id]?.alive)){toast('A nation whose sphere you were viewing no longer exists.','info');for(const s of [...spheres])if(!nations[s.id]?.alive)removeSphere(s.id)}if(mode==='sphere'&&pickedNation()!==keyPick)sphereLegend();if(mode==='unions'){const k=unionSig();if(k!==sphereKey){sphereKey=k;dirty=miniDirty=true;unionLegend()}}if(mode==='sphere'||mode==='war'){const k=sphereSig();if(k!==sphereKey){sphereKey=k;dirty=miniDirty=true;sphereLegend()}}} // keeps gold and other figures current, even while paused
 }
 let topT=0,drawMs=0,frameMs=16.7,frameT=0;
 /* Freeze log for finding what stops the date: open the game as index.html?diag. Every time the date waits more than 250 ms, one line
@@ -700,7 +748,7 @@ function startRaster(){
     return m=>{if(m.t!=='paint'&&m.t!=='fogov')R.handle(m);else if(q.push(m)===1)setTimeout(run,0)}};
   const fallback=e=>{if(e)console.warn('Painting the map on the page instead of in the background:',e.message||e);raster=local();rasterMap=null;for(const j of [...jobs.values()])j.done(null);jobs.clear();dirty=true;miniDirty=true};
   if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined')return fallback();
-  try{const w=new Worker('mapraster.js?v=7');w.onmessage=e=>{if(e.data.error){w.terminate();fallback(e.data.error)}else rasterDone(e.data)};w.onerror=e=>{w.terminate();fallback(e)};raster=(m,t)=>w.postMessage(m,t||[])}catch(e){fallback(e)}
+  try{const w=new Worker('mapraster.js?v=11');w.onmessage=e=>{if(e.data.error){w.terminate();fallback(e.data.error)}else rasterDone(e.data)};w.onerror=e=>{w.terminate();fallback(e)};raster=(m,t)=>w.postMessage(m,t||[])}catch(e){fallback(e)}
 }
 function rasterDone(d){const j=jobs.get(d.id);jobs.delete(d.id);const r=d.W?d:null;if(!j||j.map!==M){j?.done(null);return}j.done(r);tileWork=true}
 /* Painted pictures arrive as pixels and are written once into canvases that stay on the graphics card: tiles into pages of eight
@@ -727,10 +775,10 @@ function sendMap(){
 }
 // Everything the painter needs to know, read from the game as it is now. Compared with the previous scene province by province.
 function buildScene(){
-  const P=M.P,N=nations.length,pol=mode==='political'||mode==='subjects'||mode==='sphere'||mode==='war',g=!!G,sph=g&&(mode==='sphere'||mode==='war')?sphereMany()?manyInfo():sphereInfo():null;
+  const P=M.P,N=nations.length,pol=mode==='political'||mode==='subjects'||mode==='sphere'||mode==='war'||mode==='unions',g=!!G,sph=g&&mode==='unions'?unionInfo():g&&(mode==='sphere'||mode==='war')?sphereMany()?manyInfo():sphereInfo():null;
   const base=mode==='physical'?'land':mode==='provinces'?'pcol':'own',lords=mode==='subjects'?new Set(nations.filter(n=>n.alive).map(n=>n.overlord)):null;
   const S={mode,base,game:g,rivers:!!settings.rivers,own:Int16Array.from(owner),waste:Uint8Array.from(waste),fill:[],hex:[],edge:[],trib:[],prot:[],bloc:new Int16Array(N),org:new Int16Array(N).fill(-1),occ:null,prov:null,
-    tint:selNation>=0&&mode==='political'?selNation:-1,sel:mode!=='physical'?selNation:-1,me:sph&&!sph.heads?sphereWho():-1,heads:sph?.heads||null,over:nations.map(n=>sph?.over?.get(n.id)||null),orgs:null,rail:g&&G.rail?Uint8Array.from(G.rail):null,seaImg:null};
+    tint:selNation>=0&&mode==='political'?selNation:-1,sel:mode!=='physical'?selNation:-1,me:sph&&!sph.heads?mode==='unions'?player:sphereWho():-1,heads:sph?.heads||null,over:nations.map(n=>sph?.over?.get(n.id)||null),orgs:null,rail:g&&G.rail?Uint8Array.from(G.rail):null,seaImg:null};
   for(const n of nations){const i=n.id;S.hex[i]=n.hex;S.fill[i]=sph?sph.f.get(i)||SPH.neutral:lords&&n.overlord<0&&!lords.has(i)?'#b9b2a0':n.fill||n.hex;S.edge[i]=n.edge;S.trib[i]=sph?sph.t.get(i)||null:base==='own'&&n.subType==='tributary'&&n.overlord>=0?nations[n.overlord].hex:null;S.prot[i]=sph?sph.pr.get(i)||null:base==='own'&&n.subType==='protectorate'&&n.overlord>=0?nations[n.overlord].hex:null;S.bloc[i]=blocOf(i)}
   if(g&&(mode==='political'||sph)){S.orgs=(sph?sph.orgs||(sph.o?[sph.o]:[]):G.orgs||[]).map((o,k)=>{for(const id of o.members)if(nations[id]?.alive)S.org[id]=k;return{fed:o.kind==='fed',lead:o.lead,col:sph?.orgCol?.get(o)||orgColour(o)}})}
   if(g&&pol){S.occ=new Int16Array(P).fill(-1);for(let p=0;p<P;p++){const c=G.ctrl[p];if(c>=0&&c!==owner[p]&&!waste[p]&&nations[c])S.occ[p]=c}}
@@ -865,8 +913,8 @@ function labelSig(){
     for(let p=0;p<M.P;p++){const o=owner[p];if(o<0||o!==player&&!all||b[4*p+2]<x0||b[4*p]>x1||b[4*p+3]<y0||b[4*p+1]>y1)continue;let v=0;for(let i=0;i<A.length;i++)v=v*31+Math.min(10,A[i][p]|0)|0;if(v){add(p);add(v);add(o)}}}
   let t=mode+'/'+screen+'/'+player+'/'+!!G+[settings.buildings,settings.allUnits,settings.provNames,settings.cities];
   for(const n of nations)t+=n.alive?'|'+n.name+n.hex+n.cap+n.subType+n.overlord:'|';
-  const tags=mode==='sphere'?sphereTags():null;if(tags)for(const [x,l] of tags)t+='|'+x+':'+l.map(s=>s.id+'.'+s.k);
-  if(G&&(mode==='political'||mode==='sphere'||mode==='war'))for(const o of G.orgs||[])t+='|'+o.name+o.lead+orgColour(o)+o.members;
+  const tags=allyTags();if(tags)for(const [x,l] of tags)t+='|'+x+':'+l.map(s=>s.id+'.'+(s.k??s.col));
+  if(G&&(mode==='political'||mode==='sphere'||mode==='war'||mode==='unions'))for(const o of G.orgs||[])t+='|'+o.name+o.lead+orgColour(o)+o.members;
   return [t,h]}
 function placeLabels(){
   const s=cam.s;if(s!==tgt.s)return drawLabels();
@@ -892,16 +940,16 @@ function allyNote(tag,L,x,fs,top,boxes){
   const size=Math.min(8.5,fs*.3);if(size<5)return; // grows and shrinks with the name above it
   const k=size/8.5,dy=fs*.55;
   const F='8.5px "IM Fell English", Georgia, serif',LS='0.2px',LH=10,rows=[]; // the country names' typeface, in ordinary upper and lower case
-  for(let i=0;i<tag.length;i+=2)rows.push(tag.slice(i,i+2).map((s,j)=>{const at=i+j,name=nations[s.id].name,open=at?'':'(',shut=at===tag.length-1?')':',';
-    return{open,name,shut,col:toHex(mix(fromHex(SPHC[s.k]),[255,255,255],.38)), // brightened, so a black outline carries it
+  for(let i=0;i<tag.length;i+=2)rows.push(tag.slice(i,i+2).map((s,j)=>{const at=i+j,name=s.name??nations[s.id].name,open=at?'':'(',shut=at===tag.length-1?')':',';
+    return{open,name,shut,col:toHex(mix(fromHex(s.col??SPHC[s.k]),[255,255,255],.38)), // brightened, so a black outline carries it
       ow:open?textW(F,open,LS):0,nw:textW(F,name,LS),sw:textW(F,shut,LS)}}));
   const wide=r=>r.reduce((w,e)=>w+e.ow+e.nw+e.sw,0)+(r.length-1)*4,W=Math.max(...rows.map(wide)),H=rows.length*LH+2;
   // asked for again at each drawing: the sprite sheet may have been rebuilt since
-  const make=()=>sprite('A'+tag.map(s=>s.k+nations[s.id].name).join('|'),-W/2-4,-2,W/2+4,H+4,()=>{ctx.font=F;if('letterSpacing' in ctx)ctx.letterSpacing=LS;ctx.textAlign='left';ctx.strokeStyle='rgba(8,6,4,.9)';ctx.lineWidth=1.8;
+  const make=()=>sprite('A'+tag.map(s=>(s.col??s.k)+(s.name??nations[s.id].name)).join('|'),-W/2-4,-2,W/2+4,H+4,()=>{ctx.font=F;if('letterSpacing' in ctx)ctx.letterSpacing=LS;ctx.textAlign='left';ctx.strokeStyle='rgba(8,6,4,.9)';ctx.lineWidth=1.8;
     const put=(t,px,y,col)=>{ctx.strokeText(t,px,y);ctx.fillStyle=col;ctx.fillText(t,px,y);ctx.fillText(t,px,y)};
     rows.forEach((r,i)=>{let px=-wide(r)/2;const y=1+LH*i+LH/2;for(const e of r){if(e.open)put(e.open,px,y,'#f6f0e2');px+=e.ow;put(e.name,px,y,e.col);px+=e.nw;put(e.shut,px,y,'#f6f0e2');px+=e.sw+4}})});
   allyNotes.push({make,x:L.x,y:L.y,dy,k});boxes.push([x-W*k/2,top,x+W*k/2,top+H*k])}
-function drawAllyNotes(){if(mode!=='sphere'||!allyNotes.length)return;const s=cam.s;for(const n of allyNotes)stamp(n.make(),n.x*s+cam.x,n.y*s+cam.y+n.dy,n.k);flushStamps()}
+function drawAllyNotes(){if((mode!=='sphere'&&mode!=='unions')||!allyNotes.length)return;const s=cam.s;for(const n of allyNotes)stamp(n.make(),n.x*s+cam.x,n.y*s+cam.y+n.dy,n.k);flushStamps()}
 function drawLabels(){
   ctx.setTransform(dpr,0,0,dpr,0,0);const s=cam.s,z=s/fitS,boxes=[];allyNotes=[];
   const sx=x=>x*s+cam.x,sy=y=>y*s+cam.y;
@@ -914,7 +962,7 @@ function drawLabels(){
   // nation labels
   if(mode!=='physical'){
     // an ally's note follows its country name: the same zoom behaviour, shown only when the name is
-    const tags=mode==='sphere'?sphereTags():null;
+    const tags=allyTags();
     for(const L of nLabels){let fs=L.fs*s*(L.n.subType==='vassal'&&L.n.overlord>=0?.8:1);const maxW=L.w*s*1.05,tag=tags?.get(L.n.id);if(fs<9)continue;fs=Math.min(fs,46);
       const x=sx(L.x),y=sy(L.y);if(!onScreen(x,y))continue;
       const txt=L.n.name.toUpperCase(),NF=f=>f+'px "IM Fell English SC", Georgia, serif';
@@ -929,7 +977,7 @@ function drawLabels(){
   }
   flushStamps();
   // capital stars
-  const membership=G&&mode==='political'?orgIndex():G&&(mode==='sphere'||mode==='war')?sphereOrgIndex():null;
+  const membership=G&&mode==='unions'?new Map(unionsShown().flatMap(o=>liveOf(o).map(m=>[m,o]))):G&&mode==='political'?orgIndex():G&&(mode==='sphere'||mode==='war')?sphereOrgIndex():null;
   for(const [x,y,n] of caps){
     const r=z>2.5?8:6,o=membership?.get(n.id);
     if(o&&o.lead===n.id){
@@ -1066,13 +1114,14 @@ document.addEventListener('keydown',e=>{if(e.target.matches('input,select,textar
 $('zIn').onclick=()=>zoomAt(1.5,viewRect().x+viewRect().w/2,viewRect().y+viewRect().h/2);
 $('zOut').onclick=()=>zoomAt(1/1.5,viewRect().x+viewRect().w/2,viewRect().y+viewRect().h/2);
 $('zHome').onclick=()=>{if(player>=0)focusNation(player);else home()};
-const MODES=[['political','Political'],['sphere','My Sphere'],['war','War & Sphere'],['subjects','Subjects'],['terrain','Terrain'],['resources','Resources'],['industry','Industry'],['seactl','Sea control'],['morale','Morale'],['separatism','Separatism'],['trade','Trade'],['provinces','Provinces'],['physical','Physical']];
+const MODES=[['political','Political'],['sphere','My Sphere'],['war','War & Sphere'],['unions','Unions'],['subjects','Subjects'],['terrain','Terrain'],['resources','Resources'],['industry','Industry'],['seactl','Sea control'],['morale','Morale'],['separatism','Separatism'],['trade','Trade'],['provinces','Provinces'],['physical','Physical']];
 const subText=o=>{const n=nations[o];return n.overlord>=0?` (${n.subType} of ${nations[n.overlord].name})`:''};
 // show another nation's sphere (or, given the player's own id, return to My Sphere)
 function viewSphere(id){[...$('modes').children].find(x=>x.dataset.k==='sphere').click();if(id!==player&&nations[id]?.alive){spheres=[{id,k:0}];sphereChanged()}}
+$('gUnion').onclick=()=>{const id=pickedNation();if(id<0)return;viewUnion(id);if(VW<=760)closeCard()};
 $('gSphere').onclick=()=>{const id=pickedNation();if(id<0)return;viewSphere(id);if(VW<=760)closeCard()};
-MODES.forEach(([k,l])=>{const b=document.createElement('button');b.className='btn small';b.type='button';b.textContent=l;b.dataset.k=k;b.onclick=()=>{mode=k;spheres=[];
-  const key=$('mapKey');key.hidden=k!=='subjects'&&k!=='political'&&k!=='sphere'&&k!=='war';if(k==='sphere'||k==='war'){sphereKey=sphereSig();sphereLegend();}else
+MODES.forEach(([k,l])=>{const b=document.createElement('button');b.className='btn small';b.type='button';b.textContent=l;b.dataset.k=k;b.onclick=()=>{mode=k;spheres=[];unionPick=null;
+  const key=$('mapKey');key.hidden=k!=='subjects'&&k!=='political'&&k!=='sphere'&&k!=='war'&&k!=='unions';if(k==='unions'){sphereKey=unionSig();unionLegend()}else if(k==='sphere'||k==='war'){sphereKey=sphereSig();sphereLegend();}else
   key.innerHTML=k==='subjects'?'★ Independent · ♛ Vassal · Coin + thin stripes = tributary · Shield + thick stripes = protectorate':politicalLegend();
   if(screen==='game')requestAnimationFrame(layoutGame);
   [...$('modes').children].forEach(x=>x.classList.toggle('on',x.dataset.k===k));dirty=miniDirty=true};$('modes').append(b)});
@@ -1639,7 +1688,7 @@ const friendly=(a,c)=>c===a||allied(a,c)||sameBloc(a,c);
 const passable=(n,q)=>landP(q)&&G.ctrl[q]>=0&&(friendly(n,G.ctrl[q])||atWar(n,G.ctrl[q])||hasAccess(n,G.ctrl[q]));
 
 /* ---- init ---- */
-function initGame(){tradeAccessCache=null;spheres=[];picked=-1;tieHold=null;setTimeout(()=>{if(G){G.fog=!!$('sFog').checked;visC=new Map();fogSig=null;fogVer++;try{settings.fogDefault=G.fog;saveSettings()}catch(_){}}},0);if(expandMode)setExpand(false);
+function initGame(){tradeAccessCache=null;spheres=[];unionPick=null;picked=-1;tieHold=null;setTimeout(()=>{if(G){G.fog=!!$('sFog').checked;visC=new Map();fogSig=null;fogVer++;try{settings.fogDefault=G.fog;saveSettings()}catch(_){}}},0);if(expandMode)setExpand(false);
   const P=M.P;
   G={day:0,pop:new Float32Array(P),mor:new Float32Array(P).fill(.72),coreOf:new Int16Array(owner),ctrl:new Int16Array(owner),since:new Int32Array(P),fort:new Uint8Array(P),bar:new Uint8Array(P),type:new Uint8Array(P),
     builds:[],divs:[],nextDiv:1,low:new Uint8Array(P),coal:[],battles:[],wars:[],nextWar:1,enemies:[],truce:new Map(),rel:new Map(),log:[],over:false,armies:[],at:new Map(),provsOf:[],
@@ -1747,7 +1796,7 @@ function* daySteps(){if(G.vreq&&G.vreq.length)vreqTick();if(G.day%5===0)compactD
   for(const n of nations){if(!n.alive||!isAI(n.id))continue;const war=G.enemies[n.id]&&G.enemies[n.id].size;if((G.day+n.id)%(war?4:30)===0){aiMil(n);yield}if((G.day+n.id)%10===0){aiFleets(n);yield}}
   PF('aimil',_t1);_t1=performance.now();if(monthNow()!==m0)yield* monthSteps();PF('month',_t1);
   if(ctrlDirty){occupationDirty=true;ctrlDirty=false}
-  if(dirtyOwn||G.railDirty||(mode!=='political'&&mode!=='subjects'&&mode!=='sphere'&&mode!=='war'&&mode!=='terrain'&&mode!=='provinces'&&mode!=='physical'))dirty=true;else udirty=true;
+  if(dirtyOwn||G.railDirty||(mode!=='political'&&mode!=='subjects'&&mode!=='sphere'&&mode!=='war'&&mode!=='unions'&&mode!=='terrain'&&mode!=='provinces'&&mode!=='physical'))dirty=true;else udirty=true;
 }
 function moveDivs(){
   for(const d of G.divs){if(d.dead||d.battle||d.sea||!d.path.length)continue;const q=d.path[0];
@@ -5668,7 +5717,7 @@ async function applySave(rec){
   catch(e){console.warn(e);$('loading').hidden=true;toast('This save could not be loaded.','bad')}}
 // Saves made by older versions lack newer fields. Everything new is defaulted here, so old saves keep working.
 const SAVE_VER=4;
-function migrateSave(){tradeAccessCache=null;spheres=[];picked=-1;tieHold=null;
+function migrateSave(){tradeAccessCache=null;spheres=[];unionPick=null;picked=-1;tieHold=null;
   for(const n of nations)if(n.overlord>=0){n.loy??=50;n.loyM??=0;n.lastPay??=0}
   visC.clear();fogSig=null;const v=G.ver||1;
   if(!G.cbat)G.cbat=new Uint8Array(M.P);
