@@ -1056,14 +1056,25 @@ scenario('civil war: a broad disaffected region rises against a state at war tho
 scenario('sphere viewer: another nation’s allies, subjects, overlord and organisation, then back to My Sphere; nothing in the game changes',SPHERE+`
   try{formAlliance(b,c);setSubject(d,b,'vassal');setSubject(f,b,'tributary');makeOrg('fed',a,[b]);G.fog=true;
     const snap=()=>JSON.stringify([nations.map(n=>[n.id,n.overlord,n.subType,[...n.allies],n.gold]),[...G.rel],G.orgs.map(o=>[o.lead,[...o.members]]),G.wars.length]);
-    const before=snap(),seen=G.fog;sphereView=b;const S=scene();
+    const before=snap(),seen=G.fog;spheres=[{id:b,k:0}];const S=scene();
     if(S.me!==b||S.fill[b]!==B.hex||S.fill[c]!==SPH.ally||S.fill[d]!==vas(B)||S.trib[f]!==B.hex||S.fill[a]!==neu||S.org[a]!==0||S.org[b]!==0||S.org[c]!==-1)return 'view '+JSON.stringify([S.me,S.fill[b],S.fill[c],S.fill[d],S.org[a],S.org[b]]);
     if(sphereOrgIndex().size!==2||before!==snap()||G.fog!==seen||player!==a)return 'changed';
     const k=sphereSig();formAlliance(b,A.id===b?c:[...nations].find(n=>n.alive&&![a,b,c,d,f].includes(n.id)&&n.overlord<0).id);if(sphereSig()===k)return 'sig';
-    sphereView=d;const T=scene();if(T.me!==d||T.fill[b]!==B.hex||T.fill[f]===undefined||sphereInfo().role.get(b)!=='overlord'||sphereInfo().role.get(f)!=='fellow')return 'subject view';
-    sphereView=-1;const U=scene();if(U.me!==a||U.fill[a]!==A.hex||U.fill[c]!==neu||U.org[b]!==0)return 'return';
-    sphereView=b;mode='war';if(sphereWho()!==a)return 'war mode stays the player';
-    mode='sphere';nations[b].alive=false;const ok=sphereWho()===a;nations[b].alive=true;return ok||'dead'}finally{mode=old;G.orgs=[];sphereView=-1}`);
+    spheres=[{id:d,k:0}];const T=scene();if(T.me!==d||T.fill[b]!==B.hex||T.fill[f]===undefined||sphereInfo().role.get(b)!=='overlord'||sphereInfo().role.get(f)!=='fellow')return 'subject view';
+    spheres=[];const U=scene();if(U.me!==a||U.fill[a]!==A.hex||U.fill[c]!==neu||U.org[b]!==0)return 'return';
+    spheres=[{id:b,k:0}];mode='war';if(sphereWho()!==a)return 'war mode stays the player';
+    mode='sphere';nations[b].alive=false;const ok=sphereWho()===a;nations[b].alive=true;return ok||'dead'}finally{mode=old;G.orgs=[];spheres=[]}`);
+
+scenario('several spheres: distinct colours, shades by tie, stripes where they overlap, organisations kept; add, remove and return; one sphere looks as before',SPHERE+`
+  try{formAlliance(a,c);formAlliance(b,c);setSubject(d,b,'vassal');setSubject(f,b,'tributary');makeOrg('fed',a,[b]);
+    const snap=()=>JSON.stringify([nations.map(n=>[n.overlord,n.subType,[...n.allies]]),[...G.rel],G.wars.length]);
+    const own=JSON.stringify(scene().nat);addSphere(b);const S=scene(),ca=SPHC[0],cb=SPHC[1];
+    if(spheres.length!==2||S.me!==-1||S.heads.join()!==a+','+b||S.fill[a]!==ca||S.fill[b]!==cb||ca===cb)return 'heads '+JSON.stringify([S.heads,S.fill[a],S.fill[b]]);
+    if(S.over[c]?.join()!==cb||S.fill[c]===neu||S.fill[c]===ca||S.over[a]||S.fill[d]===neu||S.fill[d]===cb||S.trib[f]!==cb||S.orgs.length!==1||S.org[a]!==0||S.org[b]!==0||sphereOrgIndex().size!==2)return 'ties '+JSON.stringify([S.over[c],S.fill[c],S.fill[d],S.trib[f]]);
+    const k=sphereSig();cutAlliance(b,c);if(sphereSig()===k||scene().over[c])return 'change';formAlliance(b,c);
+    const mid=snap();removeSphere(a);const T=scene();if(spheres.length!==1||T.me!==b||T.heads||T.fill[b]!==B.hex||T.fill[c]!==SPH.ally||T.over.some(x=>x))return 'one';
+    addSphere(a);removeSphere(b);if(spheres.length||JSON.stringify(scene().nat)!==own)return 'own '+spheres.length;
+    return snap()===mid||'changed'}finally{mode=old;G.orgs=[];spheres=[]}`);
 
 // ---- allies of both sides ----
 // a attacks b; c is allied with both

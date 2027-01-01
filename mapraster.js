@@ -82,6 +82,12 @@
       if (!t) { t = newCanvas(30, 30); const x = t.getContext('2d', { willReadFrequently: true }); x.strokeStyle = col; x.globalAlpha = col.startsWith('#') ? .8 : 1; x.lineWidth = 6.6; for (const o of [-30, 0, 30]) { x.beginPath(); x.moveTo(o, 30); x.lineTo(o + 30, 0); x.stroke() } images.set(key, t) }
       const pat = c.createPattern(t, 'repeat'); pat.setTransform(new DOMMatrix([1 / s, 0, 0, 1 / s, 0, 0])); return pat;
     }
+    // a nation in several spheres: stripes leaning the other way from tributary stripes, one band for each further sphere
+    function cross(c, cols, s) {
+      const key = 'cross' + cols.join(); let t = images.get(key);
+      if (!t) { const n = cols.length, w = 12 * n; t = newCanvas(w, w); const x = t.getContext('2d', { willReadFrequently: true }); x.lineWidth = 3.4; cols.forEach((col, i) => { x.strokeStyle = col; x.beginPath(); for (const o of [-w, 0, w]) { x.moveTo(o + i * 12, 0); x.lineTo(o + i * 12 + w, w) } x.stroke() }); images.set(key, t) }
+      const pat = c.createPattern(t, 'repeat'); pat.setTransform(new DOMMatrix([1 / s, 0, 0, 1 / s, 0, 0])); return pat;
+    }
     function dots(c, col, s, z) {
       const key = 'dots' + col; let t = images.get(key);
       if (!t) { t = newCanvas(12, 24); const x = t.getContext('2d', { willReadFrequently: true }); x.fillStyle = col; for (const [a, b] of [[3, 6], [9, 18]]) { x.beginPath(); x.arc(a, b, 2, 0, Math.PI * 2); x.fill() } images.set(key, t) }
@@ -131,6 +137,7 @@
         const by = new Map(); for (const p of dry) { const o = S.own[p]; by.has(o) ? by.get(o).push(p) : by.set(o, [p]) }
         for (const [o, l] of by) fill(c, l, o < 0 ? '#cec4a8' : S.fill[o]);
         if (!r.mini) for (const [o, l] of by) if (o >= 0) { if (S.trib[o]) fill(c, l, stripes(c, S.trib[o], s, false)); else if (S.prot && S.prot[o]) fill(c, l, bold(c, S.prot[o], s)) }
+        if (!r.mini && S.over) for (const [o, l] of by) if (o >= 0 && S.over[o]) fill(c, l, cross(c, S.over[o], s))
       }
       if (r.mini) {
         fill(c, waste, '#a29d91'); fill(c, flood, '#2a5a70');
@@ -163,6 +170,8 @@
       strokes(c, coast, 'rgba(22,40,52,.9)', .9 / s);
       // My Sphere: the player's own outline, so it stands out whatever the colours around it
       if (S.me >= 0 && S.me !== S.sel) { const e = arcs.filter(i => { const a = M.A[i], b = M.B[i]; return (a >= 0 && S.own[a] === S.me) !== (b >= 0 && S.own[b] === S.me) }); strokes(c, e, 'rgba(24,30,40,.5)', 3.4 / s); strokes(c, e, 'rgba(255,246,220,.92)', 1.5 / s) }
+      // several spheres: every nation at the centre of one is outlined the same way
+      if (S.heads) for (const h of S.heads) if (h !== S.sel) { const e = arcs.filter(i => { const a = M.A[i], b = M.B[i]; return (a >= 0 && S.own[a] === h) !== (b >= 0 && S.own[b] === h) }); strokes(c, e, 'rgba(24,30,40,.5)', 3.4 / s); strokes(c, e, 'rgba(255,246,220,.92)', 1.5 / s) }
       if (S.sel >= 0) strokes(c, arcs.filter(i => { const a = M.A[i], b = M.B[i]; return (a >= 0 && S.own[a] === S.sel) !== (b >= 0 && S.own[b] === S.sel) }), 'rgba(255,246,220,.95)', 2.2 / s);
       return cv;
     }
