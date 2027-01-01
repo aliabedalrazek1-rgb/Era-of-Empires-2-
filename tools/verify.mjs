@@ -1071,6 +1071,9 @@ scenario('several spheres: distinct colours, shades by tie, stripes where they o
     const own=JSON.stringify(scene().nat);addSphere(b);const S=scene(),ca=SPHC[0],cb=SPHC[1];
     if(spheres.length!==2||S.me!==-1||S.heads.join()!==a+','+b||S.fill[a]!==ca||S.fill[b]!==cb||ca===cb)return 'heads '+JSON.stringify([S.heads,S.fill[a],S.fill[b]]);
     if(S.over[c]?.join()!==cb||S.fill[c]===neu||S.fill[c]===ca||S.over[a]||S.fill[d]===neu||S.fill[d]===cb||S.trib[f]!==cb||S.orgs.length!==1||S.org[a]!==0||S.org[b]!==0||sphereOrgIndex().size!==2)return 'ties '+JSON.stringify([S.over[c],S.fill[c],S.fill[d],S.trib[f]]);
+    const lum=h=>fromHex(h).reduce((x,y)=>x+y,0);
+    if(!(lum(S.fill[d])<lum(toHex(mix(fromHex(cb),SPH.cream,.68)))))return 'shade';
+    const sh=sharedTies(manyInfo().ties,S.heads).find(([x])=>x===c);if(!sh||sh[1].map(e=>e.r+e.of).join()!=='ally'+a+',ally'+b)return 'shared '+JSON.stringify(sh);
     const k=sphereSig();cutAlliance(b,c);if(sphereSig()===k||scene().over[c])return 'change';formAlliance(b,c);
     const mid=snap();removeSphere(a);const T=scene();if(spheres.length!==1||T.me!==b||T.heads||T.fill[b]!==B.hex||T.fill[c]!==SPH.ally||T.over.some(x=>x))return 'one';
     addSphere(a);removeSphere(b);if(spheres.length||JSON.stringify(scene().nat)!==own)return 'own '+spheres.length;

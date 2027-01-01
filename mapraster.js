@@ -85,7 +85,7 @@
     // a nation in several spheres: stripes leaning the other way from tributary stripes, one band for each further sphere
     function cross(c, cols, s) {
       const key = 'cross' + cols.join(); let t = images.get(key);
-      if (!t) { const n = cols.length, w = 12 * n; t = newCanvas(w, w); const x = t.getContext('2d', { willReadFrequently: true }); x.lineWidth = 3.4; cols.forEach((col, i) => { x.strokeStyle = col; x.beginPath(); for (const o of [-w, 0, w]) { x.moveTo(o + i * 12, 0); x.lineTo(o + i * 12 + w, w) } x.stroke() }); images.set(key, t) }
+      if (!t) { const n = cols.length, w = 12 * n; t = newCanvas(w, w); const x = t.getContext('2d', { willReadFrequently: true }); x.lineWidth = 4.4; cols.forEach((col, i) => { x.strokeStyle = col; x.beginPath(); for (const o of [-w, 0, w]) { x.moveTo(o + i * 12, 0); x.lineTo(o + i * 12 + w, w) } x.stroke() }); images.set(key, t) }
       const pat = c.createPattern(t, 'repeat'); pat.setTransform(new DOMMatrix([1 / s, 0, 0, 1 / s, 0, 0])); return pat;
     }
     function dots(c, col, s, z) {

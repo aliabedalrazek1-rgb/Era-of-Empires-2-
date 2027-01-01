@@ -328,8 +328,8 @@ kbd{font-family:var(--f-mono);font-size:.8rem;background:var(--panel2);border:1p
 <div class="dock" id="dock" hidden></div>
 <div class="panel terrbar" id="terrBar" hidden></div>
 
-<script src="manual.js"></script>
-<script src="mapraster.js"></script>
+<script src="manual.js?v=3"></script>
+<script src="mapraster.js?v=3"></script>
 <script>
 (()=>{
 'use strict';
@@ -515,15 +515,15 @@ function removeSphere(id){spheres=spheres.filter(s=>s.id!==id);if(spheres.length
 // several spheres at once. The nation at the centre of each takes the full colour, its ties lighter or darker shades of it; a nation in more
 // than one sphere keeps the first colour and is striped (the other way from tributary stripes) with the others
 function manyInfo(){
-  const f=new Map(),t=new Map(),pr=new Map(),over=new Map(),orgs=[],orgCol=new Map(),heads=[],seen=new Map();
+  const f=new Map(),t=new Map(),pr=new Map(),over=new Map(),orgs=[],orgCol=new Map(),heads=[],seen=new Map(),ties=new Map();
   const list=spheres.filter(s=>nations[s.id]?.alive),mine=(id,col,look)=>{const first=seen.get(id);
     if(first===undefined){seen.set(id,col);look()}else if(first!==col){const o=over.get(id);o?o.includes(col)||o.push(col):over.set(id,[col])}};
   for(const {id,k} of list){const col=SPHC[k];heads.push(id);mine(id,col,()=>f.set(id,col))}
   for(const {id,k} of list){const col=SPHC[k],rgb=fromHex(col),{role,o}=sphereInfo(id),shade=(to,a)=>toHex(mix(rgb,to,a));
-    for(const [x,r] of role)mine(x,col,()=>{if(r==='tributary'){f.set(x,SPH.neutral);t.set(x,col)}else if(r==='protectorate'){f.set(x,SPH.neutral);pr.set(x,col)}
-      else f.set(x,r==='ally'?shade(SPH.cream,.42):r==='overlord'?shade([24,18,14],.38):shade(SPH.cream,r==='vassal'?.65:.78))});
+    for(const [x,r] of role){const l=ties.get(x)||[];l.push({r,of:id,col});ties.set(x,l);mine(x,col,()=>{if(r==='tributary'){f.set(x,SPH.neutral);t.set(x,col)}else if(r==='protectorate'){f.set(x,SPH.neutral);pr.set(x,col)}
+      else f.set(x,r==='ally'?shade(SPH.cream,.68):r==='overlord'?shade([24,18,14],.38):shade(SPH.cream,r==='vassal'?.3:.5))})}
     if(o&&!orgCol.has(o)){orgs.push(o);orgCol.set(o,col)}}
-  return{f,t,pr,over,orgs,orgCol,heads}}
+  return{f,t,pr,over,orgs,orgCol,heads,ties}}
 function sphereInfo(me=sphereWho()){
   const f=new Map(),t=new Map(),pr=new Map(),role=new Map(),P=nations[me];if(!G||!P)return{f,t,pr,role,o:null};
   const neu=fromHex(SPH.neutral),tint=(lord,s)=>{const r=nations[lord].rgb;return s.subType==='vassal'?toHex(mix(r,SPH.cream,.42)):SPH.neutral};
@@ -564,10 +564,15 @@ function sphereAdds(){if(mode!=='sphere')return'';keyPick=pickedNation();const b
 function sphereButtons(key){for(const b of key.querySelectorAll('[data-add]'))b.onclick=()=>addSphere(+b.dataset.add);
   for(const b of key.querySelectorAll('[data-rm]'))b.onclick=()=>removeSphere(+b.dataset.rm);const back=$('sphereBack');if(back)back.onclick=()=>viewSphere(player)}
 const BACK='<button type="button" class="btn small primary" id="sphereBack">Return to My Sphere</button>';
-function manyLegend(key){const {orgs,orgCol}=manyInfo();
+// who is tied to more than one of the nations shown, or is one of them and tied to another: in words, since stripes alone do not say which tie is which
+const TIE={ally:'ally of',vassal:'vassal of',tributary:'tributary of',protectorate:'protectorate of',overlord:'overlord of',fellow:'fellow subject of'};
+function sharedTies(ties,heads){return [...ties].filter(([x,l])=>l.length>1||heads.includes(x)).sort((a,b)=>b[1].length-a[1].length||nations[a[0]].name.localeCompare(nations[b[0]].name))}
+function manyLegend(key){const {orgs,orgCol,ties,heads}=manyInfo();
+  const sh=sharedTies(ties,heads),sq=c=>`<i class="sw" style="background:${c}"></i>`;
+  const shared=sh.length?`<div class="sties">${sh.slice(0,8).map(([x,l])=>`<span class="sk"><b class="tname" data-nid="${x}">${esc(nations[x].name)}</b>: ${l.map(e=>`${sq(e.col)}${TIE[e.r]} ${esc(nations[e.of].name)}`).join(', ')}</span>`).join('')}${sh.length>8?`<span class="sk">and ${sh.length-8} more</span>`:''}</div>`:'';
   const chips=spheres.filter(s=>nations[s.id]?.alive).map(s=>{const n=nations[s.id];return `<button type="button" class="btn small" data-rm="${s.id}" title="Remove this sphere" aria-label="Remove the sphere of ${esc(n.name)}"><i class="sw" style="background:${SPHC[s.k]}"></i>${esc(n.name)}${s.id===player?' (you)':''} ×</button>`}).join('');
   const bands=orgs.map(o=>`<span class="sk"><i class="sw" style="background:${SPH.neutral};box-shadow:inset 0 0 0 3px ${orgCol.get(o)}"></i>${o.kind==='fed'?'Federation':'Confederation'} · ${esc(o.name)} · ◯ ${esc(nations[o.lead].name)} leads</span>`).join('');
-  key.innerHTML=`<div class="sview">Spheres shown: ${chips}${sphereAdds()}${BACK}</div><span class="sk">Full colour: the nation</span><span class="sk">Lighter: ally</span><span class="sk">Palest: subjects</span><span class="sk">Darker: overlord</span><span class="sk">／ stripes: tributary or protectorate</span><span class="sk">＼ stripes: also in another sphere</span>${bands}`;sphereButtons(key)}
+  key.innerHTML=`<div class="sview">Spheres shown: ${chips}${sphereAdds()}${BACK}</div><span class="sk">Full colour: the nation</span><span class="sk">Lighter: subjects</span><span class="sk">Palest: ally</span><span class="sk">Darker: overlord</span><span class="sk">／ stripes: tributary or protectorate</span><span class="sk">＼ stripes: also in another sphere</span>${bands}${shared}`;sphereButtons(key)}
 function sphereLegend(){const key=$('mapKey');if(mode!=='sphere'&&mode!=='war')return;
   if(G&&sphereMany())return manyLegend(key);
   const me=G?sphereWho():-1,own=me===player;
@@ -695,7 +700,7 @@ function startRaster(){
     return m=>{if(m.t!=='paint'&&m.t!=='fogov')R.handle(m);else if(q.push(m)===1)setTimeout(run,0)}};
   const fallback=e=>{if(e)console.warn('Painting the map on the page instead of in the background:',e.message||e);raster=local();rasterMap=null;for(const j of [...jobs.values()])j.done(null);jobs.clear();dirty=true;miniDirty=true};
   if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined')return fallback();
-  try{const w=new Worker('mapraster.js');w.onmessage=e=>{if(e.data.error){w.terminate();fallback(e.data.error)}else rasterDone(e.data)};w.onerror=e=>{w.terminate();fallback(e)};raster=(m,t)=>w.postMessage(m,t||[])}catch(e){fallback(e)}
+  try{const w=new Worker('mapraster.js?v=3');w.onmessage=e=>{if(e.data.error){w.terminate();fallback(e.data.error)}else rasterDone(e.data)};w.onerror=e=>{w.terminate();fallback(e)};raster=(m,t)=>w.postMessage(m,t||[])}catch(e){fallback(e)}
 }
 function rasterDone(d){const j=jobs.get(d.id);jobs.delete(d.id);const r=d.W?d:null;if(!j||j.map!==M){j?.done(null);return}j.done(r);tileWork=true}
 /* Painted pictures arrive as pixels and are written once into canvases that stay on the graphics card: tiles into pages of eight

@@ -1256,10 +1256,11 @@ Baseline before this work: `20bdd15` (tag `baseline-pre-sphere-viewer`).
 ## Several spheres at once (same branch, from `6801881`)
 
 - `View Sphere` in the top bar (an icon below 760 px) shows the sphere of the country last clicked on the map or looked up.
-- `spheres` holds `{id, colour slot}`, at most 6. Empty or one entry draws exactly as before; two or more use `manyInfo()`: full colour for the nation, lighter for allies, palest for subjects, darker for the overlord, subject stripes in the sphere colour, organisation bands in the colour of the sphere that showed them, and stripes leaning the other way (`S.over`, `cross()` in `mapraster.js`) for each further sphere a nation is in. The key lists the spheres with remove buttons and adds the clicked country or the player.
+- `spheres` holds `{id, colour slot}`, at most 6. Empty or one entry draws exactly as before; two or more use `manyInfo()`: full colour for the nation, lighter for subjects, palest for allies (first shipped the other way round), darker for the overlord, subject stripes in the sphere colour, organisation bands in the colour of the sphere that showed them, and stripes leaning the other way (`S.over`, `cross()` in `mapraster.js`) for each further sphere a nation is in. The key lists the spheres with remove buttons and adds the clicked country or the player.
 - On phones the map key is hidden while a country card is open: it covered the card's buttons (already so in `6801881`).
 - No state is saved and nothing in the simulation reads it. Work is done on selection and on the existing 150 ms signature check only.
 
 ### Evidence
 - `node tools/verify.mjs`: 185 pass. Headless Chrome at 1280x760, 834x1112 and 390x780 touch: no page errors. One phone run failed at adding a second sphere; three later runs passed and it was not reproduced.
 - `tools/perf.mjs`, Europe, 12 s, `6801881` then this build: speed8 in My Sphere 29.5 / 30.4 fps, 13.7 / 15 days/s; pan8 43.5 / 52.3 fps. The machine was paging heavily (more in the first run), so this shows no regression, not a gain. `buildScene` measured 0.09 ms with one sphere and with six; painting cost of the extra stripes was not measured separately.
+- The key names each nation tied to more than one shown nation, or shown and tied to another (`sharedTies`, first 8). `manual.js` and `mapraster.js` are loaded with `?v=3` so a browser that cached the old files fetches the new ones; raise it when they change.
