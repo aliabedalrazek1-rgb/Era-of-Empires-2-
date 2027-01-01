@@ -1360,6 +1360,65 @@ scenario('the foreign investors event gives a factory whose earnings are shared,
   const ev=EVENTS.find(e=>e.t==='Foreign investors');G.invs=[];const p=bigCity(A);G.civ[p]=0;G.mil[p]=0;const inc0=evm(A,'inc');
   ev.o[0][1](A);const s=G.invs[0];return !!s&&s.inv===-1&&s.host===a&&s.p===p&&G.civ[p]===1&&evm(A,'inc')===inc0&&s.share===.5&&s.end>G.day`);
 
+// ---- capitulation leaves the terms to the victor ----
+// b loses its capital and almost all of its people to a, and keeps the rest of its land unoccupied
+const CP=`const cap=B.cap;const w=declareWar(a,b,true,true);G.divs=[];
+  const rest=G.provsOf[b].filter(p=>p!==cap&&landP(p));if(rest.length<2)return 'map';
+  for(const p of rest)G.pop[p]=300;G.pop[cap]=20000;
+  for(const n of [A,B,C,D,F]){n.overlord=-1;n.pers={ambition:.5,caution:.5,honour:.5,greed:.3,navalism:.5,vengeance:.3};n.ae=0}
+  const fall=()=>{G.ctrl[cap]=a;markCtrl();indexDivs(true);G.day=Math.ceil((G.day+1)/5)*5;checkCapitulation()};`;
+scenario('capitulation does not end the war or move land: the player victor keeps fighting and decides',`${CP}
+  player=a;const other=declareWar(c,d,true,true);fall();
+  if(!B.capit||!atWar(a,b)||!G.wars.includes(w)||owner[cap]!==b||!rest.every(p=>owner[p]===b))return 'ended';
+  // its army lays down its arms: the victor walks in, no battle, and it cannot attack the victor
+  const q=rest.find(p=>[...M.nb[p]].some(r=>landP(r)&&owner[r]===b));if(q==null)return 'nb';const r=[...M.nb[q]].find(r=>landP(r)&&owner[r]===b);
+  G.ctrl[r]=a;markCtrl();const mine=mkArmy(a,r,{inf:5}),theirs=mkArmy(b,q,{inf:30});indexDivs(true);theirs.path=[r];mine.path=[q];
+  for(let i=0;i<200&&mine.prov!==q;i++){moveDivs();indexDivs(true);battleTick()}
+  if(mine.prov!==q||G.ctrl[q]!==a||theirs.prov!==q||theirs.path.length||G.battles.some(x=>!x.over&&x.prov===q))return 'fight';
+  return G.wars.includes(other)&&atWar(c,d)&&!!recruitErr(b,'inf',5)`);
+scenario('a capitulated nation cannot refuse: complete annexation, including land not yet occupied, through the peace rules',`${CP}
+  player=a;const other=declareWar(c,d,true,true);fall();const all=claimable(a,b);
+  if(all.length!==rest.length+1)return 'pool '+all.length;
+  if(!peaceAccepts(a,b,{provs:all})||!aiAccepts(a,b,{provs:all}))return 'refused';
+  const x=talkAsk(a,b,{provs:all},a);if(x.k!=='accept'||!concludeAgreement(x.T).ok)return 'talk';
+  return all.every(p=>owner[p]===a)&&!B.alive&&!B.capit&&!G.wars.includes(w)&&G.wars.includes(other)&&atWar(c,d)`);
+scenario('terms for a capitulated nation stay mechanically valid: subject, gold within its means, no land held by a third party',`${CP}
+  player=a;fall();B.gold=100;B.inc=50;const third=rest[0];G.ctrl[third]=c;declareWar(c,b,true,true);markCtrl();indexDivs(true);
+  if(claimable(a,b).includes(third)||peaceAccepts(a,b,{provs:[third]}))return 'third';
+  if(peaceAccepts(a,b,{gold:goldCap(b)+10})||!peaceAccepts(a,b,{gold:goldCap(b)}))return 'gold';
+  if(!subjectFits(a,b,'tributary'))return 'reach';const g=A.gold,pay=goldCap(b);
+  const r=makePeace(a,b,{sub:'tributary',gold:pay});
+  return r.paid+r.owed===pay&&B.overlord===a&&owner[cap]===b&&!atWar(a,b)&&atWar(c,b)&&!B.capit`);
+scenario('each victor settles for itself: one peace leaves the other victor at war and able to dictate, but not to claim unheld land again',`${CP}
+  player=a;w.att.add(c);recomputeEnemies();const q=rest[0];G.ctrl[q]=c;G.pop[q]=2;fall();
+  // c is a computer victor that does not lead: it settles at once, takes no more than it holds and imposes no subject tie
+  if(atWar(c,b))return 'ai did not settle';
+  if(rest.some(p=>p!==q&&owner[p]!==b)||owner[cap]!==b||B.overlord>=0)return 'took too much';
+  if(!atWar(a,b)||!yielded(b,a)||!w.att.has(a)||!G.wars.includes(w))return 'player removed';
+  return canDictate(a,b)&&peaceAccepts(a,b,{provs:[cap]})&&claimable(a,b).includes(rest[1])`);
+scenario('a computer victor settles by its own character: a cautious one takes what it holds, an ambitious one more',`${CP}
+  player=d;const snap=()=>{A.ae=0;return capitTerms(a,b)};B.capit={d:G.day,cap,to:[a],claimed:0};G.ctrl[cap]=a;markCtrl();indexDivs(true);
+  A.pers={...A.pers,ambition:.2,greed:.2};const low=snap();A.pers={...A.pers,ambition:1,greed:.2,caution:.2};const high=snap();B.capit=null;
+  if(!low.provs||!low.provs.includes(cap)||(high.provs||[]).length<low.provs.length)return JSON.stringify([low,high]);
+  if(!((high.provs||[]).length>low.provs.length||high.sub||high.gold>0))return 'same '+JSON.stringify([low,high]);
+  fall();return !atWar(a,b)&&!B.capit&&owner[cap]===a`);
+scenario('the player own capitulation: computer victors impose their terms and the player leaves that war only',`${CP}
+  player=b;const other=declareWar(c,b,true,true);const o2=declareWar(d,f,true,true);fall();
+  const t=G.log.map(x=>x.text).join(' | ');
+  // every enemy it surrendered to sets its terms; the war between two other nations goes on
+  return !atWar(a,b)&&!atWar(c,b)&&owner[cap]===a&&!B.capit&&!G.wars.includes(other)&&G.wars.includes(o2)&&atWar(d,f)&&/capitulates/.test(t)&&/Peace between/.test(t)`);
+scenario('an ally of the player settling with a capitulated enemy does not take the player out of the war',`${CP}
+  player=c;w.att.add(c);recomputeEnemies();fall();
+  return !atWar(a,b)&&atWar(c,b)&&w.att.has(c)&&G.wars.includes(w)&&canDictate(c,b)`);
+scenario('a capitulated vassal can be given terms by its victor, and an overlord peace still binds the player',`${CP}
+  player=a;setSubject(b,d,'protectorate',true);w.def.add(d);w.lead[1]=d;recomputeEnemies();fall();
+  if(!B.capit||!canDictate(a,b))return 'no';
+  B.capit=null;player=c;w.att.add(c);recomputeEnemies();setSubject(c,a,'vassal',true);makePeace(a,d,{});return !atWar(c,d)&&!atWar(a,b)`);
+scenario('liberating the lost capital ends the capitulation; it also survives a save and load',`${CP}
+  player=a;w.def.add(d);recomputeEnemies();fall();if(!B.capit)return 'no';
+  const S=unpackGraph(JSON.parse(JSON.stringify(packGraph({n:nations[b]}))));if(JSON.stringify(S.n.capit)!==JSON.stringify(B.capit))return 'save';
+  capture(cap,d,a);return !B.capit&&!atWar(G.ctrl[cap],b)&&atWar(a,b)&&!stoodDown(b)`);
+
 const maps=E('MAPS.map(m=>m[0])');
 assert.equal(maps.length,16);
 for (const map of maps) {

@@ -1421,7 +1421,7 @@ function portZones(id){
   return portIndex.zones.get(id)||new Set()
 }
 function capacity(id){let c=0;for(const f of G.fleets)if(!f.dead&&f.nat===id)c+=Math.floor((f.E.tr||0)*SHIPS.tr.cap);let used=0;for(const d of G.divs)if(!d.dead&&d.nat===id&&d.sea&&d.sea.fleet)used+=d.st.n;return {cap:c,used,free:c-used}}
-function hostileWar(z,nat){return fleetsIn(z).some(f=>atWar(f.nat,nat)&&fstats(f).war>0)}
+function hostileWar(z,nat){return fleetsIn(z).some(f=>atWar(f.nat,nat)&&!stoodDown(f.nat)&&fstats(f).war>0)}
 function ownWar(z,nat){return fleetsIn(z).some(f=>friendly(nat,f.nat)&&fstats(f).war>0)}
 
 /* ---- army sea movement ----
@@ -1516,9 +1516,9 @@ function seaLandOrder(d,p){const why=seaLandWhy(d,p);if(why){if(d.nat===player)t
     if(!hop.land.length){d.seaGo=null;d.sea={zone:hop.zones[0],zones:hop.zones,dest:p,prog:0,free:true,hop:true};d.hopAt=G.day;d.ent=0;indexDivs()}return true}
   const pl=embarkPlan(d,M.pz[p]);if(!pl)return d.nat===player&&toast(`${d.name} cannot reach a coast to sail to ${M.prov.n[p]}.`,'bad'),false;
   return startLift(d,pl,p,-1)}
-function land(d){const p=d.sea.dest;const c=G.ctrl[p];if(!landP(p)||c<0||(!friendly(d.nat,c)&&!atWar(d.nat,c)&&!hasAccess(d.nat,c))){if(d.nat===player)toast(`${d.name} cannot land at ${M.prov.n[p]} and stays at sea.`,'bad');d.sea.hop=false;d.sea.dest=-1;d.sea.zones=[d.sea.zone];d.sea.free=true;return}
+function land(d){const p=d.sea.dest;const c=G.ctrl[p];if(!landP(p)||c<0||yielded(d.nat,c)||(!friendly(d.nat,c)&&!atWar(d.nat,c)&&!hasAccess(d.nat,c))){if(d.nat===player)toast(`${d.name} cannot land at ${M.prov.n[p]} and stays at sea.`,'bad');d.sea.hop=false;d.sea.dest=-1;d.sea.zones=[d.sea.zone];d.sea.free=true;return}
   const from=d.prov,lz=d.sea.zone;navStat(d.sea.fleet?'landShip':'landFree');d.sea=null;d.amph={p,zone:lz};d.landing=G.day+4;G.landN=(G.landN||0)+1;
-  const enemies=divsAt(p).filter(e=>atWar(d.nat,e.nat));
+  const enemies=divsAt(p).filter(e=>atWar(d.nat,e.nat)&&!yielded(e.nat,d.nat));
   if(enemies.length){d.prov=nearestCoastFriendly(d,p)??from;d.path=[p];d.prog=edgeKm(d.prov,p);joinBattle(p,d);if(d.nat===player)addLog(`${d.name} lands under fire at ${M.prov.n[p]}!`,'info')}
   else{d.prov=p;d.path=[];if(c!==d.nat&&atWar(d.nat,c))capture(p,d.nat,c);if(d.nat===player)addLog(`${d.name} has landed at ${M.prov.n[p]}.`,'good')}indexDivs()}
 function nearestCoastFriendly(d,p){return d.prov}
@@ -1552,7 +1552,7 @@ function aboardTick(){for(const d of G.divs){if(d.dead||!d.sea||!d.sea.fleet)con
 function navyTick(){if(!M.Z)return;
   for(const f of G.fleets){if(f.dead||!f.path.length||f.fight)continue;const st=fstats(f);f.prog+=st.spd*SHIP_DAY;const z1=f.path[0],dz=zDist(f.zone,z1);if(f.prog>=dz){f.prog-=dz;f.zone=z1;f.path.shift();if(!f.path.length||fleetsIn(z1).some(g=>atWar(g.nat,f.nat))){f.path=[];f.prog=0}}}
   // battles
-  const zs=new Map();for(const f of G.fleets){if(f.dead)continue;if(!zs.has(f.zone))zs.set(f.zone,[]);zs.get(f.zone).push(f)}
+  const zs=new Map();for(const f of G.fleets){if(f.dead)continue;if(stoodDown(f.nat)){f.fight=0;continue}if(!zs.has(f.zone))zs.set(f.zone,[]);zs.get(f.zone).push(f)}
   for(const [z,fl] of zs){for(const f of fl)f.fight=0;if(fl.length<2)continue;const sides=[];for(const f of fl){let s=sides.find(s=>s.some(g=>friendly(g.nat,f.nat)));if(!s){s=[];sides.push(s)}s.push(f)}if(sides.length<2)continue;
     for(let i=0;i<sides.length;i++)for(let j=0;j<sides.length;j++){if(i===j)continue;const A=sides[i],B=sides[j];if(!A.some(a=>B.some(b=>atWar(a.nat,b.nat))))continue;navalHit(A,B,z)}}
   const pzMemo=new Map(),PZ=id=>{let v=pzMemo.get(id);if(!v){v=portZones(id);pzMemo.set(id,v)}return v};
@@ -1576,11 +1576,11 @@ function navalHit(A,B,z){const sa=A.map(fstats),sb=B.map(fstats);let atk=0,aswA=
 const BOMB={bb:90,cr:34,dd:9,cv:0,ss:0,tr:0};
 function bombPower(f){if(f.dead)return 0;const n=nations[f.nat];let v=0;for(const k in f.ships)v+=(BOMB[k]||0)*(f.E[k]||0)*smult(n,k);if(!v)return 0;return v*(.4+.6*f.org/40)*(f.fight?.35:1)}
 function navalSupport(prov,nat,attacking,b){if(!M.Z||!M.pz[prov]||!M.pz[prov].length)return 0;let v=0;const used=[];
-  for(const z of M.pz[prov])for(const f of G.fleets){if(f.dead||f.zone!==z||(f.nat!==nat&&!friendly(nat,f.nat)))continue;const w=bombPower(f);if(w>0){v+=w;used.push(f)}}
+  for(const z of M.pz[prov])for(const f of G.fleets){if(f.dead||f.zone!==z||(f.nat!==nat&&!friendly(nat,f.nat))||stoodDown(f.nat))continue;const w=bombPower(f);if(w>0){v+=w;used.push(f)}}
   if(!v)return 0;if(attacking)v*=Math.max(.25,1-.15*G.fort[prov]-.15*(G.cbat?G.cbat[prov]:0));if(b){b.bomb=b.bomb||{};b.bomb[attacking?'a':'d']=used}return v}
 function shipDamage(f,dmg){if(f.dead||dmg<=0)return;const st=fstats(f);if(!st.n)return;for(const k in f.ships){const w=f.ships[k]/st.n;f.E[k]-=dmg*w/Math.max(.5,SHIPS[k].def/6)}f.org=Math.max(0,f.org-dmg*2);f.shelled=G.day;fixFleet(f)}
 function coastalFire(){if(!M.Z||!G.cbat)return;
-  for(let p=0;p<M.P;p++){const lv=G.cbat[p];if(!lv)continue;const c=G.ctrl[p];if(c<0)continue;for(const z of M.pz[p])for(const f of G.fleets){if(f.dead||f.zone!==z||!atWar(c,f.nat))continue;shipDamage(f,.18*lv);if(f.nat===player&&G.day%5===0)toast(`${f.name} is under fire from the coastal battery at ${M.prov.n[p]}!`,'bad')}}
+  for(let p=0;p<M.P;p++){const lv=G.cbat[p];if(!lv)continue;const c=G.ctrl[p];if(c<0)continue;for(const z of M.pz[p])for(const f of G.fleets){if(f.dead||f.zone!==z||!atWar(c,f.nat)||stoodDown(c)||stoodDown(f.nat))continue;shipDamage(f,.18*lv);if(f.nat===player&&G.day%5===0)toast(`${f.name} is under fire from the coastal battery at ${M.prov.n[p]}!`,'bad')}}
   // defenders' artillery shoots back at ships bombarding their province
   for(const b of G.battles){if(b.over||!b.bomb||!b.bomb.a||!b.bomb.a.length)continue;const art=[...b.def].reduce((a,d)=>a+(d.dead?0:(d.E.art||0)),0);if(art>0){const each=art*.02/b.bomb.a.length;for(const f of b.bomb.a)shipDamage(f,each)}b.bomb=null}}
 function seaControl(){for(let z=0;z<M.Z;z++)G.zctl[z]=-1;const pw=new Map();for(const f of G.fleets){if(f.dead)continue;const w=fstats(f);const v=w.atk+w.def*.5;if(!w.war)continue;const k=f.zone*8192+f.nat;pw.set(k,(pw.get(k)||0)+v);for(const q of M.sea.nb[f.zone]){const k2=q*8192+f.nat;pw.set(k2,(pw.get(k2)||0)+v*.45)}}
@@ -1596,7 +1596,7 @@ function* navySteps(){if(!M.Z)return;
   const byNat=new Map(),byZone=new Map(),put=(m,k,f)=>{const a=m.get(k);if(a)a.push(f);else m.set(k,[f])};for(const f of G.fleets)if(!f.dead){put(byNat,f.nat,f);put(byZone,f.zone,f)}
   for(const n of nations){if(!n.alive)continue;const my=byNat.get(n.id)||[];if(!my.length){n.navUpk=0;continue}const D=portSteps(n.id);let u=0;for(const f of my){f.upk=fleetUpkeep(f,D);u+=f.upk}n.navUpk=u;addGold(n,-u,'navy')}
   yield;let k50=0;for(const n of nations){if(!n.alive)continue;if(++k50%50===0)yield;const pz=portZones(n.id);if(!pz.size){n.blockade=0;continue}let bl=0;for(const z of pz)if(hostileWar(z,n.id)&&!ownWar(z,n.id))bl++;n.blockade=bl/pz.size;
-    let raid=0;const coast=new Set();for(const p of (G.provsOf[n.id]||[]))for(const z of M.pz[p])coast.add(z);for(const z of coast)for(const f of byZone.get(z)||[])if(atWar(f.nat,n.id))raid+=(f.ships.ss||0)*2+(f.ships.cr||0)*.5;
+    let raid=0;const coast=new Set();for(const p of (G.provsOf[n.id]||[]))for(const z of M.pz[p])coast.add(z);for(const z of coast)for(const f of byZone.get(z)||[])if(atWar(f.nat,n.id)&&!stoodDown(f.nat))raid+=(f.ships.ss||0)*2+(f.ships.cr||0)*.5;
     const loss=n.inc*.3*n.blockade+raid;if(loss>0){addGold(n,-loss,'blockade');n.blockLoss=loss}else n.blockLoss=0;
     const f=factories(n.id);if(n.navq)for(const q of n.navq){}}
 }
@@ -1631,7 +1631,7 @@ function aiNavy(n){if(!M.Z)return;const id=n.id;const ports=portList().filter(p=
   if(n.navq.length<2&&n.gold>200){let k=null;if(war<want){const r=rnd();k=r<.45?'dd':r<.75?'cr':(n.gold>700?'bb':'dd');if(shipOK('ss',id)&&rnd()<.25)k='ss'}if(k){const c=k==='bb'?1:2;buildShips(id,k,c,home)}}
   aiAmph(n)
 }
-function aiFleets(n){if(!M.Z)return;const id=n.id;let my=G.fleets.filter(f=>!f.dead&&f.nat===id&&!f.path.length&&!f.fight&&!f.job);if(!my.length)return;let busy=carriers();my=my.filter(f=>!busy.has(f.id));if(!my.length)return;const home=[...portZones(id)];if(!home.length)return;
+function aiFleets(n){if(!M.Z||stoodDown(n.id))return;const id=n.id;let my=G.fleets.filter(f=>!f.dead&&f.nat===id&&!f.path.length&&!f.fight&&!f.job);if(!my.length)return;let busy=carriers();my=my.filter(f=>!busy.has(f.id));if(!my.length)return;const home=[...portZones(id)];if(!home.length)return;
   if(my.length>1){const byZ=new Map();for(const f of my){if(!byZ.has(f.zone))byZ.set(f.zone,[]);byZ.get(f.zone).push(f)}for(const a of byZ.values())if(a.length>1)mergeFleets(a);busy=carriers()}
   const mine=G.fleets.filter(f=>!f.dead&&f.nat===id);const pw=mine.reduce((s,f)=>{const x=fstats(f);return s+x.atk+x.def*.5},0);
   for(const f of mine){if(f.path.length||f.fight||f.job||busy.has(f.id))continue;let tgt=null;
@@ -1803,8 +1803,9 @@ function* daySteps(){if(G.vreq&&G.vreq.length)vreqTick();if(G.day%5===0)compactD
 function moveDivs(){
   for(const d of G.divs){if(d.dead||d.battle||d.sea||!d.path.length)continue;const q=d.path[0];
     if(d.exiting&&(G.ctrl[d.prov]===d.nat||friendly(d.nat,G.ctrl[d.prov])))d.exiting=false;
+    if(nations[d.nat].capit&&(yielded(d.nat,G.ctrl[q])||divsAt(q).some(e=>yielded(d.nat,e.nat)))){d.path=[];continue}
     if(!passable(d.nat,q)&&!(d.exiting&&landP(q))){d.path=[];d.exiting=false;continue}
-    if(divsAt(q).some(e=>atWar(d.nat,e.nat))){joinBattle(q,d);continue}
+    if(divsAt(q).some(e=>atWar(d.nat,e.nat)&&!yielded(e.nat,d.nat))){joinBattle(q,d);continue}
     d.ent=0;d.prog+=kmPerDay(d,q);
     if(d.prog>=edgeKm(d.prov,q)){d.prog=0;const from=d.prov;d.prov=q;d.path.shift();const c=G.ctrl[q];
       if(c!==d.nat&&atWar(d.nat,c))capture(q,d.nat,c);
@@ -1812,6 +1813,7 @@ function moveDivs(){
 }
 function capture(q,n,from){
   const own=owner[q];const liberate=own>=0&&(friendly(n,own))&&own!==n;G.ctrl[q]=liberate?own:n;G.mor[q]=Math.max(.15,G.mor[q]-.15);markCtrl();
+  const k=own>=0&&nations[own].capit;if(k&&k.cap===q&&!atWar(G.ctrl[q],own)){nations[own].capit=null;addLog(`${cref(nations[own])}: its lost capital is out of enemy hands, and it takes up arms again.`,own===player?'good':'info',own===player)}
   if(own>=0&&nations[own].cap===q&&!liberate){addLog(`${cref(nations[n])} captures ${M.prov.n[q]}, the capital of ${cref(nations[own])}!`,own===player?'bad':n===player?'good':'info',own===player);for(let p=0;p<M.P;p++)if(owner[p]===own)G.mor[p]=Math.max(.1,G.mor[p]-.08)}
 }
 
@@ -1829,7 +1831,7 @@ function trait(d){return d.gen?d.gen.trait:''}
 function newGeneral(){const tr=TRAITS[(rnd()*TRAITS.length)|0];return {name:SURN[(rnd()*SURN.length)|0],skill:1+((rnd()*3)|0),trait:tr[0],desc:tr[1]}}
 function battleTick(){
   for(const b of G.battles){if(b.over)continue;b.days++;
-    const defs=divsAt(b.prov).filter(e=>atWar(e.nat,b.attNat));for(const e of defs){if(e.battle!==b){if(e.battle)leaveBattle(e);e.battle=b;b.def.add(e)}}
+    const defs=divsAt(b.prov).filter(e=>atWar(e.nat,b.attNat)&&!yielded(e.nat,b.attNat));for(const e of defs){if(e.battle!==b){if(e.battle)leaveBattle(e);e.battle=b;b.def.add(e)}}
     for(const e of [...b.def])if(e.dead||e.prov!==b.prov)b.def.delete(e);
     for(const a of [...b.att])if(a.dead||a.path[0]!==b.prov||!(adjP(a.prov,b.prov)||a.landing>G.day-20))leaveBattle(a);
     const A=[...b.att],D=[...b.def];
@@ -3467,7 +3469,8 @@ function fighting(w,a,b){return !(w.sep&&w.sep.has(rk(a,b)))}
 // nations actively fighting each other cannot also be allies, however they came into the war. tieHold: federation members whose
 // choice to fight or defy their leader is still open keep their alliances until it is made
 let tieHold=null;
-function recomputeEnemies(){for(const n of nations)G.enemies[n.id]=new Set();for(const w of G.wars)for(const a of w.att)for(const d of w.def){if(!fighting(w,a,d))continue;G.enemies[a].add(d);G.enemies[d].add(a);if(nations[a].allies?.has(d)&&!tieHold?.has(a))cutAlliance(a,d,true)}}
+function recomputeEnemies(){for(const n of nations)G.enemies[n.id]=new Set();for(const w of G.wars)for(const a of w.att)for(const d of w.def){if(!fighting(w,a,d))continue;G.enemies[a].add(d);G.enemies[d].add(a);if(nations[a].allies?.has(d)&&!tieHold?.has(a))cutAlliance(a,d,true)}
+  for(const n of nations){const k=n.capit;if(!k)continue;k.to=k.to.filter(f=>G.enemies[n.id].has(f));if(!k.to.length)n.capit=null}}
 function warOf(a,b){for(const w of G.wars){if(!fighting(w,a,b))continue;if((w.att.has(a)&&w.def.has(b))||(w.def.has(a)&&w.att.has(b)))return w}return null}
 // a nation together with the subjects that must follow its foreign policy (vassals, protectorates, federation members it leads)
 function boundGroup(x,side){const g=[x];for(const s of subjectsOf(x))if(side.has(s.id)&&(s.subType==='vassal'||s.subType==='protectorate'))g.push(s.id);
@@ -3530,7 +3533,7 @@ function peaceCostF(a,b,terms){let c=0;const s=warStats(),B=nations[b];
   if(terms.gold)c+=terms.gold/Math.max(20,B.inc*12)*40;return c}
 function termProvs(a,b,terms){if(terms.provs)return terms.provs.filter(p=>owner[p]===b);return terms.prov?occupiedBy(a,b):[]}
 // the most attractive set of occupied provinces for a, cheapest for b first, connected to a's land where possible, within a cost budget
-function pickProvinces(a,b,budget,skip){const occ=occupiedBy(a,b).filter(p=>!skip||!skip.has(p));if(!occ.length)return [];const s=warStats();const B=nations[b];
+function pickProvinces(a,b,budget,skip){const occ=claimable(a,b).filter(p=>!skip||!skip.has(p));if(!occ.length)return [];const s=warStats();const B=nations[b];
   const costOf=p=>G.pop[p]*(p===B.cap?1.6:1)*(G.coreOf[p]===b?1.15:.8)*(G.coreOf[p]===a||G.orig&&G.orig[p]===a?.75:1)/Math.max(1e-9,s.pop[b])*110;
   const w0=warOf(a,b),goalP=new Set(w0&&w0.goal&&w0.goal.by===a&&w0.goal.provs||[]);
   return landBid(a,b,occ,occ.length,budget,costOf,goalP)}
@@ -3548,6 +3551,7 @@ function peaceBasis(b){const B=nations[b],why=[];
 function spanText(d){return d<1?'the day it began':d<60?Math.round(d)+' days':d<730?Math.round(d/30.4)+' months':(d/365.25).toFixed(1).replace(/\.0$/,'')+' years'}
 function makePeace(a,b,terms,how){ // a = the side that gains, b = the side that gives; terms {provs|prov, sub, gold}; how: 'capitulation' when b has collapsed
   const w=warOf(a,b);if(!w)return null;terms=terms||{};const A=nations[a],B=nations[b];const age=G.day-w.start,basis=peaceBasis(b);
+  const dict=yielded(b,a),lead=dict&&capitLead(a,b);if(dict)how='capitulation';
   const sa=w.att.has(a)?w.att:w.def,sb=sa===w.att?w.def:w.att;
   const two=hasRev(terms);if(two){if((terms.rprovs||[]).some(p=>owner[p]!==a))return null;terms=normTerms(a,b,{...terms,provs:termProvs(a,b,terms)});if(validTerms(a,b,terms))return null} // a treaty is carried out whole or not at all
   const provs=termProvs(a,b,terms);let taken=0,claimed=0,takenR=0;
@@ -3562,6 +3566,7 @@ function makePeace(a,b,terms,how){ // a = the side that gains, b = the side that
   let paid=0,owed=0,payer=B,payee=A,pf=b,pt=a;const net=(terms.gold||0)-(two?terms.rgold:0);
   if(net<0){payer=A;payee=B;pf=a;pt=b}
   if(net!==0){const amt=Math.abs(net);paid=payGold(payer,payee,amt,'peace');owed=Math.max(0,amt-paid);if(owed>0)addDebt(pf,pt,owed)}
+  if(lead&&B.capit)B.capit.claimed=1;
   const ga=boundGroup(a,sa),gb=boundGroup(b,sb);warNote={kind:how==='capitulation'?'capitulation':'peace',a,b,ga,gb};
   try{endHostilities(w,ga,gb,'peace')}finally{const P=player;warNote=null;
     // a subject or federal member bound by this peace is told so even when it stays at war with others
@@ -3570,7 +3575,9 @@ function makePeace(a,b,terms,how){ // a = the side that gains, b = the side that
   const desc=[taken?`${taken} province${taken>1?'s':''} to ${cref(A)}`:'',takenR?`${takenR} province${takenR>1?'s':''} to ${cref(B)}`:'',terms.sub?`${cref(B)} becomes a ${terms.sub} of ${cref(A)}`:'',rsubDone?`${cref(A)} becomes a ${rsubDone} of ${cref(B)}`:'',net!==0?(two&&terms.rgold>0&&terms.gold>0?`net payment by ${cref(payer)}: `:`${cref(payer)} pays `)+(paid>0?`${goldTxt(paid)} gold now`:'')+(paid>0&&owed>0?' and ':'')+(owed>0?`${goldTxt(owed)} gold in monthly reparations`:''):''].filter(Boolean).join(', ');
   const why=how==='capitulation'?'it collapsed: its capital and most of its land were lost, and the forces it had left could not contest them':basis.length?basis.join(', '):terms.sub||taken||terms.gold>0?'it judged the war not worth continuing on these terms':'neither side expected to gain by fighting on';
   addLog(`Peace between ${cref(A)} and ${cref(B)}${desc?': '+desc:' (white peace)'}. The war lasted ${spanText(age)}; ${two&&!how?'both sides made concessions':`${cref(B)} gave in because ${why}`}.`,(a===player||b===player)?'good':'info');
-  memo(b,a,'peace',terms.sub?-25:taken?-6-taken:0);if(two)memo(a,b,'peace',rsubDone?-25:takenR?-6-takenR:0);return {taken,takenR,paid,owed}}
+  memo(b,a,'peace',terms.sub?-25:taken?-6-taken:0);if(two)memo(a,b,'peace',rsubDone?-25:takenR?-6-takenR:0);
+  if(taken&&!owner.includes(b)){fixNations();fallen()} // the whole country was annexed
+  return {taken,takenR,paid,owed}}
 // after a peace: return occupied land to its owner and send armies home from land they may no longer stand on
 function peaceCleanup(){
   for(let p=0;p<M.P;p++)if(G.ctrl[p]!==owner[p]&&owner[p]>=0&&!atWar(G.ctrl[p],owner[p])){G.ctrl[p]=owner[p]}
@@ -4029,12 +4036,12 @@ function warAssess(me,e){const n=nations[me],w=warOf(me,e);const iq=aiIQ(me),P=p
   // early resolve: nations do not give in during the first months unless they are being crushed
   const resolve=12*Math.max(0,1-days/120);
   return {sc,proj,pressure,will:pressure-proj-resolve-mercHold(me,e),ratio,tr}}
-function alliedHelp(me,e,w){if(!w)return 0;const side=w.att.has(me)?w.att:w.def;let s=0;for(const x of side)if(x!==me&&nations[x].alive&&atWar(x,e))s+=seenArmyPower(me,x)*(sameBloc(x,me)?.9:.6);return s}
+function alliedHelp(me,e,w){if(!w)return 0;const side=w.att.has(me)?w.att:w.def;let s=0;for(const x of side)if(x!==me&&nations[x].alive&&atWar(x,e)&&!yielded(x,e))s+=seenArmyPower(me,x)*(sameBloc(x,me)?.9:.6);return s}
 // does b accept terms that give a the advantage? (works for the player's proposals and between AI nations alike)
 function survivesTerms(a,b,terms){
   const ceded=new Set(termProvs(a,b,terms));return !ceded.size||owner.some((o,p)=>o===b&&!ceded.has(p))
 }
-function peaceVerdict(a,b,terms){if(!warOf(a,b))return {ok:false,why:'notwar',margin:-99};if(terms.sub&&(!survivesTerms(a,b,terms)||!subjectFits(a,b,terms.sub)||nations[b].overlord>=0||terms.sub!=='tributary'&&subjectsOf(b).length))return {ok:false,why:'subject',margin:-99};
+function peaceVerdict(a,b,terms){if(!warOf(a,b))return {ok:false,why:'notwar',margin:-99};if(yielded(b,a)){const bad=capitBad(a,b,terms);return {ok:!bad,why:bad?'invalid':'',margin:bad?-99:99,bad}}if(terms.sub&&(!survivesTerms(a,b,terms)||!subjectFits(a,b,terms.sub)||nations[b].overlord>=0||terms.sub!=='tributary'&&subjectsOf(b).length))return {ok:false,why:'subject',margin:-99};
   if(hasRev(terms)){const bad=validTerms(a,b,normTerms(a,b,{...terms,provs:termProvs(a,b,terms)}));if(bad)return {ok:false,why:'invalid',margin:-99,bad}}
   const v=warAssess(b,a),c=peaceCost(a,b,terms);const margin=v.will-c+3;
   return {ok:margin>=0,margin,why:margin>=0?'':v.proj>15?'winning':v.ratio>.9&&occShare(b)>.05?'recover':(G.day-warOf(a,b).start<120)?'too_early':'',cost:c,v}}
@@ -4140,7 +4147,8 @@ function compTerms(a,b,t,S,budget,crossed){if(!t.provs.length||crossed.some(x=>x
   const need=peaceCost(a,b,alt)-budget;if(need>0){const g=Math.ceil(need/(40*Math.min(1.5,goldUtil(b)))*Math.max(20,B.inc*12)/10)*10;alt.rgold=(t.rgold||0)+g}
   const n=normTerms(a,b,alt);return !validTerms(a,b,n)&&peaceCost(a,b,n)<=budget+1e-9?n:null}
 // b answers a's proposal. {k:'accept'|'counter'|'refuse', counter, why[], unr}: reasons are in words, never numbers
-function peaceReply(a,b,terms){const t=normTerms(a,b,terms),S=stanceOf(a,b),B=nations[b],cost=peaceCost(a,b,t),why=[];
+function peaceReply(a,b,terms){if(yielded(b,a)){const bad=capitBad(a,b,terms);return bad?{k:'refuse',why:[bad],unr:0}:{k:'accept',why:[]}}
+  const t=normTerms(a,b,terms),S=stanceOf(a,b),B=nations[b],cost=peaceCost(a,b,t),why=[];
   const badSub=t.sub&&(!survivesTerms(a,b,t)||!subjectFits(a,b,t.sub)||B.overlord>=0||t.sub!=='tributary'&&subjectsOf(b).length);
   const crossed=S.cross(t),badRev=validTerms(a,b,t);
   if(badRev)return {k:'refuse',why:[badRev],unr:0};
@@ -4206,6 +4214,7 @@ function diploRead(a,b){const A=nations[a],B=nations[b],s=warStats(),L=[],sc=pai
 function talkAsk(g,l,terms,by){if(!warOf(g,l))return {k:'none',why:['There is no war between them.']};
   const t=normTerms(g,l,terms),T=talkGet(g,l,true),sig=warSig(g,l),other=by===g?l:g;
   if(T.sig!==sig){T.sig=sig;T.brk='';T.fr=0;T.np=0}
+  if(yielded(l,g))T.brk=''; // a capitulated nation cannot break off talks
   if(T.brk)return {k:'break',why:[T.brk],T};
   const cost=peaceCost(g,l,t),H=[...T.hist].reverse(),prev=H.find(h=>h.by===by&&h.k==='p'),theirs=H.find(h=>h.by===other&&(h.k==='c'||h.k==='p'));
   const echo=theirs&&sameTerms(t,theirs.t||{provs:[],sub:null,gold:0});
@@ -4224,14 +4233,14 @@ function talkAsk(g,l,terms,by){if(!warOf(g,l))return {k:'none',why:['There is no
 function agreementCheck(T){const A=T.agr;if(!A)return {ok:false,why:'There is no agreement.'};const a=A.g,b=A.l;
   if(!nations[a].alive||!nations[b].alive||!warOf(a,b))return {ok:false,why:'The war between them is already over.'};
   if(G.day>A.u)return {ok:false,why:'The agreement lapsed: it was not signed in time.'};
-  const keep=[],lost=[],held=new Set(occupiedBy(a,b));for(const p of A.t.provs){if(owner[p]===a)continue;if(owner[p]===b&&held.has(p))keep.push(p);else lost.push(p)}
+  const keep=[],lost=[],held=new Set(claimable(a,b));for(const p of A.t.provs){if(owner[p]===a)continue;if(owner[p]===b&&held.has(p))keep.push(p);else lost.push(p)}
   if(lost.length)return {ok:false,why:`${provNames(lost)} ${lost.length>1?'are':'is'} no longer held as agreed: the front has moved.`};
   const heldR=new Set(occupiedBy(b,a)),keepR=[],lostR=[];for(const p of A.t.rprovs||[]){if(owner[p]===b)continue;if(owner[p]===a&&heldR.has(p))keepR.push(p);else lostR.push(p)}
   if(lostR.length)return {ok:false,why:`${provNames(lostR)} ${lostR.length>1?'are':'is'} no longer held as agreed: the front has moved.`};
   const t={provs:keep,sub:A.t.sub,gold:A.t.gold,rprovs:keepR,rsub:A.t.rsub||null,rgold:A.t.rgold||0};
   {const bad=validTerms(a,b,t);if(bad)return {ok:false,why:bad}}
   if(t.sub&&(!survivesTerms(a,b,t)||!subjectFits(a,b,t.sub)||nations[b].overlord>=0||t.sub!=='tributary'&&subjectsOf(b).length))return {ok:false,why:`${nations[b].name} can no longer become a ${t.sub}.`};
-  if(capCtl(a)!==A.s.ca||capCtl(b)!==A.s.cb)return {ok:false,why:'A capital has changed hands since the agreement.'};
+  if(!yielded(b,a)&&(capCtl(a)!==A.s.ca||capCtl(b)!==A.s.cb))return {ok:false,why:'A capital has changed hands since the agreement.'};
   if(isAI(b)){const v=peaceVerdict(a,b,t);if(!v.ok&&v.margin<-14)return {ok:false,why:v.why==='winning'?`${nations[b].name} now believes it is winning.`:v.why==='recover'?`${nations[b].name} now expects to win back its land.`:`The war has turned: ${nations[b].name} no longer agrees.`}}
   return {ok:true,t}}
 function concludeAgreement(T){const c=agreementCheck(T);if(!c.ok){const A=T.agr;T.agr=null;if(A)talkNote(A.g,A.l,-1,'x',null,[c.why]);return {ok:false,why:c.why}}
@@ -4257,7 +4266,54 @@ function aiBuy(a,b,nx,rd,i,N){const want=rd.filter(p=>p>=0&&owner[p]===b&&p!==na
   const g=Math.ceil(V/(40*Math.min(1.5,goldUtil(b)))*Math.max(20,B.inc*12)/10)*10;if(g>Math.min(goldCap(a),A.gold*.5))return nx;
   const c=normTerms(a,b,{provs:[...nx.provs,...want],sub:nx.sub,gold:nx.gold,rgold:g});return !validTerms(a,b,c)&&gainerOK(a,b,c,N)?c:nx}
 
-/* ---- capitulation: a nation that has lost most of its land and its capital gives up to everyone it is fighting ---- */
+/* ---- capitulation: a nation that has lost most of its land and its capital gives up to everyone it is fighting ----
+   Capitulating ends no war by itself. The nation stays at war with the enemies it surrendered to, does not fight them, and cannot refuse
+   the terms each of them sets (the same peace rules as always, carried out by makePeace). They may first take more of its land.
+   It takes up arms again only if its lost capital is taken back from its enemies in the fighting. State, saved with the nation: n.capit={d,cap,to:[enemy ids],claimed}. */
+function yielded(b,a){const k=nations[b]?.capit;return !!k&&k.to.includes(a)}
+function stoodDown(id){const k=nations[id]?.capit;if(!k)return false;for(const e of G.enemies[id])if(!k.to.includes(e))return false;return true} // it has no enemy left that it still fights
+// a follower leaves the terms to its leader when a victor that is not a follower is there to set them
+function canDictate(a,b){return yielded(b,a)&&!(followerIn(a,b)&&nations[b].capit.to.some(x=>x!==a&&!followerIn(x,b)))}
+// the victor holding most of the country, until the first such settlement, also decides its status and may claim land nobody has taken from it
+function capitLead(a,b){const k=nations[b].capit;if(!k||k.claimed)return false;const worth=x=>occupiedBy(x,b).reduce((s,p)=>s+G.pop[p],0),mine=worth(a);
+  return k.to.every(x=>x===a||followerIn(x,b)||worth(x)<=mine)}
+// the provinces a may ask b for: what it holds and, as leading victor over a capitulated b, what b still holds itself (up to the whole country)
+function claimable(a,b){const held=occupiedBy(a,b);if(!yielded(b,a)||!capitLead(a,b))return held;
+  for(const p of G.provsOf[b]||[])if(owner[p]===b&&landP(p))held.push(p);return held}
+// terms set on a capitulated b: '' when they can be carried out, else why not. b's own wishes play no part.
+function capitBad(a,b,terms){const t=normTerms(a,b,terms),B=nations[b];
+  if(t.provs.length){const may=new Set(claimable(a,b));if(t.provs.some(p=>!may.has(p)))return 'Only land you hold can be claimed, or for the leading victor land the loser still holds.'}
+  if(t.sub){if(!nations[b].capit.claimed&&!capitLead(a,b))return 'Only the victor holding most of the country decides its status.';
+    if(!survivesTerms(a,b,t)||!subjectFits(a,b,t.sub)||B.overlord>=0||t.sub!=='tributary'&&subjectsOf(b).length)return `${B.name} cannot become a ${t.sub}.`}
+  if(t.gold>goldCap(b))return `${B.name} cannot pay more than ${goldCap(b)} gold.`;
+  return validTerms(a,b,t)}
+// what a computer victor asks: all it holds, then its war-goal land and what its character adds, under the usual restraint about infamy
+function capitTerms(a,b){const P=persona(a),w=warOf(a,b),goal=w&&w.goal&&w.goal.by===a?w.goal:null,may=claimable(a,b);
+  if(goal&&goal.type==='reunify')return {provs:may};
+  const provs=occupiedBy(a,b).sort((x,y)=>provValue(a,y)-provValue(a,x)); // restraint drops the least valuable first
+  if(goal&&goal.provs)for(const p of goal.provs)if(may.includes(p)&&!provs.includes(p))provs.push(p);
+  const more=60*Math.max(0,P.ambition-.5)+(grievance(a,b)>40?25*P.vengeance:0);
+  if(more>0)provs.push(...pickProvinces(a,b,more,new Set(provs)));
+  const t={provs};if(P.greed>.5){const g=Math.min(goldCap(b),goldFromCost(b,40*(P.greed-.5)));if(g>=20)t.gold=g}
+  restrainTerms(a,b,t);
+  const sub=goal&&goal.type==='vassal'||P.ambition>.85?'vassal':P.ambition>.65?'tributary':null; // whether it would rather rule what is left
+  if(sub&&!capitBad(a,b,{provs:t.provs,sub}))t.sub=sub;
+  return t}
+function aiSettle(a,b){if(!isAI(a)||!atWar(a,b)||!canDictate(a,b))return;const k=nations[b].capit,w=warOf(a,b),goal=w.goal&&w.goal.by===a?w.goal:null;
+  // an ambitious victor that does not lead presses on, for a while, for war-goal land it has not taken: only what it holds can be claimed
+  if(goal&&goal.provs&&!k.claimed&&G.day-k.d<180&&persona(a).ambition>.6&&!capitLead(a,b)&&goal.provs.some(p=>owner[p]===b&&G.ctrl[p]===b))return;
+  makePeace(a,b,capitTerms(a,b))}
+function capitulate(n){const id=n.id,to=[...G.enemies[id]].filter(f=>atWar(f,id)&&!yielded(f,id));if(!to.length)return;
+  n.capit={d:G.day,cap:n.cap,to,claimed:0};
+  for(const d of divsOfNat(id)){if(d.dead||d.sea)continue;leaveBattle(d);cancelLift(d);d.path=[];d.seaGo=null;d.amph=null} // its armies halt where they stand
+  for(const x of G.wings||[])if(x.nat===id)x.mission=null;
+  for(const f of G.fleets)if(f.nat===id){f.path=[];f.prog=0}
+  const mine=canDictate(player,id);
+  addLog(`${cref(n)} capitulates!${id===player?' Your forces lay down their arms; the victors set the terms.':mine?' It cannot refuse your terms: set them in the Diplomacy tab, now or after taking more of it.':''}`,id===player?'bad':mine?'good':'info',id===player||mine);
+  warEndStat('capitulation');dirtyOwn=true;
+  // computer victors set their terms at once, the one holding most of the country first
+  const worth=new Map(to.map(f=>[f,occupiedBy(f,id).reduce((s,p)=>s+G.pop[p],0)]));
+  for(const f of [...to].sort((x,y)=>worth.get(y)-worth.get(x)))aiSettle(f,id)}
 // Only forces able to contest the capital now can avert collapse. Use the same
 // local assessment for peace talks and the AI's next orders.
 function reliefForce(id){
@@ -4279,7 +4335,9 @@ function fieldForce(id){let p=0;for(const d of divsOfNat(id)){if(d.dead||d.sea||
 function canResist(id){let e=0;for(const f of G.enemies[id])e+=armyPower(f);const m=fieldForce(id);return RULES.resistOn&&m>0&&m>=RULES.resist*e}
 function checkCapitulation(){
   if(G.day%5)return;const s=warStats();
-  for(const n of nations){if(!n.alive||!G.enemies[n.id].size)continue;const own=s.pop[n.id],held=s.held[n.id];
+  for(const n of nations){if(!n.alive||!G.enemies[n.id].size)continue;
+    if(n.capit){for(const f of G.enemies[n.id])if(!n.capit.to.includes(f)&&occupiedBy(f,n.id).length)n.capit.to.push(f);continue} // an enemy that has since taken some of its land is a victor too
+    const own=s.pop[n.id],held=s.held[n.id];
     if(own&&held/own<RULES.capitulate&&n.cap>=0&&(G.ctrl[n.cap]!==n.id)){
       const relief=reliefForce(n.id);
       if(relief.length){
@@ -4287,9 +4345,7 @@ function checkCapitulation(){
         continue
       }
       if(canResist(n.id))continue;
-      addLog(`${cref(n)} capitulates!`,n.id===player?'bad':'info',n.id===player);
-      for(const f of [...G.enemies[n.id]]){if(!atWar(f,n.id))continue;const pv=occupiedBy(f,n.id);makePeace(f,n.id,{provs:pv},'capitulation')}
-      warEndStat('capitulation');dirtyOwn=true}}
+      capitulate(n)}}
   fixNations();fallen()}
 // nations left without land: their wars end, their forces disband
 function fallen(){
@@ -4790,7 +4846,9 @@ function isFollower(id){const n=nations[id];if(n.overlord>=0&&(n.subType==='vass
 // a follower leaves peace-making to its overlord or federation leader only in wars that leader is fighting too
 function followerIn(id,e){if(!isFollower(id))return false;const n=nations[id];const lord=n.overlord>=0&&(n.subType==='vassal'||n.subType==='protectorate')?n.overlord:(fedOf(id)||{}).lead;return lord>=0&&lord!=null&&atWar(lord,e)}
 function aiPeaceTalks(n){const id=n.id;if(G.day-(n.ptAt||-99)<25)return;
-  for(const e of [...G.enemies[id]]){if(!nations[e].alive||!atWar(id,e)||followerIn(id,e)||followerIn(e,id)||G.day-(n.refusedAt?.[e]??-9999)<30)continue;const me=warAssess(id,e);
+  for(const e of [...G.enemies[id]]){if(!nations[e].alive||!atWar(id,e))continue;
+    if(yielded(e,id)){aiSettle(id,e);continue} // it has capitulated to us
+    if(yielded(id,e)||followerIn(id,e)||followerIn(e,id)||G.day-(n.refusedAt?.[e]??-9999)<30)continue;const me=warAssess(id,e);
     if(me.will<-3){ // ahead: ask for terms by its own reading of the war, then bargain
       const t=restrainTerms(id,e,openingTerms(id,e));if(!t||termsEmpty(t))continue;const gain=peaceCost(id,e,t);
       if(gainerOK(id,e,t)){n.ptAt=G.day;if(e===player){const T=talkGet(id,e);if(T&&T.brk&&T.sig===warSig(id,e))continue;offerToPlayer(id,'demand',t)}else aiTalk(id,e,t,id);return}
@@ -4818,13 +4876,13 @@ function offerToPlayer(from,kind,terms){if(G.pending||player<0)return;G.pending=
     }],['Negotiate…',()=>{G.pending=false;if(atWar(player,from))peaceModal(from,{frame:kind==='demand'?'give':'gain',seed:terms})}],['Accept',()=>{G.pending=false;if(!atWar(player,from))return;if(kind==='demand')makePeace(from,player,terms);else makePeace(player,from,kind==='offer'?terms:{});renderInfo()}]],
     {shown:c=>terrAttach(Object.assign({title:'Peace offer from '+F.name},kind==='white'?{}:kind==='demand'?termsGL(from,player,terms):termsGL(player,from,terms)),c)})}
 function aiMil(n){
-  const id=n.id;const my=divsOfNat(id).filter(d=>!d.dead);if(!my.length)return;const en=G.enemies[id];
+  const id=n.id;const my=divsOfNat(id).filter(d=>!d.dead);if(!my.length||stoodDown(id))return;const en=G.enemies[id];
   {const byP=new Map();for(const d of my)if(!d.battle&&!d.path.length&&!d.sea&&!d.lift){const k=d.prov;if(!byP.has(k))byP.set(k,[]);byP.get(k).push(d)}for(const arr of byP.values())if(arr.length>1)mergeArmies(arr)}
   const my2=divsOfNat(id).filter(d=>!d.dead);const free=my2.filter(d=>!d.battle&&!d.path.length&&!d.sea&&!d.lift);
   if(en.size)aiWar(n,free);else aiPeace(n,free);
 }
 function recruitCost(type,count,id){const b=BT[type];const m=id!=null&&nations[id].mods?nations[id].mods:{infCost:0};return {gold:b.cost*count*(type==='inf'?1-m.infCost:1),mp:b.mp*count,days:b.days+Math.round(count*1.5),eq:eqNeed(type,count)}}
-function recruitErr(id,type,count){const n=nations[id],c=recruitCost(type,count,id);if(!unitOK(type,id))return BT[type].n+' needs research first.';if(n.gold<c.gold)return `Not enough gold: need ${Math.ceil(c.gold)}.`;if(n.mp<c.mp)return 'Not enough manpower.';for(const e in c.eq)if((n.eq?n.eq[e]:0)<c.eq[e])return `Not enough ${EQ[e].n.toLowerCase()}: need ${Math.ceil(c.eq[e])}, have ${Math.floor(n.eq[e])}. Produce more in the Industry tab.`;return null}
+function recruitErr(id,type,count){if(stoodDown(id))return 'The country has capitulated: no new forces can be raised.';const n=nations[id],c=recruitCost(type,count,id);if(!unitOK(type,id))return BT[type].n+' needs research first.';if(n.gold<c.gold)return `Not enough gold: need ${Math.ceil(c.gold)}.`;if(n.mp<c.mp)return 'Not enough manpower.';for(const e in c.eq)if((n.eq?n.eq[e]:0)<c.eq[e])return `Not enough ${EQ[e].n.toLowerCase()}: need ${Math.ceil(c.eq[e])}, have ${Math.floor(n.eq[e])}. Produce more in the Industry tab.`;return null}
 function recruit(id,type,count,prov){const n=nations[id],c=recruitCost(type,count,id);if(count<1||recruitErr(id,type,count))return false;addGold(n,-c.gold,'recruit');n.mp-=c.mp;for(const e in c.eq)n.eq[e]-=c.eq[e];n.queue.push({type,count,days:c.days,prov});return true}
 const BNAME={fort:'Fort',barracks:'Barracks',civ:'Civilian factory',mil:'Military factory',mine:'Mine',rail:'Railway',port:'Port',cbat:'Coastal battery',trade:'Commercial district',ind:'Industrial district',farm:'Return to farmland'};const BDAYS={fort:120,barracks:90,civ:180,mil:180,mine:120,rail:60,port:120,cbat:150,trade:360,ind:360,farm:120};
 const SPEC={trade:1,ind:2,farm:0};
@@ -5314,7 +5372,7 @@ function infoNation(host){
   if(player<0)return;host.append(el('h3','','Diplomacy'));{const gb=guarOf(id);if(gb.length)kv(host,'Guaranteed by',gb.map(g=>g===player?'You':cref(nations[g])).join(', '),gb.includes(player)?'good':'')}const row=el('div','row');const P=player,truce=G.truce.get(rk(P,id))>G.day;
   const meV=isFollower(P),meF=isFedFollower(P),meS=subFollower(P),FL=fedLead(P);
   if(meF)host.append(el('div','hintline warn',`${cref(nations[FL])} leads your federation’s foreign policy. You may ask its leave for a war or an alliance of your own, or propose a federal campaign.`));else if(meV&&!atWar(P,id))host.append(el('div','hintline warn',`As a dependent of ${cref(nations[nations[P].overlord])}, you cannot declare war or make alliances on your own.`));
-  if(atWar(P,id)){kv(host,'War score',(pairScore(P,id)>0?'+':'')+pairScore(P,id));if(G.enemies[P].size>=2)row.append(btn('Peace conference…',()=>conferenceModal(),'',false,'Talk to all your enemies at once'));row.append(btn('Negotiate peace',()=>peaceModal(id),'primary',meV&&atWar(nations[P].overlord,id)&&id!==nations[P].overlord,'Your overlord decides on peace in its wars'))}
+  if(atWar(P,id)){kv(host,'War score',(pairScore(P,id)>0?'+':'')+pairScore(P,id));if(G.enemies[P].size>=2)row.append(btn('Peace conference…',()=>conferenceModal(),'',false,'Talk to all your enemies at once'));row.append(btn(yielded(id,P)?'Set peace terms':'Negotiate peace',()=>peaceModal(id),'primary',meV&&atWar(nations[P].overlord,id)&&id!==nations[P].overlord,'Your overlord decides on peace in its wars'))}
   else{row.append(btn(meF?'Ask leave to declare war…':'Declare war',()=>modal(meF?'Ask leave for a war?':'Declare war?',meF?`<p>Ask ${esc(cref(nations[FL]))} for leave to fight ${esc(cref(n))} on your own. If it agrees, war is declared at once. The federation stays out of it, but still defends you if anyone else attacks you.</p>`:`<p>Declare war on ${esc(cref(n))}? Its allies, guarantors, subjects and political partners may join against you.</p>`,[['Cancel',null],[meF?'Ask':'Declare war',()=>{if(!vGate(P,'war',id)){if(!meF)toast('Your overlord does not allow this war.','bad');renderInfo();return}declareWar(P,id);renderInfo()}]]),'danger',truce||sameBloc(P,id)||allied(P,id)||meS||!!fedOf(P)&&fedOf(P)===fedOf(id),truce?`Truce in force (${Math.ceil((G.truce.get(rk(P,id))-G.day)/30)} months left)`:meS?'Your foreign policy is delegated':meF?'Your leader decides; a war of your own needs its leave':''));
     if(meF&&fedOf(P)!==fedOf(id))row.append(btn('Propose a federal campaign',()=>{fedGate(P,FL,'joint',id);renderInfo()},'',truce||sameBloc(P,id)||allied(FL,id)||atWar(FL,id),`Ask ${nations[FL].name} to lead the whole federation against them`));
     if(allied(P,id))row.append(btn('Break alliance',()=>{cutAlliance(P,id);renderInfo()}));
@@ -5574,14 +5632,14 @@ function airDay(){if(!G.wings)return;
       if(bs.length&&distKm(w.base,bs[0])<=wrange(w)*2.5){w.base=bs[0];w.mission=null;if(w.nat===player)addLog(`${w.name} lost its airbase and flew to ${M.prov.n[bs[0]]}.`,'bad')}else{w.dead=true;if(w.nat===player)addLog(`${w.name} lost its airbase and was destroyed.`,'bad')}}
     else if(w.mission){const m=w.mission;if(m.type!=='naval'){const c=G.ctrl[m.prov];if(m.type==='bomb'&&(c<0||!atWar(w.nat,c)))w.mission=null}}}
   G.wings=G.wings.filter(w=>!w.dead);
-  const W=G.wings,R=AIR_R/G.kmpx,R2=R*R,F=W.map(focusXY),A=W.map(w=>wpow(w,'air')*(w.mission?(w.mission.type==='sup'?1:.5):.7));
+  const W=G.wings,R=AIR_R/G.kmpx,R2=R*R,F=W.map(focusXY),A=W.map(w=>stoodDown(w.nat)?0:wpow(w,'air')*(w.mission?(w.mission.type==='sup'?1:.5):.7));
   // carriers count as air cover in their zone
   const cvs=[];if(M.Z)for(const f of G.fleets)if(!f.dead&&f.ships.cv)cvs.push([M.sea.x[f.zone],M.sea.y[f.zone],f.nat,f.ships.cv*6*smult(nations[f.nat],'cv')]);
   const losses=new Float32Array(W.length);
   for(let i=0;i<W.length;i++){const w=W[i];let own=0,en=0;const [x,y]=F[i];
     for(let j=0;j<W.length;j++){const dx=F[j][0]-x,dy=F[j][1]-y;if(dx*dx+dy*dy>R2)continue;const o=W[j].nat;if(o===w.nat||friendly(w.nat,o))own+=A[j];else if(atWar(w.nat,o))en+=A[j]}
     for(const c of cvs){const dx=c[0]-x,dy=c[1]-y;if(dx*dx+dy*dy>R2)continue;if(c[2]===w.nat||friendly(w.nat,c[2]))own+=c[3];else if(atWar(w.nat,c[2]))en+=c[3]}
-    w.sup=own+en>0?own/(own+en):1;let l=en>0?.014*en/(own+en):0;if(w.mission&&(w.mission.type==='cas'||w.mission.type==='bomb'))l+=.0015;if(w.mission&&w.mission.type==='naval')l+=.001;losses[i]=l}
+    w.sup=own+en>0?own/(own+en):1;let l=en>0&&!stoodDown(w.nat)?.014*en/(own+en):0;if(w.mission&&(w.mission.type==='cas'||w.mission.type==='bomb'))l+=.0015;if(w.mission&&w.mission.type==='naval')l+=.001;losses[i]=l}
   casList=[];
   for(let i=0;i<W.length;i++){const w=W[i];if(losses[i]>0)hurtWing(w,losses[i]);if(w.dead)continue;const m=w.mission;const n=nations[w.nat];
     if(!m){const h=whealth(w);if(h<1&&n.eq.planes>0){for(const k in w.planes){const add=Math.min(w.planes[k]-w.E[k],w.planes[k]*.02,n.eq.planes/PLANES[k].eq);if(add>0){w.E[k]+=add;n.eq.planes-=add*PLANES[k].eq}}}continue}
@@ -5596,7 +5654,7 @@ function bombDay(w,p){const o=G.ctrl[p];if(o<0||!atWar(w.nat,o))return;const pow
   let what=null;if(G.mil[p]){G.mil[p]--;what='a military factory'}else if(G.civ[p]){const cb=G.civ[p];G.civ[p]--;invHit(p,cb);what='a civilian factory'}else if(G.abase[p]){G.abase[p]--;what='an airbase level'}else if(G.mine[p]){G.mine[p]--;what='a mine level'}else if(G.rail[p]){G.rail[p]=0;G.railDirty=true;what='the railway'}else if(G.fort[p]){G.fort[p]--;what='a fort level'}
   G.mor[p]=Math.max(0,G.mor[p]-.04);dirty=true;
   if(what&&(w.nat===player||o===player))addLog(`${w.nat===player?'Your':cref(nations[w.nat])+"'s"} bombers destroyed ${what} in ${M.prov.n[p]}.`,w.nat===player?'good':'bad')}
-function navalStrike(w,z){const zs=[z,...M.sea.nb[z]];let pow=wpow(w,'nav')*w.sup;if(pow<=0)return;const tg=[];for(const q of zs)for(const f of fleetsIn(q))if(atWar(w.nat,f.nat))tg.push(f);if(!tg.length)return;
+function navalStrike(w,z){const zs=[z,...M.sea.nb[z]];let pow=wpow(w,'nav')*w.sup;if(pow<=0)return;const tg=[];for(const q of zs)for(const f of fleetsIn(q))if(atWar(w.nat,f.nat)&&!stoodDown(f.nat))tg.push(f);if(!tg.length)return;
   let tot=0;for(const f of tg)for(const k in f.ships)tot+=f.ships[k]*(k==='ss'?.25:1);if(!tot)return;const dmg=pow*.004;
   for(const f of tg){for(const k in f.ships){const share=f.ships[k]*(k==='ss'?.25:1)/tot;const d=dmg*share*(k==='bb'?.6:1);f.E[k]=Math.max(0,f.E[k]-d)}f.org=Math.max(0,f.org-dmg*2/Math.max(1,fstats(f).n));fixFleet(f);
     if(f.nat===player&&G.day%5===0)toast(`${f.name} is under air attack in the ${M.sea.n[f.zone]}!`,'bad')}}
@@ -5611,7 +5669,7 @@ function aiAir(n){const id=n.id;if(!planeOK('ftr',id))return;const bases=airbase
   if(!bases.length||n.airq.length>=2||n.gold<220)return;const opts=PLK.filter(k=>planeOK(k,id)&&(k!=='nav'||(G.provsOf[id]||[]).some(p=>G.port[p])));
   const r=rnd();let k=r<.45?'ftr':r<.75?'cas':r<.9?'bmb':'nav';if(!opts.includes(k))k='ftr';const c=5;const base=bases.find(p=>baseLoad(p)+c<=baseCap(p));if(base!=null&&!planeErr(id,k,c,base))buildPlanes(id,k,c,base)}
 function aiWings(n){const id=n.id;const my=G.wings.filter(w=>!w.dead&&w.nat===id);if(!my.length)return;const en=G.enemies[id];
-  if(!en||!en.size){for(const w of my)w.mission=null;return}
+  if(!en||!en.size||stoodDown(id)){for(const w of my)w.mission=null;return}
   const fights=G.battles.filter(b=>!b.over&&([...b.att].some(d=>d.nat===id||friendly(id,d.nat))||[...b.def].some(d=>d.nat===id||friendly(id,d.nat)))).map(b=>b.prov);
   const front=[];for(const p of (G.provsOf[id]||[]))for(const q of M.nb[p])if(atWar(id,G.ctrl[q])){front.push(q);break}
   for(const w of my){if(whealth(w)<.45){w.mission=null;continue}const k=PLK.reduce((a,b)=>(w.planes[b]||0)>(w.planes[a]||0)?b:a,'ftr');const r=wrange(w);const inR=p=>distKm(w.base,p)<=r;
@@ -5650,7 +5708,7 @@ function infoAir(host){if(!G||player<0)return;const n=nations[player];
   if(!my.length)l.append(el('div','hintline','No air wings yet.'));host.append(l)}
 
 /* ---- map orders ---- */
-function wingOrder(wx,wy,type){const ws=[...selWings].filter(w=>!w.dead);if(!ws.length)return;const p=hitProvince(wx,wy);const z=M.Z?zoneAt(wx,wy):-1;
+function wingOrder(wx,wy,type){const ws=[...selWings].filter(w=>!w.dead);if(!ws.length)return;if(type!=='rebase'&&stoodDown(player))return toast('Your country has capitulated: its forces have laid down their arms.','bad');const p=hitProvince(wx,wy);const z=M.Z?zoneAt(wx,wy):-1;
   if(type==='rebase'){if(p<0)return toast('Click one of your airbases.','bad');let ok=0;for(const w of ws){const e=rebase(w,p);if(e){toast(e,'bad');break}ok++}if(ok)toast(`Moving to ${M.prov.n[p]}.`,'good');dirty=true;return}
   if(!type){ // quick mission from right-click
     if(p>=0&&G.abase[p]&&G.ctrl[p]===player){return wingOrder(wx,wy,'rebase')}
@@ -5879,7 +5937,7 @@ function aiWar(n,free){const id=n.id,en=G.enemies[id];const ready=d=>!d.battle&&
       if(f.tg.length>1&&f.threat>2){if(here.length===1&&here[0].st.n>=10){const nd=splitArmy(here[0],halfOf(here[0]));go=nd?[nd]:[]}else if(here.length>1)go=here.slice(1);else go=[]}
       for(const d of go){d.path=[c.q];d.prog=0}}}
   // 4c. counteroffensive: enemy armies deep in our land, short of supply or cut off from their own side, are surrounded by converging forces
-  {const done=new Set();for(const e of G.divs){if(e.dead||e.sea||e.battle||!atWar(id,e.nat)||done.has(e.prov))continue;const q=e.prov;if(owner[q]!==id&&G.ctrl[q]!==id||!seeLevel(id,e,'army'))continue;done.add(q);if(aiSeenDef(id,q)<0)continue;
+  {const done=new Set();for(const e of G.divs){if(e.dead||e.sea||e.battle||!atWar(id,e.nat)||yielded(e.nat,id)||done.has(e.prov))continue;const q=e.prov;if(owner[q]!==id&&G.ctrl[q]!==id||!seeLevel(id,e,'army'))continue;done.add(q);if(aiSeenDef(id,q)<0)continue;
       const ep=aiSeenDef(id,q);if(ep<=0)continue;const cut=(seeLevel(id,e,'army')===2&&e.sup<.5)||![...M.nb[q]].some(r=>landP(r)&&G.ctrl[r]>=0&&friendly(e.nat,G.ctrl[r]));if(!cut&&aiIQ(id)<4)continue;
       const need=ep*(cut?1.3:1.8)*(1+.12*Math.max(0,3-aiIQ(id)));const near=[];const seen=new Set([q]);let lvl=[q];for(let k=0;k<3;k++){const nx=[];for(const p of lvl)for(const r of M.nb[p]){if(seen.has(r)||!landP(r))continue;seen.add(r);nx.push(r);for(const d of divsAt(r))if(d.nat===id&&ready(d)&&d.str>.5&&d.org>d.st.org*.5)near.push(d)}lvl=nx}
       near.sort((a,b)=>divPower(b)-divPower(a));let got=0;const go=[];for(const d of near){if(got>=need)break;const f=front.get(d.prov);if(f&&f.threat>4&&!f.tg.includes(q))continue;go.push(d);got+=divPower(d)}
@@ -5908,7 +5966,7 @@ function frontEstimate(id,q){
   let power=0,units=0,defence=0;
   const fort=G.fort[q]*.2;
   for(const e of divsAt(q)){
-    if(e.dead||!atWar(id,e.nat))continue;
+    if(e.dead||!atWar(id,e.nat)||yielded(e.nat,id))continue;
     const level=seeLevel(id,e,'army');
     if(level===2){
       units+=e.st.n*e.str;power+=divPower(e)*(1+fort);
@@ -5943,7 +6001,7 @@ function aiSeaThreat(id){const out=new Map();if(!M.Z)return out;let V=null,got=f
   for(const d of G.divs){if(d.dead||!d.sea||!atWar(id,d.nat))continue;if(!got){V=G.fog?visionOf(id):null;got=true}const z=d.sea.zone;if(V&&!V.zout[z]&&!spied(id,d.nat))continue;
     for(const p of (M.sea.coast[z]||[]))if(G.ctrl[p]===id)out.set(p,(out.get(p)||0)+(seeLevel(id,d,'army')===2?d.st.n:roughCount(d.st.n)));const t=d.sea.dest;if((!G.fog||spied(id,d.nat))&&t>=0&&G.ctrl[t]===id)out.set(t,(out.get(t)||0)+d.st.n*2)}return out}
 // Amphibious landings use the same short crossings and fleet capacity as player orders.
-function aiAmph(n){const id=n.id;if(!M.Z||!G.enemies[id].size||((G.day/30|0)+id)%(aiIQ(id)>=4?1:2))return;const iq=aiIQ(id),cap=iq>=4?3:2,com=new Map();
+function aiAmph(n){const id=n.id;if(!M.Z||!G.enemies[id].size||stoodDown(id)||((G.day/30|0)+id)%(aiIQ(id)>=4?1:2))return;const iq=aiIQ(id),cap=iq>=4?3:2,com=new Map();
   const ok=d=>!d.dead&&d.nat===id&&!d.battle&&!d.sea&&!d.seaGo&&!d.lift&&!d.amph&&!d.path.length&&d.st.n>=3&&![...M.nb[d.prov]].some(q=>landP(q)&&G.ctrl[q]>=0&&atWar(id,G.ctrl[q]));
   let pool=G.divs.filter(ok).sort((a,b)=>b.st.n-a.st.n);if(!pool.length)return;let done=0;const hit=[];
   // transports decide what can cross: free transport fleets (and their room), otherwise only short crossings
@@ -6024,7 +6082,7 @@ function drawNavy(){if(!G||screen!=='game'||!M.Z)return;const op=unitAlpha();con
   flushStamps()}
 let fleetHits=[];
 let lastClickW=null;
-function fleetOrder(wx,wy){finishTurn();let z=zoneAt(wx,wy);if(z<0){const p=hitProvince(wx,wy);const carried=[...selFleets].flatMap(f=>aboardOf(f));if(p>=0&&carried.length){for(const d of carried)landOrder(d,p);dirty=true;renderInfo();return}if(p>=0&&M.pz[p].length)z=M.pz[p][0]}
+function fleetOrder(wx,wy){finishTurn();if(stoodDown(player))return toast('Your country has capitulated: its forces have laid down their arms.','bad');let z=zoneAt(wx,wy);if(z<0){const p=hitProvince(wx,wy);const carried=[...selFleets].flatMap(f=>aboardOf(f));if(p>=0&&carried.length){for(const d of carried)landOrder(d,p);dirty=true;renderInfo();return}if(p>=0&&M.pz[p].length)z=M.pz[p][0]}
   for(const f of selFleets)for(const d of aboardOf(f))d.sea.dest=-1;if(z<0)return toast('Click a sea zone to send the fleet there.','bad');let ok=0;for(const f of selFleets){if(f.dead)continue;const pa=zonePath(f.zone,z);if(pa){f.path=pa;f.prog=0;f.job=null;ok++}}if(!ok)toast('No sea route there.','bad');dirty=true;renderInfo()}
 // the loan window: borrow from or lend to another government. Nothing moves until both agree.
 function loanModal(id,mode){const P=player,borrow=mode==='borrow',n=nations[id];modal(borrow?`Borrow from ${n.name}`:`Lend to ${n.name}`,'',[['Close',null]]);const box=$('modalBody').children[1];
@@ -6076,7 +6134,7 @@ function infoDiplo(host){
   host.append(el('h3','','Your wars'));if(!wars.length)host.append(el('div','hintline','You are at peace.'));
   for(const w of wars){const mySide=w.att.has(P)?w.att:w.def,other=mySide===w.att?w.def:w.att;const box=el('div','ncard');box.append(el('strong','',[...other].map(x=>cref(nations[x])).join(', ')));
     box.append(el('div','sub','Since '+fmtDate(w.start)+(mySide.size>1?' · with '+[...mySide].filter(x=>x!==P).map(x=>cref(nations[x])).join(', '):'')));
-    for(const e of other){const r=el('div','kv');r.append(el('span','',cref(nations[e])));const sc=pairScore(P,e);r.append(el('b',sc>0?'good':sc<0?'bad':'',(sc>0?'+':'')+sc));box.append(r);{const T=talkGet(P,e),tag=T&&T.agr?' (agreed)':T&&T.hist.length&&T.hist[T.hist.length-1].k==='c'&&T.hist[T.hist.length-1].by!==P?' (counteroffer)':peaceWait(e)>0?` (wait ${peaceWait(e)}d)`:'';box.append(btn('Negotiate with '+nations[e].name+tag,()=>peaceModal(e)))}}host.append(box)}
+    for(const e of other){const r=el('div','kv');r.append(el('span','',cref(nations[e])));const sc=pairScore(P,e);r.append(el('b',sc>0?'good':sc<0?'bad':'',(sc>0?'+':'')+sc));box.append(r);{const T=talkGet(P,e),tag=T&&T.agr?' (agreed)':T&&T.hist.length&&T.hist[T.hist.length-1].k==='c'&&T.hist[T.hist.length-1].by!==P?' (counteroffer)':peaceWait(e)>0?` (wait ${peaceWait(e)}d)`:'';box.append(btn(yielded(e,P)?'Set terms for '+nations[e].name+' (capitulated)':'Negotiate with '+nations[e].name+tag,()=>peaceModal(e)))}}host.append(box)}
   const n=nations[P];
   if(n.overlord>=0){const ov=nations[n.overlord];const box=el('div','ncard');box.append(el('strong','',(SUBJECT_NAME[n.subType]+' of ')+cref(ov)));
     const pay=Math.round(Math.max(0,n.lastPay||0));kv(box,'You pay',fmt(pay)+' gold / month');{kv(box,'Loyalty',Math.round(n.loy)+'%');box.append(bar(n.loy/100,'#d6a74f'));if(n.annexWarn)box.append(el('div','hintline warn','Your overlord plans to annex you. Let loyalty drop below 80% or break free.'))}
@@ -6106,32 +6164,35 @@ function infoDiplo(host){
   host.append(el('h3','','Neighbours'));const l=el('div','nlist');for(const x of neighbours(P).sort((a,b)=>rel(P,a)-rel(P,b))){const d=el('div','r');const sw=el('span','sw');sw.style.background=nations[x].hex;const rv=Math.round(rel(P,x));d.append(sw,el('span','n',cref(nations[x])+subText(x)+(atWar(P,x)?' ⚔':'')),el('span','v',(rv>0?'+':'')+rv),el('span','v',fmt(Math.round(seenArmyPower(P,x)))));d.onclick=()=>{selNation=x;dirty=true;setTab('nation')};l.append(d)}host.append(l);
 }
 function peaceModal(e,opt){const P=player;opt=opt||{};
-  if(followerIn(P,e)||followerIn(e,P))return toast('Negotiate with the leader of the war effort.','bad');
+  if(yielded(P,e))return toast(`You have capitulated to ${nations[e].name}: they set the terms.`,'bad');
+  const dict=canDictate(P,e); // they have capitulated to you: you set the terms in this same window
+  if(!dict&&(followerIn(P,e)||followerIn(e,P)))return toast('Negotiate with the leader of the war effort.','bad');
   if(!atWar(P,e))return;
-  const give=opt.frame==='give',g=give?e:P,l=give?P:e,E=nations[e];
+  const give=opt.frame==='give'&&!dict,g=give?e:P,l=give?P:e,E=nations[e];
   const terms={provs:[],sub:null,gold:0,rprovs:[],rsub:null,rgold:0};const srt=(x,y)=>provValue(P,y)-provValue(P,x);
   // two sides of one treaty: 'f' is what l gives g (l's land g holds, l as g's subject, l's gold); 'r' is what g gives l. The player's offer is whichever side the player gives.
-  const SIDE={f:{pk:'provs',sk:'sub',gk:'gold',pool:occupiedBy(g,l).sort(srt),payer:l,tgt:l},r:{pk:'rprovs',sk:'rsub',gk:'rgold',pool:occupiedBy(l,g).sort(srt),payer:g,tgt:g}};
+  const SIDE={f:{pk:'provs',sk:'sub',gk:'gold',pool:claimable(g,l).sort(srt),payer:l,tgt:l},r:{pk:'rprovs',sk:'rsub',gk:'rgold',pool:occupiedBy(l,g).sort(srt),payer:g,tgt:g}};
   const offerSide=k=>(k==='f')===(P===l);
   const seed=opt.seed?normTerms(g,l,opt.seed):null;
   if(seed){for(const k of 'fr'){const S=SIDE[k];terms[S.pk]=seed[S.pk].filter(p=>S.pool.includes(p));terms[S.sk]=seed[S.sk];terms[S.gk]=seed[S.gk]}
     const T0=talkGet(g,l,true);if(!T0.hist.length||T0.hist[T0.hist.length-1].by!==e)talkNote(g,l,e,'p',seed,[],peaceCost(g,l,seed))}
+  if(dict&&!seed)terms.provs=occupiedBy(g,l); // start from what you hold
   const cur=()=>normTerms(g,l,terms);
   const secs=[];const validGold=()=>secs.every(x=>x.ok());
-  modal('Peace with '+cref(E),'',[['End talks and fight on',null]]);
+  modal('Peace with '+cref(E),'',[[dict?'Decide later and fight on':'End talks and fight on',null]]);
   const c=$('modalBody').children[1];const sc=pairScore(P,e);c.append(helpBtn('peace','How peace works'));
   const tHost=el('div','');c.append(tHost);const tcfg=terrAttach({title:'Peace with '+E.name,sides:[]},tHost);
-  c.append(el('p','','War score: '+(sc>0?'+':'')+sc+'. '+(give?`${E.name} has put terms to you. Accept them, change them, or break off.`:'Sound them out first: they answer with their position and may counter. Nothing is settled until you conclude it.')+' Each side can give and ask: land, gold or a subject tie.'));
+  c.append(el('p','','War score: '+(sc>0?'+':'')+sc+'. '+(dict?`${E.name} has capitulated and cannot refuse terms that can be carried out. ${capitLead(P,e)?'You may claim any of its land, up to the whole country, make it a subject or ask for gold.':'You may claim the land you hold and ask for gold.'} You may also fight on and take more first.`:(give?`${E.name} has put terms to you. Accept them, change them, or break off.`:'Sound them out first: they answer with their position and may counter. Nothing is settled until you conclude it.'))+' Each side can give and ask: land, gold or a subject tie.'));
   const dyn=el('div','');c.append(dyn);
   function mkSection(k){const S=SIDE[k],off=offerSide(k),mine=S.payer===P;const sec=el('div','');sec.style.cssText='border:1px solid rgba(128,128,128,.4);border-radius:6px;padding:4px 8px;margin:6px 0';
     sec.append(el('h3','',off?'You offer':'You demand'));
     const boxes=new Map(),box=el('div','dlist');box.style.maxHeight='110px';box.style.overflow='auto';
     const upd=()=>{terms[S.pk]=S.pool.filter(q=>boxes.get(q).checked);render()};
-    sec.append(el('div','small muted',off?(S.pool.length?`Provinces of yours they hold (${S.pool.length})`:'They hold none of your land.'):(S.pool.length?`Provinces of theirs you hold (${S.pool.length})`:'You hold none of their land.')));
+    sec.append(el('div','small muted',dict&&k==='f'?`Provinces of theirs you may claim (${S.pool.length})`:off?(S.pool.length?`Provinces of yours they hold (${S.pool.length})`:'They hold none of your land.'):(S.pool.length?`Provinces of theirs you hold (${S.pool.length})`:'You hold none of their land.')));
     if(S.pool.length){const head=el('div','row');head.append(btn('None',()=>{for(const i of boxes.values())i.checked=false;upd()}),btn('All',()=>{for(const i of boxes.values())i.checked=true;upd()}));sec.append(head);
       for(const p of S.pool){const lb=el('label','check');const i=el('input');i.type='checkbox';i.onchange=upd;boxes.set(p,i);
         const adj=!off&&[...M.nb[p]].some(q=>G.ctrl[q]===P&&owner[q]===P);
-        lb.append(i,terrName(p),document.createTextNode(` · value ${Math.round(provValue(P,p))}${adj?' · borders your land':''}${G.coreOf[p]===P?' · your core':G.coreOf[p]===e?' · their core':''}${p===nations[owner[p]].cap?' · capital':''}`));box.append(lb)}sec.append(box)}
+        lb.append(i,terrName(p),document.createTextNode(` · value ${Math.round(provValue(P,p))}${adj?' · borders your land':''}${G.coreOf[p]===P?' · your core':G.coreOf[p]===e?' · their core':''}${dict&&k==='f'&&G.ctrl[p]===e?' · they still hold it':''}${p===nations[owner[p]].cap?' · capital':''}`));box.append(lb)}sec.append(box)}
     tcfg.sides.push(terrBoxes((k==='f'?g:l)===P?'gain':'lose',off?'offer':'demand',boxes));const sg=el('div','seg');const subTxt=off===(S.tgt===P)?'Become their':'Make them your';
     [['none','No subject'],['tributary','Tributary'],['protectorate','Protectorate'],['vassal','Vassal']].forEach(([key,lab])=>{const bt=btn(lab,()=>{terms[S.sk]=key==='none'?null:key;if(terms[S.sk]){const o=SIDE[k==='f'?'r':'f'];terms[o.sk]=null;for(const x of secs)x.set()}else segSet();render()},'');bt.dataset.k=key;sg.append(bt)});
     const segSet=()=>[...sg.children].forEach(x=>x.classList.toggle('on',x.dataset.k===(terms[S.sk]||'none')));
@@ -6145,13 +6206,21 @@ function peaceModal(e,opt){const P=player;opt=opt||{};
     c.append(sec);
     const set=()=>{for(const [p,i] of boxes)i.checked=terms[S.pk].includes(p);segSet();const v=String(terms[S.gk]),pre=[...gs.options].some(o=>o.value===v);if(pre){gs.value=v;amount.hidden=true}else{gs.value='custom';amount.hidden=false;amount.value=v}};
     return {set,ok:okG,off}}
-  for(const k of (P===g?['r','f']:['f','r']))secs.push(mkSection(k)); // what the player offers comes first
+  for(const k of (P===g&&!dict?['r','f']:['f','r']))secs.push(mkSection(k)); // what the player offers comes first; when dictating, the demands do
   const actBox=el('div','');c.append(actBox);
   const setUI=()=>{for(const x of secs)x.set()};
   const load=t=>{for(const k of 'fr'){const S=SIDE[k];terms[S.pk]=t[S.pk]?t[S.pk].filter(p=>S.pool.includes(p)):[];terms[S.sk]=t[S.sk]||null;terms[S.gk]=t[S.gk]||0}setUI()};
   const who=by=>by===P?'You':by<0?'Note':nations[by].name,KW={p:'put',c:'counteroffer',a:'agree in principle',r:'decline',x:''};
   const termsLine=t=>t?describeTerms(g,l,t):'';
-  function render(){dyn.textContent='';actBox.textContent='';const T=talkGet(g,l);if(T&&T.agr){const k=agreementCheck(T);if(!k.ok){talkNote(g,l,-1,'x',null,[k.why]);T.agr=null}}
+  // a capitulated enemy is not negotiated with: the terms are set and carried out
+  function renderDictate(){const t=cur(),bad=canDictate(P,e)?capitBad(P,e,t):'They are no longer at your mercy.';
+    if(bad)dyn.append(el('div','small bad',bad));
+    {const pp=el('p','small');rich(pp,`Terms: ${describeTerms(P,e,t)}. They can pay at most ${fmt(goldCap(e))} gold.`);dyn.append(pp)}
+    const acts=el('div','row');
+    acts.append(btn('Conclude peace',()=>{if(!validGold())return toast('Use a whole amount of gold, zero or more.','bad');const now=cur(),why=atWar(P,e)&&canDictate(P,e)?capitBad(P,e,now):'They are no longer at your mercy.';if(why)return toast(why,'bad');closeModal();makePeace(P,e,now);renderInfo()},'primary',!!bad),
+      btn('Suggest settlement',()=>{if(canDictate(P,e))load(normTerms(P,e,capitTerms(P,e)));render()},'',false,'What your government would ask of them.'));
+    tcfg.alt=null;actBox.append(acts);terrRefresh()}
+  function render(){dyn.textContent='';actBox.textContent='';if(dict)return renderDictate();const T=talkGet(g,l);if(T&&T.agr){const k=agreementCheck(T);if(!k.ok){talkNote(g,l,-1,'x',null,[k.why]);T.agr=null}}
     const bad=validTerms(g,l,cur());if(bad)dyn.append(el('div','small bad',bad));
     const A=T&&T.agr,H=T?T.hist:[],last=H[H.length-1],pend=!A&&last&&(last.k==='c'||last.s)&&last.by!==P;
     const st=A?['Agreed in principle','good']:T&&T.brk&&T.sig===warSig(g,l)?['Talks broken off','bad']:pend?['Counteroffer on the table','']:H.length?['Talks under way','']:['No talks yet',''];
@@ -6174,7 +6243,7 @@ function peaceModal(e,opt){const P=player;opt=opt||{};
     acts.append(btn('Surrender…',()=>modal('Offer to surrender?',`<p>You tell ${esc(cref(E))} you will yield what it holds of yours. That is only an offer: it decides whether to accept it, name harder terms, or fight on.</p>`,[['Cancel',null],['Offer surrender',()=>surrenderTo(e)]],{shown:c=>terrAttach({title:'Surrender to '+E.name,lose:occupiedBy(e,P)},c)}),'danger',false,'Offer to end the war on their terms. They may accept, demand more or refuse.'));
     if(!pend)tcfg.alt=null;actBox.append(acts);terrRefresh()}
   setUI();render()}
-function conferenceModal(){const P=player;const en=[...G.enemies[P]].filter(e=>nations[e].alive&&e!==P&&!followerIn(P,e)&&!followerIn(e,P));if(en.length<2)return toast('You need two independent negotiating partners.','bad');
+function conferenceModal(){const P=player;const en=[...G.enemies[P]].filter(e=>nations[e].alive&&e!==P&&!yielded(P,e)&&!followerIn(P,e)&&!followerIn(e,P));if(en.length<2)return toast('You need two independent negotiating partners.','bad');
   const occ=e=>{let c=0;for(let p=0;p<M.P;p++)if(owner[p]===e&&G.ctrl[p]===P)c++;return c};
   const rows=en.map(e=>{const cd=peaceWait(e);const R=diploRead(P,e);
     return `<li>${esc(cref(nations[e]))}: ${cd>0?'refused recently':esc(R.tone+' '+R.lines.slice(0,2).join(' '))}</li>`}).join('');
@@ -6234,7 +6303,7 @@ function gameClick(e){if(!G||screen!=='game'||control)return false;
   for(let i=unitHits.length-1;i>=0;i--){const h=unitHits[i];if(e.clientX>=h.x0&&e.clientX<=h.x1&&e.clientY>=h.y0&&e.clientY<=h.y1){if(h.nat!==player){selNation=h.nat;setTab('nation');dirty=true;return true}
       if(e.shiftKey)h.divs.forEach(d=>selDivs.add(d));else selDivs=new Set(h.divs);selBattle=null;selWings.clear();selFleets.clear();airOrder=null;orderMode=false;setTab('army');dirty=true;return true}}
   return false}
-function issueOrder(p){finishTurn();const divs=[...selDivs].filter(d=>!d.dead);if(!divs.length)return;if(!landP(p))return toast('Divisions cannot enter wasteland.','bad');
+function issueOrder(p){finishTurn();const divs=[...selDivs].filter(d=>!d.dead);if(!divs.length)return;if(stoodDown(player))return toast('Your country has capitulated: its forces have laid down their arms.','bad');if(!landP(p))return toast('Divisions cannot enter wasteland.','bad');
   const c=G.ctrl[p];if(c>=0&&c!==player&&!friendly(player,c)&&!atWar(player,c)&&!hasAccess(player,c))return toast(`You are not at war with ${nations[c].name}. Declare war first (Nation tab).`,'bad');
   if(c<0)return toast('Divisions cannot enter unclaimed land. Settle it instead.','bad');
   const atSea=divs.filter(d=>d.sea);if(atSea.length){let n=0;for(const d of atSea)if(seaLandOrder(d,p))n++;if(n)toast(`Sailing to ${M.prov.n[p]}; landing from the water next to it.`,'good');dirty=true;renderInfo();if(atSea.length===divs.length)return}

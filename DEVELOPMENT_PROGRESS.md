@@ -1266,3 +1266,27 @@ Baseline before this work: `20bdd15` (tag `baseline-pre-sphere-viewer`).
 - `manual.js` and `mapraster.js` are loaded with `?v=11` so a browser that cached old files fetches new ones; raise it when they change.
 - The note under an ally's name is IM Fell English in a brightened shade of each sphere colour with a black outline; its size follows the country name (`min(8.5, 0.3 × name size)`, hidden below 5 px).
 - Unions map mode (`unionInfo`, `unionSig`, `unionLegend`): each federation and confederation filled in its leader's colour, members' subjects paler or striped, others muted. It opens on the player's union; `unionPick` (View Union button, key chips, Add all; no limit) holds the chosen ones. Each shown member's `sphereInfo` subjects and allies are drawn, not its overlord. View only.
+
+## Capitulation leaves the terms to the victor (branch `fix/diplomacy-freedom-war-endings`)
+
+### What was wrong
+`checkCapitulation` called `makePeace` for every enemy of a collapsed nation, handing each the land it occupied and ending the war, whether or not the victor wanted to go on.
+
+### What it does now
+- Capitulation is a state, `n.capit = {d, cap, to, claimed}`, saved with the nation (older saves simply have none). No war ends and no land moves.
+- The capitulated nation does not fight the enemies in `to`: its armies halt and neither defend against nor attack them, its fleets and wings take no part, and it raises no new armies. It still counts as at war.
+- Each victor sets its own terms through `makePeace`; the loser's judgement and broken-off talks no longer apply (`capitBad` checks only that terms can be carried out).
+- The victor holding most of the country (until the first such settlement) may claim unoccupied land and set its status. Others may claim what they hold. Gold is capped at what the loser can pay (`goldCap`).
+- Computer victors decide at once with `capitTerms`: everything they hold, war-goal land, more for ambition and grievance, gold for greed, a subject tie for ambition, trimmed by the existing infamy restraint. An ambitious non-leading victor with an unmet war goal may press on for up to 180 days.
+- The state lapses when the wars it was made in end, or when the lost capital is taken out of enemy hands in the fighting.
+- Audit of other exits (`tools/warends.mjs`, Europe 8 years, seed 1): no nation left a war while it still had a live opponent it fought. Negotiated, separate and white peace, binding overlord and federation peace, federal defiance, contract endings and destruction are unchanged.
+
+### Evidence
+- `tools/verify.mjs` 196 of 196 (9 new scenarios). `tools/uiterr.mjs` passes. A one-off real-Chrome run set terms for a capitulated enemy through to complete annexation with no script errors.
+- Europe, 8 years, seeds 1 and 2, headless, previous build against this one: 6.0 and 4.0 ms/day against 4.7 and 3.7 (campaigns diverge, so indicative only); no capitulation left open at the end.
+
+### Limitations
+- Computer victors can now annex land they had not occupied. In the two campaigns above 2 and 3 fewer nations survived 8 years than before; two seeds are too few to say how much of that is this change.
+- A player victor who never sets terms keeps the beaten nation disarmed and at war for as long as the player likes.
+- Armies halted abroad stay where they are until a peace sends them home.
+- The peace window for a capitulated enemy still shows the "You offer" section.
