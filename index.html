@@ -1976,33 +1976,40 @@ function subjectScore(sub,ov,kind,how){if(sub===ov||!nations[sub].alive||!nation
   let backing=sidePower(sub);for(const [g,w] of ultDefenders(sub,ov))backing+=aiOutlook(sub,g)*w*.8;const pressure=Math.log2(Math.max(.25,projPower(ov,sub,sub)/Math.max(1,backing)));const prot=protectorValue(ov,sub,sec.who);
   let s=(trust+subRepOf(ov))*.4-indep-SUB_COST[kind];if(routeBetween(sub,ov))s+=.25;if(orgDefenders(sub).includes(ov))s+=.25;
   if(how==='demand')s+=pressure*.6+Math.min(sec.need,3)*.25*Math.min(1,prot);else s+=Math.min(sec.need,3)*.7*Math.min(1.2,prot)+(prot>1?.3:-.5)+Math.max(0,pressure)*.2;
+  const own=subjectsOf(sub).length;if(own)s-=.35+.1*Math.min(4,own); // it would have to give up subjects of its own
   return s+(hash01(sub*7+ov,G.day>>6,11)-.5)*(1.2-.2*aiIQ(sub))}
 // would ov (AI) take sub under its wing? weighs the obligation (facing sub's enemy) against the fee and influence
 function overlordWants(ov,sub,kind){if(!isAI(ov)||nations[ov].overlord>=0||atWar(ov,sub))return false;const r=reach(ov,sub);if(r<.35)return false;const sec=securityNeed(sub,ov);const pa=persona(ov);
   if(sec.who>=0&&(allied(ov,sec.who)||rel(ov,sec.who)>50))return false;const can=sec.who<0?2:projPower(ov,sub)/Math.max(1,projPower(sec.who,sub,ov));
   const gain=(G.provsOf[sub]||[]).length*.05+SUBJECT_RATE[kind]*3+(pa.ambition-.4)+(rel(ov,sub)>20?.2:0);return can>1.1&&gain+pa.honour*.3>.6}
 function subjectAccepts(sub,ov,kind,how){return subjectScore(sub,ov,kind,how)>0}
-function becomeSubject(sub,ov,kind,why){const err=setSubject(sub,ov,kind);if(err)return false;const S=nations[sub];S.loy=why==='demand'?45:65;S.subSince=G.day;S.loyM=0;if(why==='demand')memo(sub,ov,'subjugated',-10);else memo(sub,ov,'agreement',5);tally('sub_'+why+'_'+kind);
+function becomeSubject(sub,ov,kind,why,wishes){
+  // its own subjects are settled one by one (by the choice given, or the new overlord's own judgement), judged before anything changes
+  const plan=subjectsOf(sub).length?handoverPlan(ov,sub,wishes!==undefined?wishes:isAI(ov)?handoverPick(ov,sub,kind):null):null;
+  const err=setSubject(sub,ov,kind);if(err)return false;const S=nations[sub];
+  if(plan){settleSubjects(ov,sub,plan);if(plan.length)addLog(`${cref(S)}’s subjects: ${handoverDone(ov,plan).join('; ')}.`,'info',ov===player||plan.some(h=>h.s===player));offerHandover(ov,plan)}S.loy=why==='demand'?45:65;S.subSince=G.day;S.loyM=0;if(why==='demand')memo(sub,ov,'subjugated',-10);else memo(sub,ov,'agreement',5);tally('sub_'+why+'_'+kind);
   for(const x of [...S.allies])if(nations[x].alive&&(kind!=='tributary')&&(atWar(ov,x)||rel(ov,x)<-30))cutAlliance(sub,x,true);
   const txt=why==='request'||why==='revise'?`${cref(S)} voluntarily becomes a ${kind} of ${cref(nations[ov])}.`:why==='offer'?`${cref(S)} accepts protection from ${cref(nations[ov])}.`:why==='switch'?`${cref(S)} breaks with its overlord and becomes a ${(SUBJECT_NAME[kind]||kind).toLowerCase()} of ${cref(nations[ov])}.`:`${cref(S)} becomes a ${(SUBJECT_NAME[kind]||kind).toLowerCase()} of ${cref(nations[ov])}.`;
   addLog(txt,ov===player?'good':sub===player&&why==='demand'?'bad':'info',ov===player||sub===player);return true}
 function subAskAllowed(a,t){G.subAsk=G.subAsk||new Map();const l=G.subAsk.get(a*4096+t);return l==null||G.day-l>=SUB_GAP?null:`You asked recently. Wait ${Math.ceil((SUB_GAP-(G.day-l))/30)} more months.`}
-function demandSubject(ov,sub,kind){if(nations[ov].overlord>=0||isFedFollower(ov)||nations[sub].overlord>=0||isFedFollower(sub)||atWar(ov,sub)||subjectsOf(sub).length)return false;const bad=subAskAllowed(ov,sub);if(bad){if(ov===player)toast(bad,'bad');return false}G.subAsk.set(ov*4096+sub,G.day);
+function demandSubject(ov,sub,kind,wishes){const S=nations[sub];
+  const no=lordBlock(ov)||(isFedFollower(ov)?`${nations[ov].name} follows its federation’s foreign policy, so it cannot take subjects.`:'')||(S.overlord>=0?`${S.name} already has an overlord, ${nations[S.overlord].name}.`:'')||(isFedFollower(sub)?`${S.name} follows its federation’s foreign policy.`:'')||(atWar(ov,sub)?`You are at war with ${S.name}: settle it in the peace terms.`:'');
+  if(no){if(ov===player)toast(no,'bad');return false}const bad=subAskAllowed(ov,sub);if(bad){if(ov===player)toast(bad,'bad');return false}G.subAsk.set(ov*4096+sub,G.day);
   if(sub===player)return subjectDemandModal(ov,kind);
-  if(subjectAccepts(sub,ov,kind,'demand'))return acceptSubjectDemand(ov,sub,kind)
+  if(subjectAccepts(sub,ov,kind,'demand'))return acceptSubjectDemand(ov,sub,kind,wishes)
   addRel(ov,sub,kind==='vassal'?-25:-15);memo(sub,ov,'coerced',-8);if(ov===player)toast(`${cref(nations[sub])} refuses.`,'bad');return false}
-function acceptSubjectDemand(ov,sub,kind){
-  if(!becomeSubject(sub,ov,kind,'demand'))return false;
+function acceptSubjectDemand(ov,sub,kind,wishes){
+  if(!becomeSubject(sub,ov,kind,'demand',wishes))return false;
   addRel(ov,sub,-10);nations[ov].ae+=kind==='vassal'?1.5:.6;return true
 }
-function offerProtection(ov,sub){if(nations[sub].overlord>=0||pactBlock(sub,ov,'protectorate'))return false;const bad=subAskAllowed(ov,sub);if(bad){if(ov===player)toast(bad,'bad');return false}G.subAsk.set(ov*4096+sub,G.day);
+function offerProtection(ov,sub,wishes){if(nations[sub].overlord>=0||pactBlock(sub,ov,'protectorate'))return false;const bad=subAskAllowed(ov,sub);if(bad){if(ov===player)toast(bad,'bad');return false}G.subAsk.set(ov*4096+sub,G.day);
   if(sub===player){
-    G.pending=true;running=false;syncSpeed();
-    modal('Offer of protection',`<p>${esc(cref(nations[ov]))} offers to defend you. Accepting costs 5% of monthly income and independent war declarations.</p>`,[
-      ['Decline',()=>{G.pending=false}],['Accept',()=>{G.pending=false;if(becomeSubject(sub,ov,'protectorate','offer'))addRel(ov,sub,10)}]]);
+    G.pending=true;running=false;syncSpeed();const mine=subjectsOf(sub).length?handoverPick(ov,sub,'protectorate'):null;
+    modal('Offer of protection',`<p>${esc(cref(nations[ov]))} offers to defend you. Accepting costs 5% of monthly income and independent war declarations.</p>${handoverNote(ov,sub,mine)}`,[
+      ['Decline',()=>{G.pending=false}],['Accept',()=>{G.pending=false;if(becomeSubject(sub,ov,'protectorate','offer',mine))addRel(ov,sub,10)}]]);
     return true
   }
-  if(subjectAccepts(sub,ov,'protectorate','offer')){becomeSubject(sub,ov,'protectorate','offer');addRel(ov,sub,10);return true}if(ov===player)toast(`${cref(nations[sub])} prefers to stand alone for now.`,'info');return false}
+  if(subjectAccepts(sub,ov,'protectorate','offer')){becomeSubject(sub,ov,'protectorate','offer',wishes);addRel(ov,sub,10);return true}if(ov===player)toast(`${cref(nations[sub])} prefers to stand alone for now.`,'info');return false}
 function switchAllowed(n){return n.overlord>=0&&n.subType!=='vassal'&&n.loy<35&&G.day-(n.switchAt??-1e9)>=SWITCH_GAP}
 const PACT_TEXT={
   tributary:'Pay 8% of tax income. Keep foreign policy and secure non-aggression with the overlord, without a defence commitment.',
@@ -2014,20 +2021,22 @@ function defensiveWars(id){return G.wars.filter(w=>w.def.has(id)&&[...w.att].som
 function pactBlock(sub,ov,kind){
   const n=nations[sub],p=nations[ov];
   if(!n?.alive||!p?.alive||sub===ov||!PACT_TEXT[kind]||atWar(sub,ov))return 'Choose a nation at peace with you.';
-  if(p.overlord>=0||isFedFollower(ov)||subjectsOf(sub).length||isFedFollower(sub))return 'Requires an independent patron and no subjects of your own.';
+  const held=lordBlock(ov);if(held)return held;
+  if(isFedFollower(ov))return `${p.name} follows its federation’s foreign policy, so it cannot take subjects.`;
+  if(isFedFollower(sub))return `${n.name} follows its federation’s foreign policy, so it cannot make pacts of its own.`;
   if(n.overlord===ov){
     if(n.subType===kind)return 'Already agreed.';
   }else if(n.overlord>=0&&!switchAllowed(n))return 'Cannot change overlords yet.';
-  if(!subjectFits(ov,sub,kind))return 'They cannot reach you effectively.';
+  if(!subjectFits(ov,sub,kind))return reachBlock(ov,sub,kind)||`${n.name} is ${p.name}’s overlord.`;
   if(kind==='vassal'){
     for(const w of defensiveWars(sub))if(!w.def.has(ov)&&[...w.att].some(x=>x===ov||truceOn(ov,x)||friendly(ov,x)))return 'An alliance or truce prevents intervention.'
   }
   return null
 }
-function acceptProtection(sub,ov,kind='protectorate'){
+function acceptProtection(sub,ov,kind='protectorate',wishes){
   const n=nations[sub],old=n.overlord;
   if(old>=0&&old!==ov&&!switchAllowed(n)||old===ov&&n.subType===kind)return false;
-  if(!becomeSubject(sub,ov,kind,old<0?'request':old===ov?'revise':'switch'))return false;
+  if(!becomeSubject(sub,ov,kind,old<0?'request':old===ov?'revise':'switch',wishes))return false;
   if(old>=0&&old!==ov){
     n.switchAt=G.day;addRel(old,ov,-30);addRel(old,sub,-40);
     memo(old,sub,'betrayed',-25);memo(old,ov,'betrayed',-15);tally('subSwitch')
@@ -2067,13 +2076,14 @@ function seekProtection(sub,ov,kind='protectorate'){
   const old=nations[sub].overlord,prior=nations[sub].subType;
   const sign=()=>{
     if(nations[sub].overlord!==old||nations[sub].subType!==prior||pactBlock(sub,ov,kind))return false;
-    return acceptProtection(sub,ov,kind)
+    return acceptProtection(sub,ov,kind,wishes)
   };
-  if(ov===player){
+  let wishes;
+  if(ov===player){wishes={};
     G.pending=true;running=false;syncSpeed();
     const wars=kind==='vassal'?defensiveWars(sub).filter(w=>!w.def.has(ov)).map(w=>cref(nations[w.lead[0]])):[];
     modal(SUBJECT_NAME[kind]+' request',`<p>${esc(cref(nations[sub]))} asks to become your <b>${kind}</b>. They will pay ${SUBJECT_RATE[kind]*100}% of tax income.</p><p>${kind==='tributary'?'They retain their diplomacy.':kind==='vassal'?'They join your future wars. You defend them and may eventually annex them.':'You defend them against future attacks.'}</p>${wars.length?'<p>You will enter wars against '+esc(wars.join(', '))+'.</p>':''}`,
-      [['Decline',()=>{G.pending=false}],['Accept',()=>{G.pending=false;if(!sign())toast('The agreement is no longer available.','bad');refreshUI()}]]);
+      [['Decline',()=>{G.pending=false}],['Accept',()=>{G.pending=false;if(!sign())toast('The agreement is no longer available.','bad');refreshUI()}]],{shown:c=>{if(!subjectsOf(sub).length)return;const x=handoverBox(ov,sub,()=>wishes);c.append(x.el);x.set()}});
     return true
   }
   if(patronWilling(ov,sub,kind))return sign();
@@ -2092,10 +2102,10 @@ function askGuarantee(id,x){
   if(patronWilling(x,id,'protectorate')&&rel(x,id)>=0){giveGuarantee(x,id);return true}
   if(id===player)toast(cref(p)+' declines to guarantee you.','bad');return false
 }
-function subjectDemandModal(ov,kind){G.pending=true;running=false;syncSpeed();const f=nations[ov];
-  modal(`${cref(f)} demands ${kind==='vassal'?'vassalage':'tribute'}`,`<p>${esc(cref(f))} demands that you become its ${(SUBJECT_NAME[kind]||kind).toLowerCase()}: you would pay ${Math.round(SUBJECT_RATE[kind]*100)}% of your income each month${kind==='vassal'?' and follow it into its wars':''}.</p><p class="muted small">Refusing costs ${kind==='vassal'?25:15} relations.</p>`,
+function subjectDemandModal(ov,kind){G.pending=true;running=false;syncSpeed();const f=nations[ov],mine=subjectsOf(player).length?handoverPick(ov,player,kind):null;
+  modal(`${cref(f)} demands ${kind==='vassal'?'vassalage':'tribute'}`,`<p>${esc(cref(f))} demands that you become its ${(SUBJECT_NAME[kind]||kind).toLowerCase()}: you would pay ${Math.round(SUBJECT_RATE[kind]*100)}% of your income each month${kind==='vassal'?' and follow it into its wars':''}.</p>${handoverNote(ov,player,mine)}<p class="muted small">Refusing costs ${kind==='vassal'?25:15} relations.</p>`,
     [['Refuse',()=>{G.pending=false;addRel(ov,player,kind==='vassal'?-25:-15);memo(player,ov,'coerced',-8);addLog(`You refused ${cref(f)}'s demand.`,'info')}],
-     ['Accept',()=>{G.pending=false;acceptSubjectDemand(ov,player,kind)}]]);return true}
+     ['Accept',()=>{G.pending=false;acceptSubjectDemand(ov,player,kind,mine)}]]);return true}
 // monthly: loyalty follows protection, burden, power and conduct; disloyal subjects act
 function subjectMonth(n){const ov=nations[n.overlord];if(!ov||!ov.alive)return;const id=n.id,o=ov.id;
   if(n.subType!=='tributary'&&isAI(o))for(const x of [...n.allies])if(nations[x].alive&&(atWar(o,x)||rel(o,x)<-30))cutAlliance(id,x,true);
@@ -2138,8 +2148,9 @@ function subjectMonth(n){const ov=nations[n.overlord];if(!ov||!ov.alive)return;c
 function securityChoice(n){return judging(()=>securityChoiceNow(n))}
 function securityChoiceNow(n){
   const id=n.id,old=n.overlord,sec=securityNeed(id,old),enemy=sec.who;
-  if(enemy<0||subjectsOf(id).length||isFedFollower(id))return null;
+  if(enemy<0||isFedFollower(id))return null;
   const pa=persona(id),home=Math.max(1,sidePower(id)),wars=defensiveWars(id);
+  const own=subjectsOf(id).length,dear=own?(.35+.1*Math.min(4,own))*(.5+pa.ambition):0;
   const invaded=wars.length>0,loss=occShare(id);
   const forecast=clamp(aiGrowth(enemy)-aiGrowth(id),-.5,.5)*aiHorizon(id)*.12;
   const pressure=Math.log1p(sec.need)*(1+pa.caution*.5+forecast)+loss*3+n.exh*.6;
@@ -2149,6 +2160,7 @@ function securityChoiceNow(n){
   const incumbent=old>=0&&n.subType!=='tributary'?projPower(old,id,id)*(invaded&&!atWar(old,enemy)?.15:1):0;
   let high=Math.min(1,(guaranteed+incumbent)/danger)*pressure+(old>=0?n.loy/100:.45),best=null;
   function consider(x,kind,value){
+    if(own){if(kind==='ally'||kind==='guarantee')return;value-=dear} // an overlord weighs only a pact, and the subjects it would give up for it
     if(value>high){best={x,kind,value,high:best?best.high:high};high=value}
   }
   const candidates=new Set([enemy,...protectorCands(id)]);if(old>=0)candidates.add(old);
@@ -2198,7 +2210,7 @@ function considerSecurity(n){
 function aiDependency(n){const id=n.id;if(!diploTurn(n)||isFedFollower(id))return;const pa=persona(id);
   if(n.overlord<0&&considerSecurity(n))return;
   if(n.overlord>=0||G.enemies[id].size||n.exh>.3||n.plan?.stage==='prepare')return;
-  for(const t of neighbours(id)){if(t===id||nations[t].overlord>=0||subjectsOf(t).length||sameBloc(t,id)||allied(t,id)||truceOn(t,id)||subAskAllowed(id,t))continue;
+  for(const t of neighbours(id)){if(t===id||nations[t].overlord>=0||sameBloc(t,id)||allied(t,id)||truceOn(t,id)||subAskAllowed(id,t))continue;
     const kind=pa.ambition>.6&&rnd()<.4?'vassal':'tributary';const pred=subjectScore(t,id,kind,'demand');if(pred>.2+(1-pa.ambition)*.3&&rnd()<.1+pa.ambition*.25){if(!(t===player&&G.pending))demandSubject(id,t,kind);break}
     if(pa.honour>.5){const sec=securityNeed(t,id);if(sec.need>1.2&&sec.who!==id&&overlordWants(id,t,'protectorate')&&subjectScore(t,id,'protectorate','offer')>0){if(t!==player||!G.pending)offerProtection(id,t);break}}}}
 
@@ -2257,7 +2269,7 @@ function releaseGroup(from,p){const c=G.coreOf[p],grp=[p],seen=new Set([p]);for(
 function releaseWhy(from,p){const e=giveBlock(from,p);if(e)return e;
   const last=G.relAt&&G.relAt.get(from);if(last!=null&&G.day-last<GIVE_CD)return `You released land recently. Wait ${Math.ceil((GIVE_CD-(G.day-last))/30)} more months.`;
   return null}
-function releaseProvince(from,p,kind,quiet){const e=releaseWhy(from,p);if(e)return e;const grp=releaseGroup(from,p);G.relAt=G.relAt||new Map();G.relAt.set(from,G.day);
+function releaseProvince(from,p,kind,quiet){const e=releaseWhy(from,p)||(SUBJECT_NAME[kind]?lordBlock(from):'');if(e)return e;const grp=releaseGroup(from,p);G.relAt=G.relAt||new Map();G.relAt.set(from,G.day);
   const reg=M.units[M.prov.u[p]];let nm='Free '+reg;if(usedNames.has(nm))nm='State of '+M.prov.n[p];if(usedNames.has(nm))nm=null;
   const R=addNation(nm,p);recolorOne(R);R.alive=true;natV++;
   giveMove(from,R.id,grp,'released');initNation(R);for(const q of grp)G.coreOf[q]=R.id;G.bar[p]=1;indexDivs();mkArmy(R.id,p,{inf:Math.max(2,Math.round(grp.length*1.5))});
@@ -3125,7 +3137,7 @@ function aiGive(n){
   }
   if(!best)return;
   if(best.x!=null)giftProvince(id,best.p,best.x,true);
-  else releaseProvince(id,best.p,subjectsOf(id).length<3?'vassal':'free',true)
+  else releaseProvince(id,best.p,nations[id].overlord<0&&subjectsOf(id).length<3?'vassal':'free',true)
 }
 /* ================= SEPARATISM, REVOLTS AND CIVIL WAR =================
    Separatism is regional and builds from conditions, never from a timer: a different historic identity (the map's
@@ -3485,8 +3497,8 @@ function exitReason(why){const N=warNote,P=player,nm=x=>cref(nations[x]);
   if(N&&N.kind==='contract')return `the paid-service contract between ${nm(N.prov)} and ${nm(N.cli)} ended, and ${nm(N.prov)} stopped fighting ${nm(N.foe)}`;
   if(N&&(N.kind==='peace'||N.kind==='capitulation')){const cap=N.kind==='capitulation';
     if(P===N.a||P===N.b){const o=P===N.a?N.b:N.a;return cap?(P===N.b?'you capitulated to '+nm(N.a):nm(o)+' capitulated to you'):'you made peace with '+nm(o)}
-    const inA=N.ga.includes(P),pr=inA?N.a:N.b,ot=inA?N.b:N.a,me=nations[P],role=me.overlord===pr?'its '+(SUBJECT_NAME[me.subType]||'subject').toLowerCase():'a member of its federation';
-    return nm(pr)+', whose '+(me.overlord===pr?'subject you are':'federation you belong to')+', '+(cap&&pr===N.b?'capitulated to ':'made peace with ')+nm(ot)+'. As '+role+', you are bound by that peace'}
+    const inA=N.ga.includes(P),pr=inA?N.a:N.b,ot=inA?N.b:N.a,me=nations[P],now=me.overlord===pr,before=!now&&N.was===pr,role=now||before?'its '+kindName(now?me.subType:N.wasType):'a member of its federation';
+    return nm(pr)+', whose '+(now?'subject you are':before?'subject you were':'federation you belong to')+', '+(cap&&pr===N.b?'capitulated to ':'made peace with ')+nm(ot)+'. As '+role+', you are bound by that peace'}
   return why==='destroyed'?'a nation fighting in it was destroyed':'no nation on the other side that you were fighting is still at war with you'}
 function pruneWar(w,why){
   const mine=player>=0&&(w.att.has(player)||w.def.has(player)); // the player is told when the war it was fighting is over, or when it is out of it, and why
@@ -3517,10 +3529,10 @@ function occupiedBy(a,b){const r=[];for(const x of [a,...subjectsOf(a).map(s=>s.
 // what a peace costs the loser b, in "war score" points
 /* two-sided terms: fwd = what b gives a {provs,sub,gold}; rev = what a gives b {rprovs,rsub,rgold}. The war-score cost to b is fwd minus what b values in rev. */
 const hasRev=t=>!!t&&!!((t.rprovs&&t.rprovs.length)||t.rsub||t.rgold>0);
-const revOf=t=>({provs:t.rprovs||[],sub:t.rsub||null,gold:t.rgold||0});
+const revOf=t=>({provs:t.rprovs||[],sub:t.rsub||null,subs:t.rsubs,gold:t.rgold||0});
 function recvValue(a,b,t){let v=0;if(!hasRev(t))return 0;const s=warStats(),B=nations[b],A=nations[a],P=persona(b);
   if(t.rprovs&&t.rprovs.length&&s.pop[b]){for(const p of t.rprovs){if(owner[p]!==a)continue;v+=G.pop[p]*(G.coreOf[p]===b||G.orig&&G.orig[p]===b?1.3:1)*(p===A.cap?1.4:1)*clamp(provValue(b,p)/9,.7,1.7)*(G.port&&G.port[p]?1.1:1)/s.pop[b]*110*.85}}
-  if(t.rsub)v+=(SUBC[t.rsub]||0)*.8*(.7+.6*P.ambition);
+  if(t.rsub)v+=(SUBC[t.rsub]||0)*.8*(.7+.6*P.ambition)+handoverCost(b,a,t.rsubs)*.8;
   if(t.rgold>0)v+=t.rgold/Math.max(20,B.inc*12)*40*Math.min(1.5,goldUtil(b));return v}
 // what the gainer a gives up in rev, in its own war-score points (a sovereignty premium on becoming a subject)
 function lossCost(a,b,t){if(!hasRev(t))return 0;return peaceCostF(b,a,revOf(t))+(t.rsub?(SUBC[t.rsub]||0)*.5:0)}
@@ -3530,6 +3542,7 @@ const gainOf=(a,b,t)=>peaceCostF(a,b,t)-lossCost(a,b,t);
 function peaceCostF(a,b,terms){let c=0;const s=warStats(),B=nations[b];
   const provs=termProvs(a,b,terms);if(provs.length&&s.pop[b]){let v=0;for(const p of provs)v+=G.pop[p]*(p===B.cap?1.6:1)*(G.coreOf[p]===b?1.15:.8)*(G.coreOf[p]===a||G.orig&&G.orig[p]===a?.75:1);c+=v/s.pop[b]*110}
   if(terms.sub==='vassal')c+=60;else if(terms.sub==='protectorate')c+=40;else if(terms.sub==='tributary')c+=30;
+  if(terms.sub&&terms.subs)c+=handoverCost(a,b,terms.subs);
   if(terms.gold)c+=terms.gold/Math.max(20,B.inc*12)*40;return c}
 function termProvs(a,b,terms){if(terms.provs)return terms.provs.filter(p=>owner[p]===b);return terms.prov?occupiedBy(a,b):[]}
 // the most attractive set of occupied provinces for a, cheapest for b first, connected to a's land where possible, within a cost budget
@@ -3554,29 +3567,35 @@ function makePeace(a,b,terms,how){ // a = the side that gains, b = the side that
   const dict=yielded(b,a),lead=dict&&capitLead(a,b);if(dict)how='capitulation';
   const sa=w.att.has(a)?w.att:w.def,sb=sa===w.att?w.def:w.att;
   const two=hasRev(terms);if(two){if((terms.rprovs||[]).some(p=>owner[p]!==a))return null;terms=normTerms(a,b,{...terms,provs:termProvs(a,b,terms)});if(validTerms(a,b,terms))return null} // a treaty is carried out whole or not at all
+  // what the subjects of a subjugated nation become, and whom this peace binds, are both read before anything changes hands
+  const plan=terms.sub&&A.overlord<0?handoverPlan(a,b,terms.subs):null,rplan=two&&terms.rsub?handoverPlan(b,a,terms.rsubs):null;
+  const ga=boundGroup(a,sa),gb=boundGroup(b,sb),was=player>=0?nations[player].overlord:-1,wasType=player>=0?nations[player].subType:null;
+  for(const [list,group,side] of [[plan,gb,sb],[rplan,ga,sa]])for(const h of list||[])if(h.take&&side.has(h.s)&&!group.includes(h.s))group.push(h.s); // one that passes over stops fighting its new overlord
   const provs=termProvs(a,b,terms);let taken=0,claimed=0,takenR=0;
   for(const p of provs){if(owner[p]!==b)continue;const cl=G.coreOf[p]===a||(G.orig&&G.orig[p]===a);owner[p]=a;G.ctrl[p]=a;G.since[p]=G.day;taken++;if(cl)claimed++}
   if(taken){A.ae+=((taken-claimed)*.6+claimed*.25)*(B.vac>0?.5:1);G.ctrlV=(G.ctrlV||0)+1}
   if(two&&terms.rprovs.length){let cl2=0;for(const p of terms.rprovs){if(owner[p]!==a)continue;const cl=G.coreOf[p]===b||(G.orig&&G.orig[p]===b);owner[p]=b;G.ctrl[p]=b;G.since[p]=G.day;takenR++;if(cl)cl2++}
     if(takenR){B.ae+=((takenR-cl2)*.6+cl2*.25)*(A.vac>0?.5:1);G.ctrlV=(G.ctrlV||0)+1}}
-  if(terms.sub&&B.alive&&owner.includes(b)){memo(b,a,'subjugated',-15);freeSubject(b);for(const s of subjectsOf(b))freeSubject(s.id);setSubject(b,a,terms.sub,true);B.loy=50;B.subSince=G.day}
+  if(plan&&B.alive&&owner.includes(b)){memo(b,a,'subjugated',-15);freeSubject(b);settleSubjects(a,b,plan);setSubject(b,a,terms.sub,true);B.loy=50;B.subSince=G.day}
   else if(terms.sub)terms={...terms,sub:null};
-  let rsubDone=null;if(two&&terms.rsub&&A.alive&&owner.includes(a)){memo(a,b,'subjugated',-15);freeSubject(a);for(const s of subjectsOf(a))freeSubject(s.id);setSubject(a,b,terms.rsub,true);A.loy=50;A.subSince=G.day;rsubDone=terms.rsub}
+  let rsubDone=null;if(two&&terms.rsub&&A.alive&&owner.includes(a)){memo(a,b,'subjugated',-15);freeSubject(a);settleSubjects(b,a,rplan);setSubject(a,b,terms.rsub,true);A.loy=50;A.subSince=G.day;rsubDone=terms.rsub}
   // gold from both sides is settled as one payment, so nothing is paid twice
   let paid=0,owed=0,payer=B,payee=A,pf=b,pt=a;const net=(terms.gold||0)-(two?terms.rgold:0);
   if(net<0){payer=A;payee=B;pf=a;pt=b}
   if(net!==0){const amt=Math.abs(net);paid=payGold(payer,payee,amt,'peace');owed=Math.max(0,amt-paid);if(owed>0)addDebt(pf,pt,owed)}
   if(lead&&B.capit)B.capit.claimed=1;
-  const ga=boundGroup(a,sa),gb=boundGroup(b,sb);warNote={kind:how==='capitulation'?'capitulation':'peace',a,b,ga,gb};
+  warNote={kind:how==='capitulation'?'capitulation':'peace',a,b,ga,gb,was,wasType};
   try{endHostilities(w,ga,gb,'peace')}finally{const P=player;warNote=null;
     // a subject or federal member bound by this peace is told so even when it stays at war with others
-    if(P>=0&&P!==a&&P!==b&&(ga.includes(P)||gb.includes(P))&&G.wars.includes(w)&&(w.att.has(P)||w.def.has(P))){warNote={kind:how==='capitulation'?'capitulation':'peace',a,b,ga,gb};const t=exitReason('peace');warNote=null;addLog(`You no longer fight ${cref(nations[ga.includes(P)?b:a])}: ${t}. The war continues against your other enemies.`,'info')}}
+    if(P>=0&&P!==a&&P!==b&&(ga.includes(P)||gb.includes(P))&&G.wars.includes(w)&&(w.att.has(P)||w.def.has(P))){warNote={kind:how==='capitulation'?'capitulation':'peace',a,b,ga,gb,was,wasType};const t=exitReason('peace');warNote=null;addLog(`You no longer fight ${cref(nations[ga.includes(P)?b:a])}: ${t}. The war continues against your other enemies.`,'info')}}
   peaceCleanup();talksPrune();
-  const desc=[taken?`${taken} province${taken>1?'s':''} to ${cref(A)}`:'',takenR?`${takenR} province${takenR>1?'s':''} to ${cref(B)}`:'',terms.sub?`${cref(B)} becomes a ${terms.sub} of ${cref(A)}`:'',rsubDone?`${cref(A)} becomes a ${rsubDone} of ${cref(B)}`:'',net!==0?(two&&terms.rgold>0&&terms.gold>0?`net payment by ${cref(payer)}: `:`${cref(payer)} pays `)+(paid>0?`${goldTxt(paid)} gold now`:'')+(paid>0&&owed>0?' and ':'')+(owed>0?`${goldTxt(owed)} gold in monthly reparations`:''):''].filter(Boolean).join(', ');
+  const desc=[taken?`${taken} province${taken>1?'s':''} to ${cref(A)}`:'',takenR?`${takenR} province${takenR>1?'s':''} to ${cref(B)}`:'',terms.sub?`${cref(B)} becomes a ${terms.sub} of ${cref(A)}`:'',...(terms.sub?handoverDone(a,plan):[]),rsubDone?`${cref(A)} becomes a ${rsubDone} of ${cref(B)}`:'',...(rsubDone?handoverDone(b,rplan):[]),net!==0?(two&&terms.rgold>0&&terms.gold>0?`net payment by ${cref(payer)}: `:`${cref(payer)} pays `)+(paid>0?`${goldTxt(paid)} gold now`:'')+(paid>0&&owed>0?' and ':'')+(owed>0?`${goldTxt(owed)} gold in monthly reparations`:''):''].filter(Boolean).join(', ');
   const why=how==='capitulation'?'it collapsed: its capital and most of its land were lost, and the forces it had left could not contest them':basis.length?basis.join(', '):terms.sub||taken||terms.gold>0?'it judged the war not worth continuing on these terms':'neither side expected to gain by fighting on';
   addLog(`Peace between ${cref(A)} and ${cref(B)}${desc?': '+desc:' (white peace)'}. The war lasted ${spanText(age)}; ${two&&!how?'both sides made concessions':`${cref(B)} gave in because ${why}`}.`,(a===player||b===player)?'good':'info');
   memo(b,a,'peace',terms.sub?-25:taken?-6-taken:0);if(two)memo(a,b,'peace',rsubDone?-25:takenR?-6-takenR:0);
   if(taken&&!owner.includes(b)){fixNations();fallen()} // the whole country was annexed
+  for(const [to,list] of [[a,terms.sub&&plan],[b,rsubDone&&rplan]])if(list){const h=list.find(x=>x.s===player);if(!h)continue;
+    addLog(h.done?`Your overlord was subjugated: you are now ${cref(nations[to])}’s ${kindName(h.want)}.`:'Your overlord was subjugated: you are independent.','info',true);offerHandover(to,list)}
   return {taken,takenR,paid,owed}}
 // after a peace: return occupied land to its owner and send armies home from land they may no longer stand on
 function peaceCleanup(){
@@ -4041,7 +4060,7 @@ function alliedHelp(me,e,w){if(!w)return 0;const side=w.att.has(me)?w.att:w.def;
 function survivesTerms(a,b,terms){
   const ceded=new Set(termProvs(a,b,terms));return !ceded.size||owner.some((o,p)=>o===b&&!ceded.has(p))
 }
-function peaceVerdict(a,b,terms){if(!warOf(a,b))return {ok:false,why:'notwar',margin:-99};if(yielded(b,a)){const bad=capitBad(a,b,terms);return {ok:!bad,why:bad?'invalid':'',margin:bad?-99:99,bad}}if(terms.sub&&(!survivesTerms(a,b,terms)||!subjectFits(a,b,terms.sub)||nations[b].overlord>=0||terms.sub!=='tributary'&&subjectsOf(b).length))return {ok:false,why:'subject',margin:-99};
+function peaceVerdict(a,b,terms){if(!warOf(a,b))return {ok:false,why:'notwar',margin:-99};if(yielded(b,a)){const bad=capitBad(a,b,terms);return {ok:!bad,why:bad?'invalid':'',margin:bad?-99:99,bad}}if(terms.sub){const bad=subBlock(a,b,terms);if(bad)return {ok:false,why:'subject',margin:-99,bad}}
   if(hasRev(terms)){const bad=validTerms(a,b,normTerms(a,b,{...terms,provs:termProvs(a,b,terms)}));if(bad)return {ok:false,why:'invalid',margin:-99,bad}}
   const v=warAssess(b,a),c=peaceCost(a,b,terms);const margin=v.will-c+3;
   return {ok:margin>=0,margin,why:margin>=0?'':v.proj>15?'winning':v.ratio>.9&&occShare(b)>.05?'recover':(G.day-warOf(a,b).start<120)?'too_early':'',cost:c,v}}
@@ -4060,9 +4079,10 @@ function askTerms(a,b,budget,skip,mix){const t={};
   if(mix>0&&cap>=30&&B.inc>0){const g=Math.min(cap,goldFromCost(b,Math.min(left*mix,goldCostOf(b,cap))));if(g>=20){t.gold=g;left-=goldCostOf(b,g)}}
   const provs=pickProvinces(a,b,left,skip);if(provs.length){t.provs=provs;left-=peaceCost(a,b,{provs})}
   const survives=survivesTerms(a,b,t)&&!(skip&&skip.has(-1));
-  if(survives&&left>=60&&B.overlord<0&&!subjectsOf(b).length&&subjectFits(a,b,'vassal')){t.sub='vassal';left-=60}
-  else if(survives&&left>=40&&B.overlord<0&&!subjectsOf(b).length&&subjectFits(a,b,'protectorate')){t.sub='protectorate';left-=40}
-  else if(survives&&left>=30&&B.overlord<0&&subjectFits(a,b,'tributary')){t.sub='tributary';left-=30}
+  if(survives&&left>=60&&!tieBlock(a,b,'vassal')){t.sub='vassal';left-=60}
+  else if(survives&&left>=40&&!tieBlock(a,b,'protectorate')){t.sub='protectorate';left-=40}
+  else if(survives&&left>=30&&!tieBlock(a,b,'tributary')){t.sub='tributary';left-=30}
+  if(t.sub){const pick=handoverPick(a,b,t.sub);for(const s in pick){const c=handoverCost(a,b,{[s]:pick[s]});if(c<=left){(t.subs||(t.subs={}))[s]=pick[s];left-=c}}}
   if(left>4&&B.inc>0){const room=cap-(t.gold||0),g=Math.min(room,Math.floor(Math.min(left,skip||mix?left:30)/40*Math.max(20,B.inc*12)/10)*10);if(g>=20)t.gold=(t.gold||0)+g}
   return t}
 // the most a can get from b right now (what b would accept at its limit). Only the computer's own planning uses this; it is never shown to the player.
@@ -4071,6 +4091,100 @@ const termsEmpty=t=>!t||(!(t.provs&&t.provs.length)&&!t.prov&&!t.sub&&!(t.gold>0
 // a subject relationship must make sense on the map: the overlord has to be able to reach (and, for a protectorate, defend) it
 const SUB_REACH={tributary:.3,vassal:.5,protectorate:.6};
 function subjectFits(a,b,kind){return reach(a,b)>=(SUB_REACH[kind]||.5)&&nations[a].overlord!==b}
+
+/* ---- the subjects of a subjugated overlord ----
+   Nobody holds a subject at one remove, so when a nation with subjects becomes a subject itself each of them is settled on its own: passed to the
+   new overlord as its direct vassal, protectorate or tributary, or released. The choice is {subjectId: kind} (terms.subs); a subject not named is
+   released. A subject that has capitulated to the new overlord has no say; any other must agree, and becomes independent if it refuses. All of
+   this is looked at only when such a settlement is being weighed or carried out: nothing runs with time and nothing is stored beyond the terms. */
+const SUB_KINDS=['tributary','protectorate','vassal'];
+const kindName=k=>(SUBJECT_NAME[k]||'subject').toLowerCase();
+const lordBlock=a=>{const A=nations[a];return A.overlord>=0?`${A.name} is itself a ${kindName(A.subType)} of ${nations[A.overlord].name}, so it cannot hold subjects of its own.`:''};
+const reachBlock=(a,b,kind)=>reach(a,b)<SUB_REACH[kind]?`${nations[b].name} is too far from ${nations[a].name} to be its ${kindName(kind)}: it cannot be reached well enough by land or sea.`:'';
+// why a cannot take b as a subject of this kind, in words; '' when it can
+function tieBlock(a,b,kind){const B=nations[b];return lordBlock(a)||(B.overlord>=0?`${B.name} already has an overlord, ${nations[B.overlord].name}.`:'')||reachBlock(a,b,kind)}
+// the same with the terms of a peace taken into account: a subject needs land of its own
+const subBlock=(a,b,t)=>tieBlock(a,b,t.sub)||(survivesTerms(a,b,t)?'':`A ${kindName(t.sub)} needs land of its own: these terms would leave ${nations[b].name} with none.`);
+// why s, a subject of b, cannot pass to a as this kind; '' when it can (whether it agrees is another matter)
+function handoverBlock(a,b,s,kind){const S=nations[s];
+  if(s===a||!S?.alive||S.overlord!==b)return `${S?S.name:'That nation'} is no longer a subject of ${nations[b].name}.`;
+  const bad=lordBlock(a)||reachBlock(a,s,kind);if(bad)return bad;
+  // it cannot owe a new overlord and go on fighting it or its subjects: the peace with b has to end that fight
+  if(G.enemies[s]?.size){const w=warOf(a,b),side=w&&(w.att.has(b)?w.att:w.def),ga=w&&boundGroup(a,side===w.att?w.def:w.att);
+    for(const x of G.enemies[s])if(blocOf(x)===a&&!(w&&side.has(s)&&ga.includes(x)&&warOf(s,x)===w))return `${S.name} is fighting ${nations[x].name} in a war this settlement does not end.`}
+  return ''}
+// how s, which follows b now, takes the prospect of following a instead. Its own judgement: what the war did to it, the balance of strength, what a
+// could do against its worst danger, its loyalty, the change in what it owes, pride, character and relations. A beaten subject gives in more readily.
+function handoverView(a,b,s,kind){
+  if(yielded(s,a))return {ok:true,forced:true};
+  if(!isAI(s))return {ok:false,ask:true};
+  return judging(()=>{const S=nations[s],fought=atWar(s,a),sec=securityNeed(s,a);
+    const trust=clamp(rel(s,a)/50+trustOf(s,a)/60-grievance(s,a)/80,-2,2)*.4;
+    const might=clamp(Math.log2(Math.max(.25,projPower(a,s,s)/Math.max(1,armyPower(s))))*.3,-.6,1);
+    const shield=Math.min(sec.need,3)*.2*Math.min(1,protectorValue(a,s,sec.who)),loyal=((S.loy??50)-50)/100*.8;
+    const beaten=fought?.35+1.5*occShare(s)+(S.cap>=0&&G.ctrl[S.cap]!==s?.3:0)+(S.exh||0)*.5:0;
+    const load=(SUB_COST[kind]-SUB_COST[S.subType]*.7)*.6; // set against what it owes already
+    const v=trust+might+shield+(neighbours(a).includes(s)?.15:0)+beaten-loyal-load-independence(s)*.6+(hash01(s*7+a,G.day>>6,23)-.5)*.3;
+    return {ok:v>0,v}})}
+// what becomes of each of b's subjects if a takes b as a subject
+function handoverPlan(a,b,subs){return subjectsOf(b).filter(S=>S.id!==a).map(S=>{const s=S.id,want=SUB_KINDS.includes(subs?.[s])?subs[s]:null,bad=want?handoverBlock(a,b,s,want):'',v=want&&!bad?handoverView(a,b,s,want):null;
+  return {s,want,bad,forced:!!v?.forced,ask:!!v?.ask,take:!!v?.ok}})}
+// in the price of a peace a subject taken over counts by the kind of tie and its weight beside the overlord it comes from; one that refuses costs nothing
+const handoverWeight=(b,s)=>{const p=warStats().pop;return clamp(.3+.5*p[s]/Math.max(1,p[b]),.3,.8)};
+function handoverCost(a,b,subs){let c=0;if(subs)for(const h of handoverPlan(a,b,subs))if(h.take)c+=SUBC[h.want]*handoverWeight(b,h.s);return c}
+const cleanSubs=(b,m)=>{if(!m)return null;let o=null;for(const S of subjectsOf(b))if(SUB_KINDS.includes(m[S.id]))(o||(o={}))[S.id]=m[S.id];return o};
+const subsKey=m=>m?Object.keys(m).sort((x,y)=>x-y).map(k=>k+m[k]).join():'';
+// which of b's subjects a computer government would take, and as what. Each is weighed on its own: what it brings (dues, army, a frontier against
+// a's main threat, the war goal, ambition) against what it costs to hold (size beyond what a can govern, one more nation to defend) and the
+// government's readiness to let people go. No quota: it may take all of them, some or none.
+function handoverPick(a,b,kind){if(!subjectsOf(b).length)return null;
+  return judging(()=>{const A=nations[a],P=persona(a),w=warOf(a,b),goal=w?.goal&&w.goal.by===a?w.goal.type:null,threat=securityNeed(a).who,near=neighbours(a),pop=warStats().pop;
+    let eff=A.eff||0,guard=commitments(a),out=null;const over=e=>Math.max(0,e/RULES.capEff-1);
+    for(const S of [...subjectsOf(b)].sort((x,y)=>pop[y.id]-pop[x.id]||x.id-y.id)){const s=S.id;if(s===a)continue;
+      const size=(G.provsOf[s]||[]).length*G.provNorm*RULES.vassalSize;let best=null,bv=0;
+      for(const k of SUB_KINDS){if(handoverBlock(a,b,s,k))continue;const v=handoverView(a,b,s,k);if(!v.ok&&!v.ask)continue;
+        const dues=SUBJECT_RATE[k]*2*Math.min(1.5,Math.max(0,S.inc||0)/Math.max(1,A.inc)),army=k==='vassal'?.3*Math.min(1,armyPower(s)/Math.max(1,armyPower(a))):0;
+        const place=(near.includes(s)?.1:0)+(k!=='tributary'&&threat>=0&&neighbours(s).includes(threat)?.15:0);
+        const burden=k==='vassal'?.08+(over(eff+size)-over(eff))*1.5+over(eff)*.3+size/RULES.capEff*(.3+P.caution*.4):k==='protectorate'?(.06+Math.min(1,securityNeed(s,a).need/3)*(.2+P.caution*.4))*(1+guard*.2):.03;
+        const u=.08+dues+army+place+(P.ambition-.5)+(k==='tributary'?(P.greed-.5)*.3:0)+(goal===k?.2:0)+clamp(rel(a,s),-50,50)/500-P.honour*.25-burden;
+        if(u>bv){bv=u;best=k}}
+      if(best){(out||(out={}))[s]=best;if(best==='vassal')eff+=size;else if(best==='protectorate')guard+=Math.min(1,securityNeed(s,a).need/3)}}
+    return out})}
+// carry a plan out: every subject leaves `from`; those passing to `to` take up a direct tie with it at once
+function settleSubjects(to,from,plan){for(const h of plan){const S=nations[h.s];if(!S.alive||S.overlord!==from)continue;freeSubject(h.s);
+  h.done=h.take&&!setSubject(h.s,to,h.want,true);
+  if(h.done){S.loy=h.forced?40:55;if(h.forced)memo(h.s,to,'subjugated',-10);
+    if(h.want!=='tributary')for(const x of [...S.allies])if(nations[x].alive&&(atWar(to,x)||rel(to,x)<-30))cutAlliance(h.s,x,true)}}}
+const handoverDone=(to,plan)=>plan.map(h=>h.done?`${cref(nations[h.s])} passes to ${cref(nations[to])} as its ${kindName(h.want)}`:`${cref(nations[h.s])} becomes independent`);
+// what a settlement not yet carried out would do with b's subjects, in words
+function handoverWords(a,b,subs){const plan=handoverPlan(a,b,subs);if(plan.length>3&&plan.every(h=>!h.want))return [`its ${plan.length} subjects become independent`];
+  return plan.map(h=>{const S=cref(nations[h.s]),A=cref(nations[a]);return h.take?`${S} passes to ${A} as its ${kindName(h.want)}`:h.ask?`${S} is freed and asked to become ${A}’s ${kindName(h.want)}`:h.want&&!h.bad?`${S} refuses to be ${A}’s ${kindName(h.want)} and becomes independent`:`${S} becomes independent`})}
+// the player is never passed on without being asked: it is free unless it agrees
+function offerHandover(ov,plan){const h=plan.find(x=>x.ask&&x.s===player);if(!h||G.pending||!nations[ov].alive||!nations[player].alive||nations[player].overlord>=0)return;
+  const k=h.want;G.pending=true;running=false;syncSpeed();
+  modal(`${cref(nations[ov])} asks you to become its ${kindName(k)}`,`<p>Your former overlord has been subjugated, so you are independent. ${esc(cref(nations[ov]))} asks you to become its ${kindName(k)} instead.</p><p class="muted small">${PACT_TEXT[k]}</p>`,
+    [['Stay independent',()=>{G.pending=false}],['Accept',()=>{G.pending=false;if(atWar(ov,player)||tieBlock(ov,player,k)||!becomeSubject(player,ov,k,'handover'))toast('The offer is no longer available.','bad');refreshUI()}]])}
+// compact per-subject controls, shared by the peace window and the requests between governments: what becomes of each of b's subjects when b
+// becomes a's subject. wishes() is the live choice; set() brings the controls and the expected answers up to date.
+function handoverBox(a,b,wishes,onchange){const box=el('div','handover'),rows=[],to=a===player?'you':nations[a].name;box.style.margin='6px 0';
+  box.append(el('div','small muted',`${nations[b].name}’s subjects: each passes to ${to} as a direct subject, or is released.`));
+  const list=el('div','dlist');list.style.cssText='max-height:190px;overflow:auto';box.append(list);
+  for(const S of subjectsOf(b)){const s=S.id;if(s===a)continue;
+    const row=el('div',''),head=el('div',''),lab=el('span','small'),sel=el('select'),note=el('div','small muted'),bad={};head.style.cssText='display:flex;gap:8px;align-items:center;justify-content:space-between';
+    rich(lab,`${cref(S)} · ${kindName(S.subType)}${yielded(s,a)?' · capitulated':atWar(s,a)?' · fighting':''}`);
+    sel.setAttribute('aria-label','Status of '+S.name);sel.append(new Option('Release',''));
+    for(const k of SUB_KINDS){const o=new Option(SUBJECT_NAME[k],k);bad[k]=handoverBlock(a,b,s,k);if(bad[k]){o.disabled=true;o.title=bad[k]}sel.append(o)}
+    sel.onchange=()=>{const w=wishes();if(sel.value)w[s]=sel.value;else delete w[s];set();onchange?.()};
+    head.append(lab,sel);row.append(head,note);list.append(row);rows.push({s,sel,note,bad})}
+  function set(){for(const r of rows){const k=wishes()[r.s]||'';r.sel.value=k;const v=k&&!r.bad[k]?handoverView(a,b,r.s,k):null,no=SUB_KINDS.filter(x=>r.bad[x]);
+    r.note.textContent=(!k?'Becomes independent.':r.bad[k]?r.bad[k]:v.forced?'It has capitulated and has no say.':v.ask?'It will be asked; it is independent unless it agrees.':v.ok?'Would accept.':'Would refuse, and so becomes independent.')+
+      (no.length&&!r.bad[k]?` Not possible as ${no.map(kindName).join(' or ')}: ${r.bad[no[0]]}`:'')}}
+  return {el:box,set}}
+// a demand or offer to a nation with subjects of its own: settle them first, then send it
+function handoverAsk(b,kind,verb,send){const wishes={};
+  modal(`${verb}: ${cref(nations[b])}`,`<p>If ${esc(cref(nations[b]))} becomes your ${kindName(kind)}, each of its subjects passes to you or is released. None is taken over without its own consent.</p>`,
+    [['Cancel',null],['Send',()=>{send(wishes);renderInfo()}]],{shown:c=>{const x=handoverBox(player,b,()=>wishes);c.append(x.el);x.set()}})}
+const handoverNote=(ov,sub,wishes)=>subjectsOf(sub).length?`<p class="small">Your own subjects: ${esc(handoverWords(ov,sub,wishes).join('; '))}.</p>`:'';
 
 /* ---- informal peace talks ----
    The verdict (peaceVerdict) stays the one hidden judgement. Talks decide what a government *says* and *offers*:
@@ -4086,16 +4200,17 @@ const capCtl=n=>nations[n].cap>=0&&G.ctrl[nations[n].cap]===n?1:0;
 const goldCap=b=>Math.round(Math.max(0,nations[b].gold)*.6+Math.max(0,nations[b].inc)*6);
 const goldN=g=>Number.isFinite(g)&&g>0?Math.floor(Math.min(g,1e9)):0;
 function normTerms(a,b,t){t=t||{};const pv=t.provs?t.provs.filter(p=>owner[p]===b):t.prov?occupiedBy(a,b):[],rv=t.rprovs?t.rprovs.filter(p=>owner[p]===a):[];
-  return {provs:[...new Set(pv)].sort((x,y)=>x-y),sub:t.sub||null,gold:goldN(t.gold),rprovs:[...new Set(rv)].sort((x,y)=>x-y),rsub:t.rsub||null,rgold:goldN(t.rgold)}}
+  const r={provs:[...new Set(pv)].sort((x,y)=>x-y),sub:t.sub||null,gold:goldN(t.gold),rprovs:[...new Set(rv)].sort((x,y)=>x-y),rsub:t.rsub||null,rgold:goldN(t.rgold)};
+  const s=r.sub&&cleanSubs(b,t.subs),rs=r.rsub&&cleanSubs(a,t.rsubs);if(s)r.subs=s;if(rs)r.rsubs=rs;return r}
 // can these terms stand together? '' when they can, else the reason. Both sides are checked before anything is executed.
 function validTerms(a,b,t){if(!hasRev(t))return '';const A=nations[a],B=nations[b];
   if(t.sub&&t.rsub)return 'Both nations cannot become subjects of each other.';
-  if(t.rsub){if(A.overlord>=0)return `${A.name} already has an overlord.`;if(!subjectFits(b,a,t.rsub))return `${A.name} cannot become a ${t.rsub} of ${B.name}.`;if(t.rsub!=='tributary'&&subjectsOf(a).length)return `${A.name} rules subjects of its own.`}
+  if(t.rsub){const bad=tieBlock(b,a,t.rsub);if(bad)return bad}
   if(t.rprovs&&t.rprovs.length){const held=new Set(occupiedBy(b,a));if(t.rprovs.some(p=>!held.has(p)))return 'A province offered is not held by the other side.';if(!owner.some((o,p)=>o===a&&!t.rprovs.includes(p)))return `${A.name} would be left with no land.`}
   if(t.rgold>goldCap(a))return `${A.name} cannot pay that much gold.`;
   if(t.sub&&B.overlord>=0)return `${B.name} already has an overlord.`;return ''}
-const sameLand=(x,y)=>{const p=x.rprovs||[],q=y.rprovs||[];return (x.rsub||null)===(y.rsub||null)&&p.length===q.length&&p.every((v,i)=>v===q[i])};
-const sameTerms=(x,y)=>x.sub===y.sub&&x.gold===y.gold&&(x.rgold||0)===(y.rgold||0)&&sameLand(x,y)&&x.provs.length===y.provs.length&&x.provs.every((p,i)=>p===y.provs[i]);
+const sameLand=(x,y)=>{const p=x.rprovs||[],q=y.rprovs||[];return (x.rsub||null)===(y.rsub||null)&&subsKey(x.rsubs)===subsKey(y.rsubs)&&p.length===q.length&&p.every((v,i)=>v===q[i])};
+const sameTerms=(x,y)=>x.sub===y.sub&&subsKey(x.subs)===subsKey(y.subs)&&x.gold===y.gold&&(x.rgold||0)===(y.rgold||0)&&sameLand(x,y)&&x.provs.length===y.provs.length&&x.provs.every((p,i)=>p===y.provs[i]);
 const provCost=(a,b,p)=>{const B=nations[b],s=warStats();return G.pop[p]*(p===B.cap?1.6:1)*(G.coreOf[p]===b?1.15:.8)*(G.coreOf[p]===a||G.orig&&G.orig[p]===a?.75:1)/Math.max(1e-9,s.pop[b])*110};
 const provNames=ps=>{const n=ps.slice(0,3).map(p=>M.prov.n[p]).join(', ');return n+(ps.length>3?` and ${ps.length-3} more`:'')};
 function warSig(x,y){const a=Math.min(x,y),b=Math.max(x,y),s=warStats(),oa=s.pop[b]?Math.round(s.occW[b]/s.pop[b]*8):0,ob=s.pop[a]?Math.round(s.occW[a]/s.pop[a]*8):0;
@@ -4122,17 +4237,18 @@ function stanceOf(a,b){const B=nations[b],v=warAssess(b,a),P=persona(b),w=warOf(
 // b's counter: what it would give a within `budget` (war-score points), by its own preferences. Land it will not part with can be replaced by gold, a lesser
 // subject tie, or other land. Always acceptable to b's own judgement and never more than `budget`.
 function composeBase(a,b,budget,prop,S){const B=nations[b],t={provs:[],sub:null,gold:0};prop=prop||{provs:[],sub:null,gold:0};let left=Math.max(0,budget);
-  if(prop.sub&&!S.redSub&&B.overlord<0)for(let i=TIERS.indexOf(prop.sub);i>=0;i--){const k=TIERS[i];if(SUBC[k]>left||!subjectFits(a,b,k)||k!=='tributary'&&subjectsOf(b).length)continue;t.sub=k;left-=SUBC[k];break}
+  if(prop.sub&&!S.redSub&&B.overlord<0)for(let i=TIERS.indexOf(prop.sub);i>=0;i--){const k=TIERS[i];if(SUBC[k]>left||tieBlock(a,b,k))continue;t.sub=k;left-=SUBC[k];break}
+  if(t.sub)for(const s in prop.subs){const k=prop.subs[s];if(handoverBlock(a,b,+s,k))continue;const c=handoverCost(a,b,{[s]:k});if(c<=left){(t.subs||(t.subs={}))[s]=k;left-=c}}
   const pool=S.occ.filter(p=>!S.red.has(p)),gcap=goldCap(b),goals=new Set(prop.provs),pc=p=>provCost(a,b,p)*S.pain(p);
   if(pool.length&&left>0)t.provs=landBid(a,b,pool,pool.length,gcap>=30?left*(1-S.goldPref):left,pc,goals);
-  const gold=()=>{const used=peaceCost(a,b,{provs:t.provs,sub:t.sub}),r=budget-used;if(r<=4||gcap<20)return 0;return Math.min(gcap,Math.floor(r/40*Math.max(20,B.inc*12)/10)*10)};
+  const gold=()=>{const used=peaceCost(a,b,{provs:t.provs,sub:t.sub,subs:t.subs}),r=budget-used;if(r<=4||gcap<20)return 0;return Math.min(gcap,Math.floor(r/40*Math.max(20,B.inc*12)/10)*10)};
   t.gold=gold();if(t.gold<20)t.gold=0;
   // gold could not cover what land it will not give: it concedes other land for the rest
-  {const used=peaceCost(a,b,{provs:t.provs,sub:t.sub,gold:t.gold}),rest=budget-used,more=pool.filter(p=>!t.provs.includes(p));
+  {const used=peaceCost(a,b,{provs:t.provs,sub:t.sub,subs:t.subs,gold:t.gold}),rest=budget-used,more=pool.filter(p=>!t.provs.includes(p));
    if(rest>3&&more.length)t.provs=[...t.provs,...landBid(a,b,more,more.length,rest,pc,goals)]}
-  if(t.sub&&!survivesTerms(a,b,t))t.sub=null;
+  if(t.sub&&!survivesTerms(a,b,t))t.sub=t.subs=null;
   while(t.provs.length&&!survivesTerms(a,b,{provs:t.provs}))t.provs.pop();
-  for(let g=0;g<40&&peaceCost(a,b,t)>budget+1e-9;g++){const c0=peaceCost(a,b,{...t,gold:0});if(t.gold>0&&c0<=budget)t.gold=Math.max(0,Math.floor((budget-c0)/40*Math.max(20,B.inc*12)/10)*10);else if(t.gold>0)t.gold=0;else if(t.provs.length)t.provs.pop();else if(t.sub)t.sub=null;else break}
+  for(let g=0;g<40&&peaceCost(a,b,t)>budget+1e-9;g++){const c0=peaceCost(a,b,{...t,gold:0});if(t.gold>0&&c0<=budget)t.gold=Math.max(0,Math.floor((budget-c0)/40*Math.max(20,B.inc*12)/10)*10);else if(t.gold>0)t.gold=0;else if(t.provs.length)t.provs.pop();else if(t.subs)t.subs=null;else if(t.sub)t.sub=null;else break}
   return normTerms(a,b,t)}
 // b may keep one of a's provinces it holds if it gives more of what a wants in exchange (a swap), when it has the means and the character for it
 function composeTerms(a,b,budget,prop,S){const t=composeBase(a,b,budget,prop,S);
@@ -4149,14 +4265,14 @@ function compTerms(a,b,t,S,budget,crossed){if(!t.provs.length||crossed.some(x=>x
 // b answers a's proposal. {k:'accept'|'counter'|'refuse', counter, why[], unr}: reasons are in words, never numbers
 function peaceReply(a,b,terms){if(yielded(b,a)){const bad=capitBad(a,b,terms);return bad?{k:'refuse',why:[bad],unr:0}:{k:'accept',why:[]}}
   const t=normTerms(a,b,terms),S=stanceOf(a,b),B=nations[b],cost=peaceCost(a,b,t),why=[];
-  const badSub=t.sub&&(!survivesTerms(a,b,t)||!subjectFits(a,b,t.sub)||B.overlord>=0||t.sub!=='tributary'&&subjectsOf(b).length);
+  const badSub=t.sub?subBlock(a,b,t):'';
   const crossed=S.cross(t),badRev=validTerms(a,b,t);
   if(badRev)return {k:'refuse',why:[badRev],unr:0};
   if(S.room<0){why.push(S.winning?'it believes it is still winning':S.recover?'it expects to win back what it lost':S.young?'it is too early in the war for it to concede':'it will not talk of peace on any terms yet');
     return {k:'refuse',why,unr:cost>0?.5:0}}
   if(cost<=S.room+1e-9&&!crossed.length&&!badSub)return {k:'accept',why:[]};
   for(const x of crossed){if(x.k==='cap')why.push('it will not surrender its capital');else if(x.k==='prov')why.push(`it will not part with ${provNames(x.p)}: ${x.p.some(p=>G.port&&G.port[p])?'too valuable to it, including a port it needs':'too valuable to it'}`);else why.push(`it will not accept becoming your ${t.sub}: it values its sovereignty`)}
-  if(badSub&&!crossed.some(x=>x.k==='sub'))why.push(`it cannot become your ${t.sub}`);
+  if(badSub&&!crossed.some(x=>x.k==='sub'))why.push(badSub.replace(/\.$/,''));
   const over=cost>S.room+1e-9;
   if(over)why.push(S.winning?'it believes it is still winning':S.recover?'it expects to recover the land it lost':S.young?'it is too early in the war to concede so much':'that asks more than it will give to end the war');
   const tooMuch=t.gold>goldCap(b)&&over;if(tooMuch)why.push('it cannot pay that much');
@@ -4165,6 +4281,7 @@ function peaceReply(a,b,terms){if(yielded(b,a)){const bad=capitBad(a,b,terms);re
   if(counter.gold>t.gold&&counter.provs.length<t.provs.length)why.push('it would rather pay in gold than give up that land');
   if(over&&!badSub&&counter.provs.length<t.provs.length&&hash01(a*29+b,G.day>>5,5)<S.goldPref+S.P.greed*.4){const alt=compTerms(a,b,t,S,budget,crossed);
     if(alt&&alt.provs.length>counter.provs.length&&alt.rgold>(t.rgold||0)){why.push(`it would give up that land only if you make up the difference in gold`);return {k:'counter',counter:alt,why,red:[],unr:over&&cost>S.room*2+30?1:0}}}
+  if(counter.sub&&t.subs&&subsKey(counter.subs)!==subsKey(t.subs))why.push('it will not hand over all the subjects you ask for');
   if(counter.rprovs&&counter.rprovs.length)why.push('it would give more if it kept '+provNames(counter.rprovs));
   const red=[];for(const x of crossed)if(x.k==='cap')red.push(B.cap);else if(x.k==='prov')red.push(...x.p);else red.push(-1);if(badSub&&!red.includes(-1))red.push(-1);if(tooMuch)red.push(-2);
   return {k:'counter',counter,why,red,unr:over&&cost>S.room*2+30?1:0}}
@@ -4180,7 +4297,7 @@ function gainerReply(a,b,terms){let t=normTerms(a,b,terms);const N=gainerNeed(a,
   const bad=validTerms(a,b,t);if(bad)return {k:'refuse',why:[bad],unr:0};
   if(gainerOK(a,b,t,N))return {k:'accept',why:[]};
   // what it is asked to give in return is the first thing it trims: the subject tie, then land, then gold
-  if(hasRev(t)){const f={provs:t.provs,sub:t.sub,gold:t.gold};
+  if(hasRev(t)){const f={provs:t.provs,sub:t.sub,subs:t.subs,gold:t.gold};
     for(const [alt,msg] of [[{...f,rprovs:t.rprovs,rgold:t.rgold},t.rsub&&'it will not become your '+t.rsub],[{...f,rgold:t.rgold},t.rprovs.length&&'it will not give up land in return'],[f,t.rgold>0&&'it will not pay in return']]){
       if(!msg)continue;const c=normTerms(a,b,alt);if(sameTerms(c,t)||!gainerOK(a,b,c,N))continue;return {k:'counter',counter:c,why:[msg],unr:0}}
     t=normTerms(a,b,f);gain=gainOf(a,b,t)}
@@ -4188,7 +4305,7 @@ function gainerReply(a,b,terms){let t=normTerms(a,b,terms);const N=gainerNeed(a,
   // it builds on what was offered: more gold in the share it prefers, the rest as further land
   const short=B0-gain,mix=goldMix(a,b),room=goldCap(b)-t.gold;let c=normTerms(a,b,t);
   if(short>0){const g=Math.min(Math.max(0,room),goldFromCost(b,short*mix));const rest=short-goldCostOf(b,g);const more=rest>3?pickProvinces(a,b,rest,new Set(t.provs)):[];
-    c=normTerms(a,b,restrainTerms(a,b,{provs:[...t.provs,...more],sub:t.sub,gold:t.gold+(g>=20?g:0)}));
+    c=normTerms(a,b,restrainTerms(a,b,{provs:[...t.provs,...more],sub:t.sub,subs:t.subs,gold:t.gold+(g>=20?g:0)}));
     if(gainOf(a,b,c)<=gain+.5||!gainerOK(a,b,c,N))c=normTerms(a,b,restrainTerms(a,b,askTerms(a,b,B0,null,mix)));
     if(!gainerOK(a,b,c,N))c=normTerms(a,b,restrainTerms(a,b,askTerms(a,b,B0)))}
   const why=[N.me.ratio>1.1?'it is winning and wants more for ending the war':'it wants more from this war than that'];
@@ -4219,7 +4336,7 @@ function talkAsk(g,l,terms,by){if(!warOf(g,l))return {k:'none',why:['There is no
   const cost=peaceCost(g,l,t),H=[...T.hist].reverse(),prev=H.find(h=>h.by===by&&h.k==='p'),theirs=H.find(h=>h.by===other&&(h.k==='c'||h.k==='p'));
   const echo=theirs&&sameTerms(t,theirs.t||{provs:[],sub:null,gold:0});
   if(prev&&!echo){if(sameTerms(t,prev.t))T.fr+=1;
-    else{const near=prev.t.sub===t.sub&&prev.t.provs.length===t.provs.length&&prev.t.provs.every((p,i)=>p===t.provs[i])&&sameLand(prev.t,t);
+    else{const near=prev.t.sub===t.sub&&subsKey(prev.t.subs)===subsKey(t.subs)&&prev.t.provs.length===t.provs.length&&prev.t.provs.every((p,i)=>p===t.provs[i])&&sameLand(prev.t,t);
       const moved=by===g?cost<prev.c-.5:cost>prev.c+.5;if(near&&Math.abs(cost-prev.c)<3&&prev.k==='p')T.fr+=.75;
       if(moved||!near)T.np=Math.max(0,T.np-1);else T.np+=1}}
   const r=by===g?peaceReply(g,l,t):gainerReply(g,l,t);T.fr+=r.unr||0;
@@ -4237,9 +4354,9 @@ function agreementCheck(T){const A=T.agr;if(!A)return {ok:false,why:'There is no
   if(lost.length)return {ok:false,why:`${provNames(lost)} ${lost.length>1?'are':'is'} no longer held as agreed: the front has moved.`};
   const heldR=new Set(occupiedBy(b,a)),keepR=[],lostR=[];for(const p of A.t.rprovs||[]){if(owner[p]===b)continue;if(owner[p]===a&&heldR.has(p))keepR.push(p);else lostR.push(p)}
   if(lostR.length)return {ok:false,why:`${provNames(lostR)} ${lostR.length>1?'are':'is'} no longer held as agreed: the front has moved.`};
-  const t={provs:keep,sub:A.t.sub,gold:A.t.gold,rprovs:keepR,rsub:A.t.rsub||null,rgold:A.t.rgold||0};
+  const t={provs:keep,sub:A.t.sub,subs:A.t.subs,gold:A.t.gold,rprovs:keepR,rsub:A.t.rsub||null,rsubs:A.t.rsubs,rgold:A.t.rgold||0};
   {const bad=validTerms(a,b,t);if(bad)return {ok:false,why:bad}}
-  if(t.sub&&(!survivesTerms(a,b,t)||!subjectFits(a,b,t.sub)||nations[b].overlord>=0||t.sub!=='tributary'&&subjectsOf(b).length))return {ok:false,why:`${nations[b].name} can no longer become a ${t.sub}.`};
+  if(t.sub){const bad=subBlock(a,b,t);if(bad)return {ok:false,why:bad}}
   if(!yielded(b,a)&&(capCtl(a)!==A.s.ca||capCtl(b)!==A.s.cb))return {ok:false,why:'A capital has changed hands since the agreement.'};
   if(isAI(b)){const v=peaceVerdict(a,b,t);if(!v.ok&&v.margin<-14)return {ok:false,why:v.why==='winning'?`${nations[b].name} now believes it is winning.`:v.why==='recover'?`${nations[b].name} now expects to win back its land.`:`The war has turned: ${nations[b].name} no longer agrees.`}}
   return {ok:true,t}}
@@ -4264,7 +4381,7 @@ function aiTalk(a,b,t,by){tally('talk');const skip=new Set();let mix=by===a?gold
 function aiBuy(a,b,nx,rd,i,N){const want=rd.filter(p=>p>=0&&owner[p]===b&&p!==nations[b].cap&&occupiedBy(a,b).includes(p));if(!want.length||persona(a).ambition<.4||nx.provs.length+want.length>3)return nx;
   const A=nations[a],B=nations[b];let V=0;for(const p of want)V+=provCost(a,b,p);V*=1.3+.3*i;
   const g=Math.ceil(V/(40*Math.min(1.5,goldUtil(b)))*Math.max(20,B.inc*12)/10)*10;if(g>Math.min(goldCap(a),A.gold*.5))return nx;
-  const c=normTerms(a,b,{provs:[...nx.provs,...want],sub:nx.sub,gold:nx.gold,rgold:g});return !validTerms(a,b,c)&&gainerOK(a,b,c,N)?c:nx}
+  const c=normTerms(a,b,{provs:[...nx.provs,...want],sub:nx.sub,subs:nx.subs,gold:nx.gold,rgold:g});return !validTerms(a,b,c)&&gainerOK(a,b,c,N)?c:nx}
 
 /* ---- capitulation: a nation that has lost most of its land and its capital gives up to everyone it is fighting ----
    Capitulating ends no war by itself. The nation stays at war with the enemies it surrendered to, does not fight them, and cannot refuse
@@ -4284,7 +4401,8 @@ function claimable(a,b){const held=occupiedBy(a,b);if(!yielded(b,a)||!capitLead(
 function capitBad(a,b,terms){const t=normTerms(a,b,terms),B=nations[b];
   if(t.provs.length){const may=new Set(claimable(a,b));if(t.provs.some(p=>!may.has(p)))return 'Only land you hold can be claimed, or for the leading victor land the loser still holds.'}
   if(t.sub){if(!nations[b].capit.claimed&&!capitLead(a,b))return 'Only the victor holding most of the country decides its status.';
-    if(!survivesTerms(a,b,t)||!subjectFits(a,b,t.sub)||B.overlord>=0||t.sub!=='tributary'&&subjectsOf(b).length)return `${B.name} cannot become a ${t.sub}.`}
+    const bad=subBlock(a,b,t);if(bad)return bad;
+    for(const s in t.subs){const why=handoverBlock(a,b,+s,t.subs[s]);if(why)return why}}
   if(t.gold>goldCap(b))return `${B.name} cannot pay more than ${goldCap(b)} gold.`;
   return validTerms(a,b,t)}
 // what a computer victor asks: all it holds, then its war-goal land and what its character adds, under the usual restraint about infamy
@@ -4297,7 +4415,7 @@ function capitTerms(a,b){const P=persona(a),w=warOf(a,b),goal=w&&w.goal&&w.goal.
   const t={provs};if(P.greed>.5){const g=Math.min(goldCap(b),goldFromCost(b,40*(P.greed-.5)));if(g>=20)t.gold=g}
   restrainTerms(a,b,t);
   const sub=goal&&goal.type==='vassal'||P.ambition>.85?'vassal':P.ambition>.65?'tributary':null; // whether it would rather rule what is left
-  if(sub&&!capitBad(a,b,{provs:t.provs,sub}))t.sub=sub;
+  if(sub&&!capitBad(a,b,{provs:t.provs,sub})){t.sub=sub;const subs=handoverPick(a,b,sub);if(subs)t.subs=subs}
   return t}
 function aiSettle(a,b){if(!isAI(a)||!atWar(a,b)||!canDictate(a,b))return;const k=nations[b].capit,w=warOf(a,b),goal=w.goal&&w.goal.by===a?w.goal:null;
   // an ambitious victor that does not lead presses on, for a while, for war-goal land it has not taken: only what it holds can be claimed
@@ -4863,9 +4981,9 @@ function restrainTerms(a,b,t){if(!t)return t;const A=nations[a],P=persona(a);if(
   if(t.gold>0&&P.greed<.35&&t.provs&&t.provs.length)t.gold=0;return t}
 function describeTerms(a,b,t){const A=nations[a],B=nations[b],parts=[];const pv=termProvs(a,b,t);
   if(pv.length)parts.push(`${pv.length} province${pv.length>1?'s':''} (${pv.slice(0,4).map(p=>M.prov.n[p]).join(', ')}${pv.length>4?'…':''}) go to ${cref(A)}`);
-  if(t.sub)parts.push(`${cref(B)} becomes ${cref(A)}'s ${t.sub}`);if(t.gold>0)parts.push(`${cref(B)} pays ${fmt(t.gold)} gold`);
+  if(t.sub)parts.push(`${cref(B)} becomes ${cref(A)}'s ${t.sub}`,...handoverWords(a,b,t.subs));if(t.gold>0)parts.push(`${cref(B)} pays ${fmt(t.gold)} gold`);
   const rp=(t.rprovs||[]).filter(p=>owner[p]===a);if(rp.length)parts.push(`${rp.length} province${rp.length>1?'s':''} (${rp.slice(0,4).map(p=>M.prov.n[p]).join(', ')}${rp.length>4?'…':''}) go to ${cref(B)}`);
-  if(t.rsub)parts.push(`${cref(A)} becomes ${cref(B)}'s ${t.rsub}`);if(t.rgold>0)parts.push(`${cref(A)} pays ${fmt(t.rgold)} gold`);return parts.join('; ')||'White peace: nobody gives anything'}
+  if(t.rsub)parts.push(`${cref(A)} becomes ${cref(B)}'s ${t.rsub}`,...handoverWords(b,a,t.rsubs));if(t.rgold>0)parts.push(`${cref(A)} pays ${fmt(t.rgold)} gold`);return parts.join('; ')||'White peace: nobody gives anything'}
 // a peace proposal to the player. kind: 'demand' (player gives terms), 'offer' (they give terms), 'white'
 function offerToPlayer(from,kind,terms){if(G.pending||player<0)return;G.pending=true;running=false;syncSpeed();terms=terms||{};
   const sc=pairScore(player,from);const F=nations[from];
@@ -5397,13 +5515,14 @@ function infoNation(host){
       const wait=subAskAllowed(P,id);
       row.append(btn('Request guarantee',()=>{askGuarantee(P,id);renderInfo()},'',!!wait||n.guar?.size>=3,wait||'Ask for a defensive commitment without payments or political control.'))
     }
-    if(n.overlord<0&&!subjectsOf(id).length&&!atWar(P,id)&&nations[P].overlord<0&&!isFedFollower(P)&&!isFedFollower(id)){const wait=subAskAllowed(P,id);
-      row.append(btn('Demand tribute',()=>{demandSubject(P,id,'tributary');renderInfo()},'',!!wait,wait||`They weigh your strength and reach, their own security, trust and pride.`),
-        btn('Demand vassalage',()=>{demandSubject(P,id,'vassal');renderInfo()},'',!!wait,wait||'Vassals pay 25% and follow you to war: only very weak, trusting or threatened nations accept.'),
-        btn('Offer protection',()=>{offerProtection(P,id);renderInfo()},'',!!wait||!!pactBlock(id,P,'protectorate'),wait||pactBlock(id,P,'protectorate')||'A threatened nation may accept you as protector: it pays 5% and you must defend it.'))}
+    if(n.overlord<0&&!atWar(P,id)&&nations[P].overlord<0&&!isFedFollower(P)&&!isFedFollower(id)){const wait=subAskAllowed(P,id);
+      const ask=(kind,verb,send)=>()=>{if(subjectsOf(id).length)handoverAsk(id,kind,verb,send);else{send();renderInfo()}};
+      row.append(btn('Demand tribute',ask('tributary','Demand tribute',w=>demandSubject(P,id,'tributary',w)),'',!!wait,wait||`They weigh your strength and reach, their own security, trust and pride.`),
+        btn('Demand vassalage',ask('vassal','Demand vassalage',w=>demandSubject(P,id,'vassal',w)),'',!!wait,wait||'Vassals pay 25% and follow you to war: only very weak, trusting or threatened nations accept.'),
+        btn('Offer protection',ask('protectorate','Offer protection',w=>offerProtection(P,id,w)),'',!!wait||!!pactBlock(id,P,'protectorate'),wait||pactBlock(id,P,'protectorate')||'A threatened nation may accept you as protector: it pays 5% and you must defend it.'))}
   }
   const me=nations[P];
-  if(n.overlord<0&&!atWar(P,id)&&!subjectsOf(P).length&&!isFedFollower(P)&&!isFedFollower(id)&&
+  if(n.overlord<0&&!atWar(P,id)&&!isFedFollower(P)&&!isFedFollower(id)&&
      (me.overlord<0||me.overlord===id||switchAllowed(me))){
     for(const kind of Object.keys(REQUEST_NAME)){
       if(me.overlord===id&&me.subType===kind)continue;
@@ -5412,7 +5531,8 @@ function infoNation(host){
       row.append(btn(label,()=>{
         const warn=me.overlord>=0&&me.overlord!==id?' Switching costs 40 relations with your former overlord.':'';
         const group=orgOf(P)&&kind!=='tributary'?' You will leave your organisation.':'';
-        modal(label+'?',`<p>${esc(cref(n))} would be your overlord. ${PACT_TEXT[kind]}${warn}${group}</p><p class="small muted">Requests to this country share a 730-day cooldown, even if refused.</p>`,
+        const own=subjectsOf(P).length?` Your own subjects are settled one by one: ${esc(cref(n))} takes over those it wants and that agree; the others become independent.`:'';
+        modal(label+'?',`<p>${esc(cref(n))} would be your overlord. ${PACT_TEXT[kind]}${warn}${group}${own}</p><p class="small muted">Requests to this country share a 730-day cooldown, even if refused.</p>`,
           [['Cancel',null],['Send request',()=>{seekProtection(P,id,kind);refreshUI()}]])
       },'',!!wait,wait||PACT_TEXT[kind]))
     }
@@ -6169,12 +6289,12 @@ function peaceModal(e,opt){const P=player;opt=opt||{};
   if(!dict&&(followerIn(P,e)||followerIn(e,P)))return toast('Negotiate with the leader of the war effort.','bad');
   if(!atWar(P,e))return;
   const give=opt.frame==='give'&&!dict,g=give?e:P,l=give?P:e,E=nations[e];
-  const terms={provs:[],sub:null,gold:0,rprovs:[],rsub:null,rgold:0};const srt=(x,y)=>provValue(P,y)-provValue(P,x);
+  const terms={provs:[],sub:null,subs:{},gold:0,rprovs:[],rsub:null,rsubs:{},rgold:0};const srt=(x,y)=>provValue(P,y)-provValue(P,x);
   // two sides of one treaty: 'f' is what l gives g (l's land g holds, l as g's subject, l's gold); 'r' is what g gives l. The player's offer is whichever side the player gives.
-  const SIDE={f:{pk:'provs',sk:'sub',gk:'gold',pool:claimable(g,l).sort(srt),payer:l,tgt:l},r:{pk:'rprovs',sk:'rsub',gk:'rgold',pool:occupiedBy(l,g).sort(srt),payer:g,tgt:g}};
+  const SIDE={f:{pk:'provs',sk:'sub',uk:'subs',gk:'gold',pool:claimable(g,l).sort(srt),payer:l,tgt:l},r:{pk:'rprovs',sk:'rsub',uk:'rsubs',gk:'rgold',pool:occupiedBy(l,g).sort(srt),payer:g,tgt:g}};
   const offerSide=k=>(k==='f')===(P===l);
   const seed=opt.seed?normTerms(g,l,opt.seed):null;
-  if(seed){for(const k of 'fr'){const S=SIDE[k];terms[S.pk]=seed[S.pk].filter(p=>S.pool.includes(p));terms[S.sk]=seed[S.sk];terms[S.gk]=seed[S.gk]}
+  if(seed){for(const k of 'fr'){const S=SIDE[k];terms[S.pk]=seed[S.pk].filter(p=>S.pool.includes(p));terms[S.sk]=seed[S.sk];terms[S.uk]={...seed[S.uk]};terms[S.gk]=seed[S.gk]}
     const T0=talkGet(g,l,true);if(!T0.hist.length||T0.hist[T0.hist.length-1].by!==e)talkNote(g,l,e,'p',seed,[],peaceCost(g,l,seed))}
   if(dict&&!seed)terms.provs=occupiedBy(g,l); // start from what you hold
   const cur=()=>normTerms(g,l,terms);
@@ -6197,6 +6317,14 @@ function peaceModal(e,opt){const P=player;opt=opt||{};
     [['none','No subject'],['tributary','Tributary'],['protectorate','Protectorate'],['vassal','Vassal']].forEach(([key,lab])=>{const bt=btn(lab,()=>{terms[S.sk]=key==='none'?null:key;if(terms[S.sk]){const o=SIDE[k==='f'?'r':'f'];terms[o.sk]=null;for(const x of secs)x.set()}else segSet();render()},'');bt.dataset.k=key;sg.append(bt)});
     const segSet=()=>[...sg.children].forEach(x=>x.classList.toggle('on',x.dataset.k===(terms[S.sk]||'none')));
     sec.append(el('div','small muted',S.tgt===P?'You become their subject':'They become your subject'),sg);
+    // why a tie is not open, and what becomes of the subjects of the nation that would take it
+    const win=k==='f'?g:l,why=el('div','small muted'),hb=el('div','');sec.append(why,hb);let hbox=null,hkey='';
+    const subs=()=>{const bad={};for(const x of SUB_KINDS)bad[x]=tieBlock(win,S.tgt,x);
+      for(const x of sg.children){const no=bad[x.dataset.k]||'';x.disabled=!!no&&!x.classList.contains('on');x.title=no}
+      const first=SUB_KINDS.find(x=>bad[x]);why.textContent=first?'Not possible: '+bad[first]:'';
+      const key=terms[S.sk]?subjectsOf(S.tgt).map(x=>x.id+x.subType).join():'';
+      if(key!==hkey){hkey=key;hb.textContent='';hbox=null;if(key){hbox=handoverBox(win,S.tgt,()=>terms[S.uk],render);hb.append(hbox.el)}}
+      hbox?.set()};
     const gs=el('select'),lim=nations[S.payer].gold;[0,50,100,200,400,800].forEach(x=>{if(!mine||x<=Math.max(0,lim))gs.append(new Option(x?x+' gold':'No gold',x))});gs.append(new Option('Custom amount','custom'));
     const amount=el('input');amount.type='number';amount.min='0';amount.step='1';amount.value='0';amount.setAttribute('aria-label','Custom gold amount, '+(off?'offered':'demanded'));amount.hidden=true;
     const okG=()=>gs.value!=='custom'||amount.value!==''&&Number.isSafeInteger(amount.valueAsNumber)&&amount.valueAsNumber>=0;
@@ -6205,11 +6333,11 @@ function peaceModal(e,opt){const P=player;opt=opt||{};
     sec.append(el('div','small muted',(mine?'Gold you pay':'Gold they pay')),gs,amount,el('p','muted small',`${mine?'You have':'They have'} ${fmt(Math.max(0,Math.floor(lim)))} gold. What cannot be paid now becomes reparations, paid monthly. Gold both ways is settled as one payment.`));
     c.append(sec);
     const set=()=>{for(const [p,i] of boxes)i.checked=terms[S.pk].includes(p);segSet();const v=String(terms[S.gk]),pre=[...gs.options].some(o=>o.value===v);if(pre){gs.value=v;amount.hidden=true}else{gs.value='custom';amount.hidden=false;amount.value=v}};
-    return {set,ok:okG,off}}
+    return {set,ok:okG,off,subs}}
   for(const k of (P===g&&!dict?['r','f']:['f','r']))secs.push(mkSection(k)); // what the player offers comes first; when dictating, the demands do
   const actBox=el('div','');c.append(actBox);
   const setUI=()=>{for(const x of secs)x.set()};
-  const load=t=>{for(const k of 'fr'){const S=SIDE[k];terms[S.pk]=t[S.pk]?t[S.pk].filter(p=>S.pool.includes(p)):[];terms[S.sk]=t[S.sk]||null;terms[S.gk]=t[S.gk]||0}setUI()};
+  const load=t=>{for(const k of 'fr'){const S=SIDE[k];terms[S.pk]=t[S.pk]?t[S.pk].filter(p=>S.pool.includes(p)):[];terms[S.sk]=t[S.sk]||null;terms[S.uk]={...t[S.uk]};terms[S.gk]=t[S.gk]||0}setUI()};
   const who=by=>by===P?'You':by<0?'Note':nations[by].name,KW={p:'put',c:'counteroffer',a:'agree in principle',r:'decline',x:''};
   const termsLine=t=>t?describeTerms(g,l,t):'';
   // a capitulated enemy is not negotiated with: the terms are set and carried out
@@ -6220,8 +6348,8 @@ function peaceModal(e,opt){const P=player;opt=opt||{};
     acts.append(btn('Conclude peace',()=>{if(!validGold())return toast('Use a whole amount of gold, zero or more.','bad');const now=cur(),why=atWar(P,e)&&canDictate(P,e)?capitBad(P,e,now):'They are no longer at your mercy.';if(why)return toast(why,'bad');closeModal();makePeace(P,e,now);renderInfo()},'primary',!!bad),
       btn('Suggest settlement',()=>{if(canDictate(P,e))load(normTerms(P,e,capitTerms(P,e)));render()},'',false,'What your government would ask of them.'));
     tcfg.alt=null;actBox.append(acts);terrRefresh()}
-  function render(){dyn.textContent='';actBox.textContent='';if(dict)return renderDictate();const T=talkGet(g,l);if(T&&T.agr){const k=agreementCheck(T);if(!k.ok){talkNote(g,l,-1,'x',null,[k.why]);T.agr=null}}
-    const bad=validTerms(g,l,cur());if(bad)dyn.append(el('div','small bad',bad));
+  function render(){dyn.textContent='';actBox.textContent='';for(const x of secs)x.subs();if(dict)return renderDictate();const T=talkGet(g,l);if(T&&T.agr){const k=agreementCheck(T);if(!k.ok){talkNote(g,l,-1,'x',null,[k.why]);T.agr=null}}
+    const now=cur(),bad=validTerms(g,l,now)||(now.sub?subBlock(g,l,now):'');if(bad)dyn.append(el('div','small bad',bad));
     const A=T&&T.agr,H=T?T.hist:[],last=H[H.length-1],pend=!A&&last&&(last.k==='c'||last.s)&&last.by!==P;
     const st=A?['Agreed in principle','good']:T&&T.brk&&T.sig===warSig(g,l)?['Talks broken off','bad']:pend?['Counteroffer on the table','']:H.length?['Talks under way','']:['No talks yet',''];
     const hd=el('div','kv');hd.append(el('span','','Status'),el('b',st[1],st[0]));dyn.append(hd);

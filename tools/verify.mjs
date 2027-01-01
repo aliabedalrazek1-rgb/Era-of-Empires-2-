@@ -1419,6 +1419,116 @@ scenario('liberating the lost capital ends the capitulation; it also survives a 
   const S=unpackGraph(JSON.parse(JSON.stringify(packGraph({n:nations[b]}))));if(JSON.stringify(S.n.capit)!==JSON.stringify(B.capit))return 'save';
   capture(cap,d,a);return !B.capit&&!atWar(G.ctrl[cap],b)&&atWar(a,b)&&!stoodDown(b)`);
 
+// ---- subjugating an overlord: each of its subjects is settled on its own ----
+// W (a winner bordering many nations) and V, an overlord with a vassal S1, a protectorate S2 and a tributary S3, all neighbours of W
+const HS=`G.divs=[];G.wars=[];G.truce.clear();for(const n of nations)G.enemies[n.id]=new Set();
+  const big=nations.filter(n=>n.alive&&n.overlord<0&&G.provsOf[n.id].length>=3);
+  const W=big.map(n=>[neighbours(n.id).filter(x=>big.includes(nations[x])).length,n]).sort((x,y)=>y[0]-x[0]||x[1].id-y[1].id)[0][1];
+  const near=neighbours(W.id).filter(x=>big.includes(nations[x]));if(near.length<4)return 'map';
+  const [V,S1,S2,S3]=near.map(x=>nations[x]),[W_,v,s1,s2,s3]=[W,V,S1,S2,S3].map(n=>n.id),wid=W.id;
+  const mild={ambition:.5,caution:.5,honour:.5,greed:.3,navalism:.5,vengeance:.3};
+  for(const n of [W,V,S1,S2,S3]){n.pers={...mild};n.ae=0;n.allies=new Set();n.mem={};n.inc=50;n.eff=0}
+  player=big.find(n=>![wid,v,s1,s2,s3].includes(n.id)).id;
+  const tie=()=>{G.wars=[];G.truce.clear();for(const n of [W,V,S1,S2,S3]){freeSubject(n.id);n.capit=null}recomputeEnemies();
+    setSubject(s1,v,'vassal');setSubject(s2,v,'protectorate');setSubject(s3,v,'tributary')};
+  const war=()=>declareWar(wid,v,true,true,'force');
+  const yieldTo=(...ids)=>{for(const x of ids)nations[x].capit={d:G.day,cap:nations[x].cap,to:[wid],claimed:0}};
+  const flat=()=>nations.every(n=>!n.alive||n.overlord<0||nations[n.overlord].overlord<0);
+  const keen=x=>{addRel(x,wid,200);nations[x].loy=0;nations[x].pers={...mild,ambition:0,honour:0};if(!G.divs.some(d=>d.nat===wid)){mkArmy(wid,W.cap,{inf:80});indexDivs(true)}};
+  const sour=x=>{addRel(x,wid,-200);memo(x,wid,'attacked',-200);nations[x].loy=100;nations[x].pers={...mild,ambition:1,honour:1}};
+  tie();`;
+scenario('mixed settlement: every combination of vassal, protectorate, tributary and release can be dictated over an overlord',`${HS}
+  player=wid;let seen=0;const opts=['','vassal','protectorate','tributary'];
+  for(const k1 of opts)for(const k2 of opts)for(const k3 of opts){tie();war();yieldTo(v,s1,s2);nations[s3].capit=null;
+    // the tributary stayed out of the war: it is taken into it so that it too has capitulated and has no say
+    G.wars[0].def.add(s3);recomputeEnemies();yieldTo(s3);
+    const subs={};if(k1)subs[s1]=k1;if(k2)subs[s2]=k2;if(k3)subs[s3]=k3;const t={sub:'vassal',subs};
+    if(capitBad(wid,v,t))return 'bad '+capitBad(wid,v,t);
+    if(!makePeace(wid,v,t))return 'no peace';
+    if(V.overlord!==wid||V.subType!=='vassal'||subjectsOf(v).length||!flat())return 'loser '+[k1,k2,k3];
+    for(const [x,k] of [[S1,k1],[S2,k2],[S3,k3]])if(k?(x.overlord!==wid||x.subType!==k):x.overlord!==-1)return 'subject '+[k1,k2,k3]+' '+x.overlord+x.subType;
+    // those bound to the loser, and any that passes over, stop fighting; a released tributary that fought on its own account does not
+    if([v,s1,s2].some(x=>atWar(wid,x))||atWar(wid,s3)!==!k3)return 'war '+[k1,k2,k3];seen++}
+  return seen===64`);
+scenario('nothing is inherited unless chosen: an unnamed subject goes free and a bound one is covered by the peace',`${HS}
+  war();if(!atWar(wid,s1)||!atWar(wid,s2)||atWar(wid,s3))return 'war';yieldTo(v);player=wid;
+  for(const k of SUB_KINDS)if(capitBad(wid,v,{sub:k}))return k+': '+capitBad(wid,v,{sub:k});
+  makePeace(wid,v,{sub:'protectorate'});
+  return V.overlord===wid&&[S1,S2,S3].every(x=>x.overlord===-1)&&![s1,s2].some(x=>atWar(wid,x))&&flat()&&/becomes independent/.test(G.log.map(x=>x.text).join())`);
+scenario('consent: an undefeated subject that refuses becomes independent, a willing one passes over, a capitulated one has no say',`${HS}
+  war();yieldTo(v);sour(s3);keen(s1);
+  if(handoverView(wid,v,s3,'vassal').ok)return 'sour agreed';
+  if(!handoverView(wid,v,s1,'tributary').ok)return 'keen refused';
+  const t={sub:'vassal',subs:{[s3]:'vassal',[s1]:'tributary'}};if(capitBad(wid,v,t))return 'refusal must not block the peace';
+  makePeace(wid,v,t);
+  if(S3.overlord!==-1||S1.overlord!==wid||S1.subType!=='tributary')return 'fate '+[S3.overlord,S1.overlord,S1.subType];
+  tie();war();sour(s2);yieldTo(v,s2);const p=handoverView(wid,v,s2,'vassal');if(!p.ok||!p.forced)return 'not forced';
+  makePeace(wid,v,{sub:'vassal',subs:{[s2]:'vassal'}});return S2.overlord===wid&&S2.subType==='vassal'`);
+scenario('one level of overlords only, and every restriction is named',`${HS}
+  war();yieldTo(v);const X=big.find(n=>![wid,v,s1,s2,s3,player].includes(n.id));
+  const far=nations.find(n=>n.alive&&n.overlord<0&&![wid,v,player,X.id].includes(n.id)&&reach(wid,n.id)<SUB_REACH.tributary);if(!far)return 'no far nation';
+  freeSubject(s3);setSubject(far.id,v,'tributary');
+  if(!/too far from/.test(handoverBlock(wid,v,far.id,'tributary'))||!/too far/.test(capitBad(wid,v,{sub:'vassal',subs:{[far.id]:'tributary'}})))return 'far';
+  freeSubject(far.id);setSubject(wid,X.id,'tributary');
+  const why=tieBlock(wid,v,'vassal');if(!why.includes('is itself a tributary of '+X.name))return why;
+  if(capitBad(wid,v,{sub:'vassal'})!==why||peaceVerdict(wid,v,{sub:'vassal'}).ok)return 'capit';
+  makePeace(wid,v,{sub:'vassal',subs:{[s1]:'vassal'}});
+  if(V.overlord!==-1||S1.overlord!==v||!flat())return 'nested';
+  freeSubject(wid);setSubject(v,X.id,'vassal');return tieBlock(wid,v,'vassal').includes('already has an overlord, '+X.name)`);
+scenario('negotiated peace: a subject concession raises the price only when it would be taken, and counter-offers stay within budget',`${HS}
+  war();keen(s1);sour(s3);const pop=G.pop.slice();
+  const base=peaceCost(wid,v,{sub:'vassal'}),more=peaceCost(wid,v,{sub:'vassal',subs:{[s1]:'tributary'}}),none=peaceCost(wid,v,{sub:'vassal',subs:{[s3]:'vassal'}});
+  if(!(more>base+5)||Math.abs(none-base)>1e-9)return [base,more,none].join();
+  if(Math.abs(peaceCost(wid,v,{subs:{[s1]:'vassal'}}))>1e-9)return 'subjects priced without the tie';
+  if(normTerms(wid,v,{sub:'vassal',subs:{[wid]:'vassal'}}).subs||normTerms(wid,v,{subs:{[s1]:'vassal'}}).subs)return 'norm';
+  const prop={provs:[],sub:'vassal',gold:0,subs:{[s1]:'tributary'}},S={...stanceOf(wid,v),redSub:false};
+  const low=composeBase(wid,v,base+1,prop,S),high=composeBase(wid,v,more+1,prop,S);
+  if(low.sub!=='vassal'||low.subs||!high.subs||high.subs[s1]!=='tributary'||peaceCost(wid,v,low)>base+1||peaceCost(wid,v,high)>more+1)return JSON.stringify([low,high]);
+  if(!/passes to/.test(describeTerms(wid,v,high)))return 'words';
+  // an agreement in principle carries the choice through to the treaty, including a save and load on the way
+  player=v;const t=normTerms(wid,v,prop),T=talkGet(wid,v,true);T.agr={g:wid,l:v,t,by:wid,d:G.day,u:G.day+90,s:{ca:capCtl(wid),cb:capCtl(v)}};
+  G.talks=unpackGraph(JSON.parse(JSON.stringify(packGraph({t:G.talks})))).t;
+  const r=concludeAgreement(talkGet(wid,v));if(!r.ok)return r.why;
+  return V.overlord===wid&&S1.overlord===wid&&S1.subType==='tributary'&&S2.overlord===-1&&S3.overlord===-1`);
+scenario('offering to become a subject settles your own subjects too',`${HS}
+  freeSubject(s1);freeSubject(s2);freeSubject(s3);
+  // what passes has to be within the new overlord's own reach: take a neighbour of the winner that the other side can reach too
+  const X=big.find(n=>![wid,v,player].includes(n.id)&&neighbours(wid).includes(n.id)&&reach(v,n.id)>=SUB_REACH.vassal);if(!X)return 'no reachable';const x=X.id,kind='protectorate';
+  freeSubject(x);setSubject(x,wid,'vassal');war();if(!atWar(x,v))return 'follow';
+  X.capit={d:G.day,cap:X.cap,to:[v],claimed:0};
+  const t={rsub:'vassal',rsubs:{[x]:kind}};if(validTerms(wid,v,normTerms(wid,v,t)))return validTerms(wid,v,normTerms(wid,v,t));
+  if(!makePeace(wid,v,t))return 'no peace';
+  return W.overlord===v&&X.overlord===v&&X.subType===kind&&flat()&&!atWar(v,x)||JSON.stringify([kind,X.overlord,X.subType])`);
+scenario('diplomacy no longer refuses an overlord; its subjects pass or go free and none stays beneath it',`${HS}
+  keen(s3);if(/no subjects/.test(pactBlock(v,wid,'protectorate')||'')||pactBlock(v,wid,'protectorate'))return pactBlock(v,wid,'protectorate');
+  if(!acceptProtection(v,wid,'protectorate',{[s3]:'tributary'}))return 'refused';
+  if(V.overlord!==wid||S3.overlord!==wid||S3.subType!=='tributary'||S1.overlord!==-1||S2.overlord!==-1||!flat())return 'request';
+  tie();if(!acceptSubjectDemand(wid,v,'vassal'))return 'demand';return V.overlord===wid&&!subjectsOf(v).length&&flat()`);
+scenario('the player is never passed on without being asked',`${HS}
+  const show=modal;let acts;try{modal=(title,body,b)=>acts=b;
+    for(const yes of [false,true]){tie();player=s1;G.pending=false;acts=null;keen(s1);
+      if(!becomeSubject(v,wid,'vassal','demand',{[s1]:'vassal'}))return 'no';
+      if(nations[s1].overlord!==-1||!acts||!G.pending)return 'asked '+nations[s1].overlord;
+      acts[yes?1:0][1]();if(G.pending||nations[s1].overlord!==(yes?wid:-1))return 'answer '+yes+' '+nations[s1].overlord}
+  }finally{modal=show}
+  return flat()`);
+scenario('computer victors choose subject by subject from their character and what they can govern, with no quota',`${HS}
+  war();G.wars[0].def.add(s3);recomputeEnemies();yieldTo(v,s1,s2,s3);for(const x of [S1,S2,S3])x.inc=15;
+  const n=o=>o?Object.keys(o).length:0,set=(p,eff)=>{W.pers={...mild,...p};W.eff=eff};
+  set({ambition:0,honour:1,caution:1,greed:0},0);const meek=handoverPick(wid,v,'vassal');
+  set({ambition:1,honour:0,caution:0,greed:1},0);const bold=handoverPick(wid,v,'vassal');
+  set({ambition:.8,honour:.3,caution:.8,greed:.5},RULES.capEff*3);const stretched=handoverPick(wid,v,'vassal');
+  if(n(meek)!==0||n(bold)<2)return JSON.stringify([meek,bold]);
+  const lords=o=>Object.values(o||{}).filter(k=>k==='vassal').length;if(lords(stretched)>=Math.max(1,lords(bold)))return 'stretched '+JSON.stringify([bold,stretched]);
+  set({ambition:1,honour:0,caution:0,greed:.2},0);const t=capitTerms(wid,v);if(t.sub!=='vassal'||!t.subs||capitBad(wid,v,t))return JSON.stringify(t);
+  aiSettle(wid,v);return V.overlord===wid&&flat()&&Object.entries(t.subs).every(([x,k])=>nations[x].overlord===wid&&nations[x].subType===k)&&[s1,s2,s3].filter(x=>!t.subs[x]).every(x=>nations[x].overlord===-1)`);
+
+scenario('a subject cannot create a subject of its own by releasing land, but can still free it',`
+  G.wars=[];for(const n of nations)G.enemies[n.id]=new Set();G.relAt=null;setSubject(a,b,'tributary');
+  const p=G.provsOf[a].find(q=>q!==A.cap&&landP(q)&&!releaseWhy(a,q));if(p==null)return 'map';const n=nations.length;
+  const no=releaseProvince(a,p,'vassal',true);if(!no||!no.includes('is itself a tributary of '+B.name)||nations.length!==n)return String(no);
+  return !releaseProvince(a,p,'free',true)&&nations.length===n+1&&nations[n].overlord===-1`);
+
 const maps=E('MAPS.map(m=>m[0])');
 assert.equal(maps.length,16);
 for (const map of maps) {

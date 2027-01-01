@@ -1290,3 +1290,14 @@ Baseline before this work: `20bdd15` (tag `baseline-pre-sphere-viewer`).
 - A player victor who never sets terms keeps the beaten nation disarmed and at war for as long as the player likes.
 - Armies halted abroad stay where they are until a peace sends them home.
 - The peace window for a capitulated enemy still shows the "You offer" section.
+
+## Subjugating an overlord: each subject settled separately
+
+- A nation with subjects can now become a vassal, protectorate or tributary (peace, capitulation, demand, offer, request). Each of its subjects is passed to the new overlord as a direct subject of any kind, or released. Default is release.
+- A subject capitulated to the new overlord has no say; any other judges for itself and becomes independent if it refuses. A player subject is freed, then asked.
+- Negotiated peace: each subject that would pass over adds `SUBC[kind] × 0.3–0.8` (by population beside its old overlord) to the price.
+- One level of overlords: a nation with an overlord cannot gain subjects, including by releasing land (it can still free it).
+- Behaviour changes beyond the request: subjects bound to the loser in the war are now covered by its peace even when released (before, they were freed first and stayed at war); restriction messages name the reason.
+- Computer choice is `handoverPick` (dues, army, frontier, ambition, war goal against administrative burden, caution, honour); consent is `handoverView`. Both run only on a settlement.
+- Evidence: `tools/verify.mjs` 206 of 206 (10 new); `tools/uismoke.mjs` clean; dialogs checked in a browser at desktop and 375 px. World map at 8× from an identical start: 13.0 vs 13.1 days/s. New functions: about 5 ms of 5.5 s in a profiled year.
+- Not changed: the scenario editor can still set chains of overlords. Baseline: tag `baseline-before-mixed-settlements` (8ac7081).

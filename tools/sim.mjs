@@ -278,12 +278,12 @@ export async function run(opts) {
     const records=globalThis.__simState.pacts=[];
     if(typeof acceptProtection!=='function')return;
     const accept=acceptProtection;
-    acceptProtection=function(sub,ov,kind='protectorate'){
+    acceptProtection=function(sub,ov,kind='protectorate',wishes){
       const n=nations[sub],record={day:G.day,sub:n.name,patron:nations[ov].name,kind,
         previous:n.subType,ownLand:G.provsOf[sub].length,patronLand:G.provsOf[ov].length,
         ownPower:Math.round(armyPower(sub)),patronPower:Math.round(armyPower(ov)),
         enemies:[...G.enemies[sub]].map(x=>nations[x].name)};
-      const ok=accept(sub,ov,kind);
+      const ok=accept(sub,ov,kind,wishes);
       if(ok&&records.length<300)records.push(record);
       return ok
     }
