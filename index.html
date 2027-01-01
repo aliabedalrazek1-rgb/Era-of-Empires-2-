@@ -503,6 +503,9 @@ const SPH={neutral:'#c9c2ae',ally:'#a8b5b0',cream:[246,240,226]};let sphereKey='
 // Several: each in its own colour. A view only: it is not saved and changes nothing.
 let spheres=[],picked=-1,keyPick=-1; // picked: the country last clicked or looked up
 const SPHC=['#2463b0','#c45a12','#7b3fa0','#17805a','#b02a52','#6f6a12'];
+// any number of spheres: past the six above, each slot gets its own hue a golden angle further round
+const sphColour=k=>{if(k<SPHC.length)return SPHC[k];const h=(k*137.508)%360,l=[.34,.46,.27][k%3],a=.65*Math.min(l,1-l);
+  return toHex([0,8,4].map(n=>{const m=(n+h/30)%12;return Math.round(255*(l-a*Math.max(-1,Math.min(m-3,9-m,1))))}))};
 const sphereWho=()=>mode==='sphere'&&spheres.length===1&&nations[spheres[0].id]?.alive?spheres[0].id:player;
 const sphereMany=()=>mode==='sphere'&&spheres.length>1;
 const pickedNation=()=>picked>=0&&nations[picked]?.alive?picked:player;
@@ -510,7 +513,6 @@ const sphereShown=id=>spheres.length?spheres.some(s=>s.id===id):id===player;
 function sphereChanged(){sphereKey=sphereSig();sphereLegend();dirty=miniDirty=true;if(screen==='game')requestAnimationFrame(layoutGame)}
 function addSphere(id){if(mode!=='sphere'||!nations[id]?.alive||sphereShown(id))return;
   if(!spheres.length&&nations[player]?.alive)spheres=[{id:player,k:0}];
-  if(spheres.length>=SPHC.length)return toast(`At most ${SPHC.length} spheres can be shown at once.`,'bad');
   let k=0;while(spheres.some(s=>s.k===k))k++;spheres.push({id,k});sphereChanged()}
 function removeSphere(id){spheres=spheres.filter(s=>s.id!==id);if(spheres.length===1&&spheres[0].id===player)spheres=[];sphereChanged()}
 // several spheres at once. The nation at the centre of each takes the full colour and its subjects and overlord shades of it; a nation that is
@@ -520,8 +522,8 @@ function manyInfo(){
   const f=new Map(),t=new Map(),pr=new Map(),over=new Map(),orgs=[],orgCol=new Map(),heads=[],seen=new Map(),allies=[];
   const list=spheres.filter(s=>nations[s.id]?.alive),mine=(id,col,look)=>{const first=seen.get(id);
     if(first===undefined){seen.set(id,col);look()}else if(first!==col){const o=over.get(id);o?o.includes(col)||o.push(col):over.set(id,[col])}};
-  for(const {id,k} of list){const col=SPHC[k];heads.push(id);mine(id,col,()=>f.set(id,col))}
-  for(const {id,k} of list){const col=SPHC[k],rgb=fromHex(col),{role,o}=sphereInfo(id),shade=(to,a)=>toHex(mix(rgb,to,a));
+  for(const {id,k} of list){const col=sphColour(k);heads.push(id);mine(id,col,()=>f.set(id,col))}
+  for(const {id,k} of list){const col=sphColour(k),rgb=fromHex(col),{role,o}=sphereInfo(id),shade=(to,a)=>toHex(mix(rgb,to,a));
     for(const [x,r] of role){if(r==='ally'){allies.push(x);continue}mine(x,col,()=>{if(r==='tributary'){f.set(x,SPH.neutral);t.set(x,col)}else if(r==='protectorate'){f.set(x,SPH.neutral);pr.set(x,col)}
       else f.set(x,r==='overlord'?shade([24,18,14],.38):shade(SPH.cream,r==='vassal'?.3:.5))})}
     if(o&&!orgCol.has(o)){orgs.push(o);orgCol.set(o,col)}}
@@ -571,7 +573,7 @@ function sphereButtons(key){for(const b of key.querySelectorAll('[data-add]'))b.
   for(const b of key.querySelectorAll('[data-rm]'))b.onclick=()=>removeSphere(+b.dataset.rm);const back=$('sphereBack');if(back)back.onclick=()=>viewSphere(player)}
 const BACK='<button type="button" class="btn small primary" id="sphereBack">Return to My Sphere</button>';
 function manyLegend(key){const {orgs,orgCol}=manyInfo();
-  const chips=spheres.filter(s=>nations[s.id]?.alive).map(s=>{const n=nations[s.id];return `<button type="button" class="btn small" data-rm="${s.id}" title="Remove this sphere" aria-label="Remove the sphere of ${esc(n.name)}"><i class="sw" style="background:${SPHC[s.k]}"></i>${esc(n.name)}${s.id===player?' (you)':''} ×</button>`}).join('');
+  const chips=spheres.filter(s=>nations[s.id]?.alive).map(s=>{const n=nations[s.id];return `<button type="button" class="btn small" data-rm="${s.id}" title="Remove this sphere" aria-label="Remove the sphere of ${esc(n.name)}"><i class="sw" style="background:${sphColour(s.k)}"></i>${esc(n.name)}${s.id===player?' (you)':''} ×</button>`}).join('');
   const bands=orgs.map(o=>`<span class="sk"><i class="sw" style="background:${SPH.neutral};box-shadow:inset 0 0 0 3px ${orgCol.get(o)}"></i>${o.kind==='fed'?'Federation':'Confederation'} · ${esc(o.name)} · ◯ ${esc(nations[o.lead].name)} leads</span>`).join('');
   key.innerHTML=`<div class="sview">Spheres shown: ${chips}${sphereAdds()}${BACK}</div><span class="sk">Full colour: the nation</span><span class="sk">Lighter: subjects</span><span class="sk"><i class="sw" style="background:${SPH.ally}"></i>Ally, with who it is allied to under its name</span><span class="sk">Darker: overlord</span><span class="sk">／ stripes: tributary or protectorate</span><span class="sk">＼ stripes: subject or overlord in another sphere too</span>${bands}`;sphereButtons(key)}
 function sphereLegend(){const key=$('mapKey');if(mode!=='sphere'&&mode!=='war')return;
@@ -941,7 +943,7 @@ function allyNote(tag,L,x,fs,top,boxes){
   const k=size/8.5,dy=fs*.55;
   const F='8.5px "IM Fell English", Georgia, serif',LS='0.2px',LH=10,rows=[]; // the country names' typeface, in ordinary upper and lower case
   for(let i=0;i<tag.length;i+=2)rows.push(tag.slice(i,i+2).map((s,j)=>{const at=i+j,name=s.name??nations[s.id].name,open=at?'':'(',shut=at===tag.length-1?')':',';
-    return{open,name,shut,col:toHex(mix(fromHex(s.col??SPHC[s.k]),[255,255,255],.38)), // brightened, so a black outline carries it
+    return{open,name,shut,col:toHex(mix(fromHex(s.col??sphColour(s.k)),[255,255,255],.38)), // brightened, so a black outline carries it
       ow:open?textW(F,open,LS):0,nw:textW(F,name,LS),sw:textW(F,shut,LS)}}));
   const wide=r=>r.reduce((w,e)=>w+e.ow+e.nw+e.sw,0)+(r.length-1)*4,W=Math.max(...rows.map(wide)),H=rows.length*LH+2;
   // asked for again at each drawing: the sprite sheet may have been rebuilt since

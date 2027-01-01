@@ -1068,7 +1068,8 @@ scenario('sphere viewer: another nation’s allies, subjects, overlord and organ
 scenario('several spheres: distinct colours, subject shades, grey allies named by who they are allied with, organisations kept; add, remove and return; one sphere looks as before',SPHERE+`
   try{formAlliance(a,c);formAlliance(b,c);setSubject(d,b,'vassal');setSubject(f,b,'tributary');makeOrg('fed',a,[b]);
     const snap=()=>JSON.stringify([nations.map(n=>[n.overlord,n.subType,[...n.allies]]),[...G.rel],G.wars.length]);
-    const own=JSON.stringify(scene().nat);addSphere(b);const S=scene(),ca=SPHC[0],cb=SPHC[1];
+    const own=JSON.stringify(scene().nat);for(const n of nations.filter(n=>n.alive&&n.id!==a).slice(0,20))addSphere(n.id);
+    if(spheres.length!==21||new Set(spheres.map(s=>sphColour(s.k))).size!==21||!spheres.every(s=>/^#[0-9a-f]{6}$/i.test(sphColour(s.k))))return 'cap '+spheres.length;spheres=[];addSphere(b);const S=scene(),ca=SPHC[0],cb=SPHC[1];
     if(spheres.length!==2||S.me!==-1||S.heads.join()!==a+','+b||S.fill[a]!==ca||S.fill[b]!==cb||ca===cb)return 'heads '+JSON.stringify([S.heads,S.fill[a],S.fill[b]]);
     if(S.over[c]||S.fill[c]!==SPH.ally||S.fill[d]===neu||S.fill[d]===cb||S.trib[f]!==cb||S.orgs.length!==1||S.org[a]!==0||S.org[b]!==0||sphereOrgIndex().size!==2)return 'ties '+JSON.stringify([S.over[c],S.fill[c],S.fill[d],S.trib[f]]);
     const tag=id=>(sphereTags().get(id)||[]).map(x=>x.id).join();if(tag(c)!==a+','+b||tag(a)!==''||tag(d)!=='')return 'tags '+tag(c);
