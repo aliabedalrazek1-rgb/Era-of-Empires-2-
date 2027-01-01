@@ -1227,3 +1227,28 @@ One shared layer (`TERRITORY PREVIEW AND MAP SELECTION` in `index.html`) used by
 ### Limitations
 - Queued windows get their preview only when shown (via `modal` opts `shown`).
 - Peace conference "keep what I hold" has no map preview. Counteroffer history rows are not individually previewable; only the latest counteroffer is.
+
+## Foreign sphere viewer and allies of both sides (branch `fix/diplomacy-freedom-war-endings`)
+
+Baseline before this work: `20bdd15` (tag `baseline-pre-sphere-viewer`).
+
+### Sphere viewer
+- `View their sphere` on the country card and the nation panel; the map key names the nation and has `Return to My Sphere`. It stays until the player returns, presses a map mode button, starts or loads a game, or the nation disappears.
+- Same rendering path as My Sphere: `sphereWho()` replaces `player` in `sphereInfo`, `sphereOrgIndex`, `sphereSig` and the key. War & Sphere is always the player's. Nothing is saved; no fog or game state is read differently or changed.
+
+### Allies of both sides (`conflictOf` to `conflictModal`, called from `callPartners`)
+- Applies when a nation is allied with the attacker and allied with, or guarantor of, the target or the protected nation. It is asked once: defend, neutral or attack. Other calls are unchanged.
+- Computer nations compare three scores (character, alliance age, relations, trust, grievances, remembered betrayals, infamy and closeness of each side, recognised cause, strength, reach, exhaustion, debt, other wars and commitments). There is no dice roll; a small seeded error shrinks with intelligence.
+- Not offered: defence against a young truce with the attacker or a contract binding them; attack for vassals and protectorates, against a league partner, a young truce, a service contract, or without a federation leader's leave.
+- Neutral: -20 relations and an `abandoned` memory with the defender; the tie ends if relations, trust and grievance no longer support it or it was abandoned before. Support: -60 (-35 with a recognised cause), `betrayed` memory, ties end; without a cause other allies think less of it.
+- `recomputeEnemies` ends any ordinary alliance between nations actively fighting, on every route into war; older saves are cleaned on load. Federation members keep theirs until they have chosen to fight or defy.
+
+### Evidence
+- `node tools/verify.mjs`: all pass, including 11 new scenarios. Headless Chrome at 1280x760 and a 390x780 touch viewport: view, pan and zoom, inspect, return, three-way question, set aside, reopen, answer; no page errors.
+- `tools/perf.mjs`, Europe, fog on, 15 s, `20bdd15` then this build: speed8 59.4 / 59.4 fps, 16 / 16 days/s, date gap p95 63 / 55 ms; pan8 55.9 / 55.6 fps; speed8 in My Sphere 56.8 / 59.1 fps. JS heap 24-28 MB and private memory 633-701 MB in both. Month-boundary stalls the same or fewer.
+
+### Limitations
+- One run each on a laptop with little free memory (paging up to 3,700 pages/s); single-frame maxima of 230-400 ms appear in both builds and are not meaningful.
+- Score weights are checked by scenarios, not by long campaigns; how often each choice occurs in play is not measured.
+- A league member allied with the attacker, with no alliance or guarantee to the target, still uses the older league call.
+- An ally of the attacker bound to nobody on the defending side except through a co-defender (a coalition or league partner) gets the ordinary call; that alliance then ends if they fight.

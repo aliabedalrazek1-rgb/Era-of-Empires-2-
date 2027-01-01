@@ -1052,6 +1052,67 @@ scenario('civil war: a broad disaffected region rises against a state at war tho
   const foe=nations.find(x=>x.alive&&x.id!==id);G.enemies[id]=new Set([foe.id]);let tries=0;while(big.cwAt==null&&tries<300){tries++;civilWarCheck(big)}
   const rose=big.cwAt!=null&&nations.length>n0,R=nations[nations.length-1],took=rose?(G.provsOf[R.id]||[]).filter(p=>owner[p]===R.id).length:0;
   return calm&&rose&&took>=4&&took<=Math.floor(np*.45)&&tries>1||JSON.stringify({calm,rose,took,np,tries})`);
+// ---- viewing another nation's sphere ----
+scenario('sphere viewer: another nation’s allies, subjects, overlord and organisation, then back to My Sphere; nothing in the game changes',SPHERE+`
+  try{formAlliance(b,c);setSubject(d,b,'vassal');setSubject(f,b,'tributary');makeOrg('fed',a,[b]);G.fog=true;
+    const snap=()=>JSON.stringify([nations.map(n=>[n.id,n.overlord,n.subType,[...n.allies],n.gold]),[...G.rel],G.orgs.map(o=>[o.lead,[...o.members]]),G.wars.length]);
+    const before=snap(),seen=G.fog;sphereView=b;const S=scene();
+    if(S.me!==b||S.fill[b]!==B.hex||S.fill[c]!==SPH.ally||S.fill[d]!==vas(B)||S.trib[f]!==B.hex||S.fill[a]!==neu||S.org[a]!==0||S.org[b]!==0||S.org[c]!==-1)return 'view '+JSON.stringify([S.me,S.fill[b],S.fill[c],S.fill[d],S.org[a],S.org[b]]);
+    if(sphereOrgIndex().size!==2||before!==snap()||G.fog!==seen||player!==a)return 'changed';
+    const k=sphereSig();formAlliance(b,A.id===b?c:[...nations].find(n=>n.alive&&![a,b,c,d,f].includes(n.id)&&n.overlord<0).id);if(sphereSig()===k)return 'sig';
+    sphereView=d;const T=scene();if(T.me!==d||T.fill[b]!==B.hex||T.fill[f]===undefined||sphereInfo().role.get(b)!=='overlord'||sphereInfo().role.get(f)!=='fellow')return 'subject view';
+    sphereView=-1;const U=scene();if(U.me!==a||U.fill[a]!==A.hex||U.fill[c]!==neu||U.org[b]!==0)return 'return';
+    sphereView=b;mode='war';if(sphereWho()!==a)return 'war mode stays the player';
+    mode='sphere';nations[b].alive=false;const ok=sphereWho()===a;nations[b].alive=true;return ok||'dead'}finally{mode=old;G.orgs=[];sphereView=-1}`);
+
+// ---- allies of both sides ----
+// a attacks b; c is allied with both
+const TORN=`
+  for(const n of nations){n.allies.clear();n.mem={};n.ae=0;n.guar=null;n.aS={};n.gold=500;n.exh=0;n.iq=3;n.pers={ambition:.5,caution:.5,honour:.5,greed:.5,navalism:.5,vengeance:.5}}guarV++;
+  G.orgs=[];G.wars=[];G.coal=[];G.mercs=[];recomputeEnemies();player=-1;G.day=4000;for(const x of [a,b,c,d,f])for(const y of [a,b,c,d,f])if(x!==y)G.rel.set(rk(x,y),20);
+  const ally=(x,y,days=1800)=>{nations[x].allies.add(y);nations[y].allies.add(x);nations[x].aS[y]=nations[y].aS[x]=G.day-days};
+  ally(a,c);ally(b,c);G.rel.set(rk(a,c),45);G.rel.set(rk(b,c),45);
+  const side=w=>w.def.has(c)?'defend':w.att.has(c)?'attack':'neutral';
+  const apart=()=>nations.every(n=>[...n.allies].every(y=>!atWar(n.id,y)))&&warInvariants().length===0;`;
+scenario('mutual ally: an unprovoked attack is ordinarily answered by defending; the alliance with the attacker ends',TORN+`
+  const w=declareWar(a,b);return side(w)==='defend'&&C.allies.has(b)&&!C.allies.has(a)&&!A.allies.has(c)&&apart()||side(w)`);
+scenario('mutual ally: exhaustion and other commitments give neutrality; a sound alliance survives it, refusal costs more than refusing an attack, and no second call follows',TORN+`
+  C.exh=.7;C.gold=-10;const rb=rel(b,c),ra=rel(a,c);G.rel.set(rk(b,c),70);const w=declareWar(a,b);
+  return side(w)==='neutral'&&C.allies.has(a)&&C.allies.has(b)&&rel(b,c)<=50&&rel(b,c)>=45&&rel(a,c)===ra-5&&grievance(b,c)>grievance(a,c)&&remembers(b,c,'abandoned',10)===1&&apart()||JSON.stringify([side(w),[...C.allies],rel(b,c),rel(a,c)])`);
+scenario('mutual ally: neutrality ends a tie that was already weak',TORN+`
+  C.exh=.7;C.gold=-10;G.rel.set(rk(b,c),15);const w=declareWar(a,b);
+  return side(w)==='neutral'&&!C.allies.has(b)&&C.allies.has(a)||JSON.stringify([side(w),[...C.allies]])`);
+scenario('mutual ally: a partner that repeatedly betrayed it may be opposed, with the attacker’s alliance kept and the other ended',TORN+`
+  memo(c,b,'betrayed',-50);memo(c,b,'abandoned',-40);G.rel.set(rk(b,c),-5);C.pers.honour=.3;const w=declareWar(a,b);
+  return side(w)==='attack'&&C.allies.has(a)&&!C.allies.has(b)&&rel(b,c)<=-60&&grievance(b,c)>0&&apart()||JSON.stringify([side(w),rel(b,c),[...C.allies]])`);
+scenario('mutual ally: an expanding partner and a just cause can outweigh a weak sense of honour, but not a strong one',TORN+`
+  const q=[...neighbours(c)].includes(b);B.ae=14;G.cb=new Map([[a*4096+b,G.day+90]]);C.pers.honour=.05;C.pers.ambition=.8;G.rel.set(rk(b,c),0);memo(c,b,'coerced',-30);
+  const low=conflictScores({att:new Set([a]),def:new Set([b])},c,a,[b],true);C.pers.honour=.95;const high=conflictScores({att:new Set([a]),def:new Set([b])},c,a,[b],true);
+  return low.attack>low.neutral&&low.attack>low.defend&&high.attack<Math.max(high.neutral,high.defend)||JSON.stringify([low,high])`);
+scenario('mutual ally: different characters reach different decisions in the same circumstances',TORN+`
+  C.exh=.35;const w={att:new Set([a]),def:new Set([b])},pick=()=>aiConflictChoice(w,c,a,[b],false,{defend:true,attack:true});
+  C.pers.honour=.95;C.pers.caution=.1;const bold=pick();C.pers.honour=.05;C.pers.caution=.95;const wary=pick();
+  return bold==='defend'&&wary==='neutral'||bold+'/'+wary`);
+scenario('mutual ally: the player is offered every legal course, and breaking a tie while the question waits changes no consequence',TORN+`
+  player=c;const w=declareWar(a,b);const ties=tiesOf(c,[b]),can=conflictOptions(w,c,a,b,b,[b]);
+  if(w.att.has(c)||w.def.has(c)||!can.defend||!can.attack||!C.allies.has(a)||!C.allies.has(b))return 'asked';
+  cutAlliance(c,b);const r=rel(b,c);settleConflict(w,c,a,ties,false,can,'attack');recomputeEnemies();
+  return w.att.has(c)&&!w.def.has(c)&&rel(b,c)===Math.max(-100,r-60)&&apart()||JSON.stringify([rel(b,c),r])`);
+scenario('mutual ally: truces, subjects, a shared league and paid service limit the choices',TORN+`
+  const w={att:new Set([a]),def:new Set([b])},can=()=>conflictOptions(w,c,a,b,b,[b]),j=x=>JSON.stringify(x);
+  G.truce.set(rk(a,c),G.day+TRUCE_D);if(can().defend||!can().attack)return 'truce a '+j(can());G.truce.clear();
+  G.truce.set(rk(b,c),G.day+TRUCE_D);if(!can().defend||can().attack)return 'truce b';G.truce.clear();
+  makeOrg('conf',b,[c]);if(can().attack||!can().defend)return 'league';G.orgs=[];
+  setSubject(c,d,'vassal');if(can().attack)return 'vassal';setSubject(c,-1,null);C.overlord=-1;
+  G.mercs=[{prov:c,cli:b,foe:f,until:G.day+100}];const k=can();G.mercs=[];return !k.attack&&k.defend||'service '+j(k)`);
+scenario('alliances: no route into a war leaves enemies allied; ordinary calls behave as before',TORN+`
+  ally(d,b);ally(f,a);C.allies.clear();B.allies.delete(c);A.allies.delete(c);
+  const w=declareWar(a,b);if(w.def.has(f)||w.att.has(d)||!apart())return 'ordinary';
+  ally(c,d);w.att.add(c);if(w.def.has(d))ally(c,d);recomputeEnemies();return apart()&&(!w.def.has(d)||!C.allies.has(d))||'sweep'`);
+scenario('saves: an alliance between nations at war in an older save is removed on load, and other alliances stay',TORN+`
+  C.allies.clear();A.allies.clear();B.allies.clear();const w=declareWar(a,b,true,true);ally(a,b);ally(c,d);for(const f of MIGRATE)f(G.ver||1);
+  return !A.allies.has(b)&&!B.allies.has(a)&&C.allies.has(d)`);
+
 // the two-year campaign runs last: it changes shared state that later scenarios would inherit
 scenario('fast lookups equal plain searches through two years of wars, subjects and collapses',PLAIN+`
   G.fog=true;player=-1;nations.forEach(n=>n.gold+=500);
