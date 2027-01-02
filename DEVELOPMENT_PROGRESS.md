@@ -1303,3 +1303,24 @@ Baseline before this work: `20bdd15` (tag `baseline-pre-sphere-viewer`).
 - Paired runs from one 3-year world save (8×, 40 s, four pairs): 16.7–19.4 days/s against the baseline’s 17.1–21.2, about 7% lower on average with wide scatter; month-end pauses over 150 ms equal (26–29) in both. The same 360 days without rendering took 3.65–3.97 s against 4.01–4.22 s (the campaigns diverge after the first month), so the rendered gap is not explained by simulation cost.
 - `tools/savecmp.mjs` does not resume after a pausing event (its resume branch is unreachable): these runs used a corrected copy.
 - Not changed: the scenario editor can still set chains of overlords. Baseline: tag `baseline-before-mixed-settlements` (8ac7081).
+
+## Forced transfer of foreign subjects (branch `fix/diplomacy-freedom-war-endings`, from `44c760c`)
+
+### What it does
+- `terms.xfer={subjectId:kind}` (peace, talks, capitulation): the loser's subject passes to the victor; the loser stays sovereign. `terms.sub` can also target a subject itself when its overlord is not resisting the victor (`peaceTie`). No nesting, old tie ends first, `SUB_REACH` still applies.
+- Consent: a capitulated subject has none; another must be willing (`transferView`) or the clause is invalid; the player is freed, then asked.
+- Price (`xferCost`): heavier tie × subject weight × overlord's honour and ability to still protect it. An honourable overlord not under pressure refuses outright for a subject it can fully protect. Only the leading victor may dictate it after capitulation.
+- Consequences (`lostSubject`): relations, trust, `seized` memory and grievance, infamy; `prevLord` (saved) makes recovery cheaper. `seized` counts in `expansionThreat`. No scripted wars or coalitions.
+- AI (`transferPick`, inside `askTerms` and `capitTerms`): dues, army, frontier, ambition against burden, former overlord's strength, own infamy, caution, honour. No quota. Runs only when a settlement is weighed.
+- Not added: peacetime demand for another's subject (peace settlements only).
+
+### Evidence
+- `tools/verify.mjs` 214 of 214 (8 new). `tools/uiterr.mjs` and `tools/uismoke.mjs` pass; peace window checked in headless Chrome.
+- AI use in 25-year runs: 7 (Europe seed 1), 9 (Europe seed 2), 9 (Africa seed 1) subjects taken.
+- Headless paired runs (`pairbench`): 5.45 → 5.35 ms/day (Europe seed 1, 8 y), 5.17 → 5.35 (seed 2, 6 y). Worlds diverge at day 1019 / 449, so later years compare different campaigns.
+- Heap after 25 years: 42.4/41.9/41.5 MB before, 42.3/42.9/40.7 after.
+- Real Chrome, 8×, Europe seed 1, three 20 s samples each: 13.6/18.5/19.7 days/s before, 12.8/18.5/19.9 after. One machine, one run order.
+
+### Limits
+- Balance of prices and AI appetite is untuned beyond these runs.
+- Baseline: `44c760c`.

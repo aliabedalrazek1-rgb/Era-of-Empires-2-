@@ -16,7 +16,7 @@ function scenario(name, body) {
     const [a,b,c,d,f]=[A,B,C,D,F].map(n=>n.id);
     ${body}
   })()`);
-  assert.equal(result,true,name);
+  assert.equal(result,true,name+' '+result);
   console.log('PASS', name);
 }
 
@@ -1528,6 +1528,68 @@ scenario('a subject cannot create a subject of its own by releasing land, but ca
   const p=G.provsOf[a].find(q=>q!==A.cap&&landP(q)&&!releaseWhy(a,q));if(p==null)return 'map';const n=nations.length;
   const no=releaseProvince(a,p,'vassal',true);if(!no||!no.includes('is itself a tributary of '+B.name)||nations.length!==n)return String(no);
   return !releaseProvince(a,p,'free',true)&&nations.length===n+1&&nations[n].overlord===-1`);
+/* ---- foreign subject transfer through peace ---- */
+// a victor x, an overlord y beside it and y's vassal s beside x; x is the player so no computer victor settles on its own
+const XFER=`
+  const free=nations.filter(n=>n.alive&&n.overlord<0&&!subjectsOf(n.id).length&&(G.provsOf[n.id]||[]).length>3).map(n=>n.id);
+  let x=-1,y=-1,s=-1;
+  for(const i of free){const near=neighbours(i).filter(j=>free.includes(j)&&reach(i,j)>=.6);if(near.length>=2){x=i;y=near[0];s=near[1];break}}
+  if(x<0)return 'no trio';
+  player=x;const X=nations[x],Y=nations[y],S=nations[s];
+  if(setSubject(s,y,'vassal'))return 'setup';
+  const strong=()=>{for(let k=0;k<6;k++)mkArmy(x,X.cap,{inf:20});indexDivs(true)};
+  const occupy=n=>{for(const p of G.provsOf[n])if(landP(p))G.ctrl[p]=x;markCtrl();G.ctrlV=(G.ctrlV||0)+1;indexDivs(true)};
+`;
+scenario('beating a subject’s army does not hand it over, and an unbeaten overlord will not give it up',XFER+`
+  declareWar(x,y,true,true);const q=G.provsOf[s].find(p=>p!==S.cap);if(q!=null){G.ctrl[q]=x;markCtrl()}
+  const t={xfer:{[s]:'vassal'}};
+  return !atWar(x,y)?'war':peaceCost(x,y,t)>0&&!peaceAccepts(x,y,t)&&S.overlord===y&&
+    subBlock(x,s,{sub:'vassal'}).includes('already has an overlord')`);
+scenario('a capitulated overlord loses a vassal to the victor, with consequences',XFER+`
+  strong();declareWar(x,y,true,true);occupy(y);occupy(s);
+  memo(y,x,'agreement',40);const t0=trustOf(y,x),ae=X.ae,r0=rel(x,y);
+  Y.capit={d:G.day,cap:Y.cap,to:[x],claimed:0};S.capit={d:G.day,cap:S.cap,to:[x],claimed:0};
+  if(capitBad(x,y,{xfer:{[s]:'protectorate'}}))return capitBad(x,y,{xfer:{[s]:'protectorate'}});
+  if(!makePeace(x,y,{xfer:{[s]:'protectorate'}}))return 'no peace';
+  return S.overlord===x&&S.subType==='protectorate'&&Y.alive&&Y.overlord<0&&!subjectsOf(y).length&&S.prevLord===y&&
+    !atWar(x,y)&&!atWar(x,s)&&grievance(y,x)>20&&trustOf(y,x)<t0&&rel(x,y)<r0&&X.ae>ae&&S.loy>=15&&S.loy<=50`);
+scenario('only the leading victor decides what becomes of the subjects',XFER+`
+  const z=free.find(i=>i!==x&&i!==y&&i!==s);declareWar(x,y,true,true);const w=warOf(x,y);w.att.add(z);recomputeEnemies();
+  for(const p of G.provsOf[y])if(landP(p))G.ctrl[p]=z;markCtrl();indexDivs(true);
+  Y.capit={d:G.day,cap:Y.cap,to:[x,z],claimed:0};
+  const why=capitBad(x,y,{xfer:{[s]:'vassal'}});return why.includes('most of the country')&&S.overlord===y||JSON.stringify([why,occupiedBy(z,y).length,capitLead(x,y),atWar(z,y),followerIn(x,y),z])`);
+scenario('an unwilling subject blocks the treaty and nothing changes',XFER+`
+  declareWar(x,y,true,true);S.loy=100;addRel(s,y,100);addRel(s,x,-100);memo(s,x,'coerced',-200);
+  for(let k=0;k<8;k++)mkArmy(s,S.cap,{inf:20});G.divs=G.divs.filter(d=>d.nat!==x);indexDivs(true);
+  const wars=G.wars.length,own=owner.slice().join();
+  return xferBlock(x,y,s,'vassal').includes('would not accept')&&makePeace(x,y,{xfer:{[s]:'vassal'}})===null&&
+    S.overlord===y&&atWar(x,y)&&G.wars.length===wars&&owner.join()===own`);
+scenario('a subject whose overlord stayed out can be taken in its own peace, not while the overlord resists',XFER+`
+  setSubject(s,y,'tributary');strong();declareWar(x,s,true,true,null,null);const w=warOf(x,s);
+  w.def.delete(y);recomputeEnemies();if(atWar(x,y))return 'overlord joined';occupy(s);S.capit={d:G.day,cap:S.cap,to:[x],claimed:0};
+  const before=grievance(y,x);
+  if(subBlock(x,s,{sub:'vassal'}))return subBlock(x,s,{sub:'vassal'});
+  w.def.add(y);recomputeEnemies();if(!subBlock(x,s,{sub:'vassal'}))return 'resisting overlord ignored';
+  w.def.delete(y);recomputeEnemies();
+  return !!makePeace(x,s,{sub:'vassal'})&&S.overlord===x&&S.subType==='vassal'&&grievance(y,x)>before&&S.prevLord===y`);
+scenario('the player’s subject position is never passed on without being asked',XFER+`
+  strong();player=s;declareWar(x,y,true,true);occupy(y);Y.capit={d:G.day,cap:Y.cap,to:[x],claimed:0};G.pending=false;
+  if(capitBad(x,y,{xfer:{[s]:'protectorate'}}))return capitBad(x,y,{xfer:{[s]:'protectorate'}});
+  makePeace(x,y,{xfer:{[s]:'protectorate'}});
+  return S.overlord===-1&&G.pending===true`);
+scenario('computer victors weigh a transfer by character and recover former subjects more readily',XFER+`
+  strong();declareWar(x,y,true,true);occupy(y);occupy(s);Y.capit={d:G.day,cap:Y.cap,to:[x],claimed:0};S.capit={d:G.day,cap:S.cap,to:[x],claimed:0};
+  player=y;const pa=persona(x);Object.assign(pa,{ambition:.62,caution:.1,honour:0,greed:.5});
+  const eager=transferPick(x,y),fresh=seizureRisk(x,y,s);S.prevLord=x;const again=seizureRisk(x,y,s);delete S.prevLord;
+  Object.assign(pa,{ambition:0,caution:1,honour:1});const shy=transferPick(x,y);
+  return eager.length===1&&eager[0].s===s&&!shy.length&&again<fresh`);
+scenario('transfer terms survive normalising, comparison and talks, and never nest subjects',XFER+`
+  declareWar(x,y,true,true);
+  const t1=normTerms(x,y,{xfer:{[s]:'vassal'}}),t2=normTerms(x,y,{});
+  if(!t1.xfer||sameTerms(t1,t2)||termsEmpty(t1))return 'terms';
+  if(normTerms(x,y,{sub:'vassal',xfer:{[s]:'vassal'}}).xfer)return 'both';
+  const z=free.find(i=>i!==x&&i!==y&&i!==s);setSubject(x,z,'tributary');
+  return xferBlock(x,y,s,'vassal').includes('cannot hold subjects')&&S.overlord===y`);
 
 const maps=E('MAPS.map(m=>m[0])');
 assert.equal(maps.length,16);
